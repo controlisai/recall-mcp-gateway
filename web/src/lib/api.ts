@@ -8,7 +8,17 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     },
   })
   if (!resp.ok) {
-    throw new Error(`API ${resp.status}: ${resp.statusText}`)
+    // Try to extract error details from response body
+    try {
+      const body = await resp.json()
+      const msg = body.error || resp.statusText
+      const hint = body.hint ? ` — ${body.hint}` : ''
+      throw new Error(`${msg}${hint}`)
+    } catch (parseErr) {
+      if (parseErr instanceof Error && !parseErr.message.startsWith('API'))
+        throw parseErr // re-throw the error we just created
+      throw new Error(`API ${resp.status}: ${resp.statusText}`)
+    }
   }
   return resp.json()
 }
@@ -47,6 +57,7 @@ export interface AgentConfig {
   hasToken?: boolean
   source?: string
   orgId?: string
+  authRiskAccepted?: boolean
 }
 
 export interface ServerConfig {
@@ -382,6 +393,13 @@ export function updateAgentProduct(id: string, product: string) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify({ product }) },
+  )
+}
+
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[] }) {
+  return apiFetch<{ status: string; agentId: string }>(
+    `/admin/v1/agents/${encodeURIComponent(id)}`,
+    { method: 'PUT', body: JSON.stringify(fields) },
   )
 }
 

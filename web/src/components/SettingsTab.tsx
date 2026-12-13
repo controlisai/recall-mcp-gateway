@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import {
   saveRuntimeConfig,
@@ -49,6 +50,7 @@ const badge = (text: string, color: string) => (
 
 export function SettingsTab() {
   const gw = useGatewayStore()
+  const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
   const [auditInfo, setAuditInfo] = useState<AuditInfo | null>(null)
   const [maxEntries, setMaxEntries] = useState('')
   const [approvalWebhook, setApprovalWebhook] = useState('')
@@ -128,15 +130,21 @@ export function SettingsTab() {
     } catch (e) { console.error(e) }
   }
 
-  const handlePurge = async () => {
-    if (!confirm('Delete all audit entries? This cannot be undone.')) return
-    try {
-      await purgeAudit()
-      // Clear feed store so Discover tab doesn't show stale entries
-      const { useFeedStore } = await import('@/stores/feed-store')
-      useFeedStore.getState().loadRecent([])
-      await loadAudit()
-    } catch (e) { console.error(e) }
+  const handlePurge = () => {
+    showConfirm({
+      title: 'Purge audit log',
+      message: 'Delete all audit entries? This cannot be undone.',
+      confirmLabel: 'Purge',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await purgeAudit()
+          const { useFeedStore } = await import('@/stores/feed-store')
+          useFeedStore.getState().loadRecent([])
+          await loadAudit()
+        } catch (e) { console.error(e) }
+      },
+    })
   }
 
   const handleConnect = async () => {
@@ -535,6 +543,7 @@ export function SettingsTab() {
           )}
         </div>
       </div>
+      {confirmModal}
     </div>
   )
 }

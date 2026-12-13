@@ -91,6 +91,9 @@ type Pool struct {
 	// Registry rebuild notification — called after registry is rebuilt (for profiling, etc.)
 	onRegistryRebuilt func()
 
+	// Hash of last registry state to skip redundant onRegistryRebuilt callbacks
+	lastRegistryHash uint64
+
 	// Global MCP header mode default (per-server overrides in ServerConfig)
 	globalHeaderMode string
 }
@@ -153,12 +156,11 @@ func (p *Pool) Connect(ctx context.Context) error {
 				return
 			}
 
-			p.startClientSubscription(client)
-
 			tools := client.Tools()
 			status.Status = "connected"
 			status.LastConnected = time.Now()
 			status.ToolCount = len(tools)
+			status.ServerEra = client.ServerEra
 
 			mu.Lock()
 			p.clients[cfg.Name] = client
@@ -170,6 +172,7 @@ func (p *Pool) Connect(ctx context.Context) error {
 			serverTools[cfg.Name] = tools
 			mu.Unlock()
 
+			p.startClientSubscription(client)
 			p.recordEvent(cfg.Name, "connected", fmt.Sprintf("%d tools", len(tools)))
 			slog.Info("connected to server", "component", "pool", "server", cfg.Name, "tools", len(tools))
 			metrics.ActiveConnections.Inc()
@@ -659,6 +662,7 @@ func (p *Pool) AddServer(ctx context.Context, cfg config.ServerConfig) error {
 	p.statuses[cfg.Name].Status = "connected"
 	p.statuses[cfg.Name].LastConnected = time.Now()
 	p.statuses[cfg.Name].ToolCount = len(tools)
+	p.statuses[cfg.Name].ServerEra = client.ServerEra
 	if client.AuthProvider != nil {
 		p.providers[cfg.Name] = client.AuthProvider
 	}
@@ -1492,7 +1496,24 @@ func (p *Pool) rebuildRegistry() {
 	p.mu.RUnlock()
 
 	collisions := p.registry.Build(serverTools)
-	slog.Info("registry rebuilt", "component", "pool", "tools", p.registry.ToolCount(), "collisions", collisions)
+	toolCount := p.registry.ToolCount()
+
+	// Compute a simple hash of tool names to detect actual changes
+	var hash uint64
+	for _, t := range p.registry.Tools() {
+		for _, c := range t.Name {
+			hash = hash*31 + uint64(c)
+		}
+		hash = hash*31 + uint64(len(t.Name))
+	}
+
+	if hash == p.lastRegistryHash && toolCount > 0 {
+		slog.Debug("registry unchanged, skipping rebuild notification", "component", "pool", "tools", toolCount)
+		return
+	}
+	p.lastRegistryHash = hash
+
+	slog.Info("registry rebuilt", "component", "pool", "tools", toolCount, "collisions", collisions)
 
 	if p.onRegistryRebuilt != nil {
 		p.onRegistryRebuilt()

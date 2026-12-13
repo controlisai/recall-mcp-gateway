@@ -212,6 +212,22 @@ func (h *AgentHandlers) RegisterRoutes(mux *http.ServeMux) {
 
 // AutoRegister adds an agent config if one doesn't already exist for this ID.
 // Generates a Bearer token and persists. Returns true if a new agent was registered.
+// knownInteractiveClients maps substrings of agent IDs to user_embedded archetype.
+// These are MCP clients with a human present who can respond to consent prompts.
+var knownInteractiveClients = []string{
+	"claude-code", "claude-desktop", "cursor", "windsurf", "cline", "zed", "continue",
+}
+
+func detectArchetype(agentID string) string {
+	lower := strings.ToLower(agentID)
+	for _, prefix := range knownInteractiveClients {
+		if strings.Contains(lower, prefix) {
+			return config.ArchetypeUserEmbedded
+		}
+	}
+	return config.ArchetypeAutonomous
+}
+
 func (h *AgentHandlers) AutoRegister(agentID string) bool {
 	if !isValidAgentID(agentID) {
 		return false // reject invalid IDs silently
@@ -224,13 +240,10 @@ func (h *AgentHandlers) AutoRegister(agentID string) bool {
 			return false // already exists
 		}
 	}
-	b := make([]byte, 32)
-	rand.Read(b)
-	token := "rp_" + hex.EncodeToString(b)
+	archetype := detectArchetype(agentID)
 	h.agents = append(h.agents, config.AgentConfig{
 		ID:        agentID,
-		TokenHash: proxy.HashToken(token),
-		Archetype: config.ArchetypeAutonomous,
+		Archetype: archetype,
 		Source:    "auto-discovered",
 	})
 	h.lastSeen[agentID] = time.Now()
@@ -304,6 +317,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			OrgID                  string   `json:"orgId,omitempty"`
 			HasToken               bool     `json:"hasToken"`
 			Source                 string   `json:"source,omitempty"`
+			AuthRiskAccepted       bool     `json:"authRiskAccepted,omitempty"`
 		}
 		agents := make([]agentResponse, len(h.agents))
 		for i, a := range h.agents {
@@ -335,6 +349,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				OrgID:                  a.OrgID,
 				HasToken:               a.TokenHash != "",
 				Source:                 a.Source,
+				AuthRiskAccepted:       a.AuthRiskAccepted,
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{
@@ -534,6 +549,8 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			AcknowledgedTools *[]string `json:"acknowledgedTools,omitempty"`
 			OrgID             *string   `json:"orgId,omitempty"`
 			Product           *string   `json:"product,omitempty"`
+			Archetype         *string   `json:"archetype,omitempty"`
+			AuthRiskAccepted  *bool     `json:"authRiskAccepted,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -588,6 +605,12 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				}
 				if body.Product != nil {
 					h.agents[i].Product = *body.Product
+				}
+				if body.Archetype != nil {
+					h.agents[i].Archetype = *body.Archetype
+				}
+				if body.AuthRiskAccepted != nil {
+					h.agents[i].AuthRiskAccepted = *body.AuthRiskAccepted
 				}
 				found = true
 				break

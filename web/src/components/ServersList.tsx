@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, TriangleAlert, Info } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, TriangleAlert, Info, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive } from 'lucide-react'
+import { useConfirmModal } from './ConfirmModal'
 import type { Server, ToolProfile, ToolAnnotation, ConnectionEvent } from '@/lib/types'
 import {
   addServer,
@@ -12,6 +13,7 @@ import {
   fetchAgentConfigs,
   fetchRulesConfig,
   createRule,
+  deleteRule,
   type ServerConfig,
   type AgentConfig,
   type RuleEntry,
@@ -22,12 +24,27 @@ const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospa
 
 function statusColor(status: string): string {
   if (status === 'connected') return 'var(--green)'
-  if (status === 'reconnecting' || status === 'idle-closed') return 'var(--amber)'
+  if (status === 'idle-closed') return 'var(--muted)'
+  if (status === 'reconnecting') return 'var(--amber)'
   return 'var(--red)'
 }
 
 function statusLabel(status: string): string {
+  if (status === 'idle-closed') return 'standby'
   return status
+}
+
+// Strip server prefix from tool name for display under server group
+// e.g., "test-http__echo" → "echo" when displayed under test-http
+function displayToolName(toolName: string, serverName: string): string {
+  const prefix = serverName + '__'
+  return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : toolName
+}
+
+function statusTooltip(status: string): string {
+  if (status === 'idle-closed') return 'Connection closed after 5min idle. Reconnects automatically on next tool call.'
+  if (status === 'reconnecting') return 'Reconnecting to server...'
+  return ''
 }
 
 function riskColor(risk: string): string {
@@ -85,7 +102,7 @@ function toolIsGoverned(
 
 interface AddServerFormState {
   name: string
-  transport: 'http' | 'stdio'
+  transport: 'http' | 'sse' | 'stdio'
   url: string
   command: string
   args: string
@@ -104,6 +121,32 @@ interface AddServerFormState {
   mtlsKey: string
   mtlsCa: string
 }
+
+interface ServerTemplate {
+  name: string
+  transport: 'stdio' | 'http' | 'sse'
+  command: string
+  args: string
+  url: string
+  envHint: string
+  description: string
+  icon: React.ReactNode
+}
+
+const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const
+
+const SERVER_TEMPLATES: ServerTemplate[] = [
+  // stdio servers (npm packages)
+  { name: 'filesystem', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem /tmp', url: '', envHint: '', description: 'Read/write local files', icon: <FolderOpen {...ICON_PROPS} /> },
+  { name: 'github-npm', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-github', url: '', envHint: 'GITHUB_TOKEN=ghp_...', description: 'Repos, issues, PRs (npm)', icon: <Github {...ICON_PROPS} /> },
+  { name: 'sqlite', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-sqlite /path/to/db.sqlite', url: '', envHint: '', description: 'Query SQLite databases', icon: <Database {...ICON_PROPS} /> },
+  { name: 'memory', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-memory', url: '', envHint: '', description: 'Persistent key-value store', icon: <Brain {...ICON_PROPS} /> },
+  { name: 'brave-search', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-brave-search', url: '', envHint: 'BRAVE_API_KEY=...', description: 'Web search via Brave', icon: <Search {...ICON_PROPS} /> },
+  { name: 'postgres', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-postgres postgresql://user:pass@localhost/db', url: '', envHint: '', description: 'Query PostgreSQL', icon: <HardDrive {...ICON_PROPS} /> },
+  { name: 'slack', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-slack', url: '', envHint: 'SLACK_BOT_TOKEN=xoxb-...', description: 'Channels and messages', icon: <MessageSquare {...ICON_PROPS} /> },
+  { name: 'puppeteer', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-puppeteer', url: '', envHint: '', description: 'Browser automation', icon: <Globe {...ICON_PROPS} /> },
+  { name: 'everything', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-everything', url: '', envHint: '', description: 'Test server (all features)', icon: <FlaskConical {...ICON_PROPS} /> },
+]
 
 const emptyForm: AddServerFormState = {
   name: '', transport: 'http', url: '', command: '', args: '', envVars: '',
@@ -125,6 +168,9 @@ export function ServersList() {
   const [baselines, setBaselines] = useState<BaselineEntry[]>([])
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [rules, setRules] = useState<RuleEntry[]>([])
+  const [confirmRemove, setConfirmRemove] = useState<{ name: string; ruleCount: number } | null>(null)
+  const [deleteOrphanedRules, setDeleteOrphanedRules] = useState(true)
+  const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
   useEffect(() => {
     fetchBaselines().then(d => setBaselines(d.baselines || [])).catch(() => {})
@@ -168,7 +214,7 @@ export function ServersList() {
       const cfg = await fetchServerConfig(name)
       setForm({
         name: cfg.name,
-        transport: (cfg.transport as 'http' | 'stdio') || 'http',
+        transport: (cfg.transport as 'http' | 'sse' | 'stdio') || 'http',
         url: cfg.url || '',
         command: cfg.command || '',
         args: cfg.args?.join(' ') || '',
@@ -196,27 +242,44 @@ export function ServersList() {
     }
   }
 
-  const handleRemove = async (name: string) => {
-    if (!confirm(`Remove server "${name}"? This will disconnect and remove all its tools.`)) return
+  const handleRemove = (name: string) => {
+    const ruleCount = rules.filter(r => r.server === name).length
+    setConfirmRemove({ name, ruleCount })
+  }
+
+  const doRemove = async () => {
+    if (!confirmRemove) return
     try {
-      await removeServer(name)
-      // Reconnect SSE to refresh server list
+      // Delete orphaned rules first (by index, highest first to avoid shifting)
+      if (deleteOrphanedRules && confirmRemove.ruleCount > 0) {
+        const orphanedIndices = rules
+          .map((r, i) => r.server === confirmRemove.name ? i : -1)
+          .filter(i => i >= 0)
+          .reverse()
+        for (const idx of orphanedIndices) {
+          try { await deleteRule(idx) } catch { /* ignore */ }
+        }
+      }
+      await removeServer(confirmRemove.name)
       setTimeout(() => reconnectSSE(), 500)
+      // Refresh rules list
+      fetchRulesConfig().then(d => setRules(d.rules || [])).catch(() => {})
     } catch (e) {
       setError(String(e))
     }
+    setConfirmRemove(null)
   }
 
   const buildConfig = (): ServerConfig => {
     const cfg: ServerConfig & { server_type?: string } = { name: form.name }
     if (form.serverType) cfg.server_type = form.serverType
-    if (form.transport === 'http') {
-      cfg.transport = 'http'
+    if (form.transport === 'http' || form.transport === 'sse') {
+      cfg.transport = form.transport
       cfg.url = form.url
     } else {
       cfg.transport = 'stdio'
       cfg.command = form.command
-      if (form.args.trim()) cfg.args = form.args.trim().split(/\s+/)
+      if (form.args.trim()) cfg.args = form.args.trim().split(/\s+/).filter(Boolean)
       if (form.envVars.trim()) {
         cfg.env = {}
         for (const line of form.envVars.split('\n')) {
@@ -314,6 +377,39 @@ export function ServersList() {
         <div style={{
           padding: '16px 20px', borderBottom: '1px solid var(--border)',
         }}>
+          {/* Quick Add templates — only show for new servers */}
+          {!editingServer && (
+            <div style={{ marginBottom: '14px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Quick Add</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
+                {SERVER_TEMPLATES.map(t => (
+                  <button key={t.name} type="button"
+                    onClick={() => setForm({
+                      ...emptyForm,
+                      name: t.name,
+                      transport: t.transport,
+                      command: t.command,
+                      args: t.args,
+                      url: t.url,
+                      envVars: t.envHint,
+                    })}
+                    style={{
+                      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '6px',
+                      padding: '8px 6px', cursor: 'pointer', textAlign: 'center', fontSize: '11px',
+                      color: 'var(--text)', transition: 'border-color 0.15s',
+                    }}
+                    onMouseOver={e => (e.currentTarget.style.borderColor = 'var(--accent)')}
+                    onMouseOut={e => (e.currentTarget.style.borderColor = 'var(--border)')}
+                  >
+                    <div style={{ marginBottom: '4px', color: 'var(--muted)' }}>{t.icon}</div>
+                    <div style={{ fontWeight: 600, fontSize: '15px' }}>{t.name}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>{t.description}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Row 1: Name, Transport, Server Type */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
             <div>
@@ -327,10 +423,16 @@ export function ServersList() {
             <div>
               <label style={labelStyle}>Transport</label>
               <select style={inputStyle} value={form.transport} disabled={!!editingServer}
-                onChange={e => setForm(f => ({ ...f, transport: e.target.value as 'http' | 'stdio' }))}>
+                onChange={e => setForm(f => ({ ...f, transport: e.target.value as 'http' | 'sse' | 'stdio' }))}>
                 <option value="http">http (URL)</option>
+                <option value="sse">sse (legacy URL)</option>
                 <option value="stdio">stdio (command)</option>
               </select>
+              <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
+                {form.transport === 'stdio' ? 'Gateway spawns and manages the process'
+                  : form.transport === 'sse' ? 'Legacy SSE transport (e.g. GitHub MCP)'
+                  : 'Streamable HTTP, auto-fallback to SSE'}
+              </div>
             </div>
             <div>
               <label style={labelStyle}>Server Type</label>
@@ -348,7 +450,7 @@ export function ServersList() {
           </div>
 
           {/* Transport-specific fields */}
-          {form.transport === 'http' ? (
+          {form.transport !== 'stdio' ? (
             <div style={{ marginBottom: '12px' }}>
               <label style={labelStyle}>URL</label>
               <input style={inputStyle} value={form.url} placeholder="https://mcp.example.com/sse"
@@ -374,7 +476,7 @@ export function ServersList() {
               <div style={{ marginBottom: '12px' }}>
                 <label style={labelStyle}>Env Vars <span style={{ fontWeight: 400, textTransform: 'none' }}>(optional, KEY=VALUE per line)</span></label>
                 <input style={inputStyle} value={form.envVars}
-                  placeholder="GITHUB_TOKEN=ghp_xxx"
+                  placeholder="KEY=value (one per line)"
                   onChange={e => setForm(f => ({ ...f, envVars: e.target.value }))}
                 />
               </div>
@@ -518,15 +620,66 @@ export function ServersList() {
           onToggle={() => toggleExpand(server.name)}
           onEdit={() => handleEdit(server.name)}
           onRemove={() => handleRemove(server.name)}
-          onBlockAll={async () => {
-            if (!confirm(`Block all tools on "${server.name}"?`)) return
-            const serverTools = toolsByServer(server.name)
-            for (const t of serverTools) {
-              try { await createRule({ tool: t.name, action: 'block', server: server.name } as Parameters<typeof createRule>[0]) } catch { /* ignore */ }
-            }
+          onBlockAll={() => {
+            showConfirm({
+              title: 'Block all tools',
+              message: `Block all tools on "${server.name}"? This will create a block rule for each tool.`,
+              confirmLabel: 'Block all',
+              variant: 'danger',
+              onConfirm: async () => {
+                const serverTools = toolsByServer(server.name)
+                for (const t of serverTools) {
+                  try { await createRule({ tool: t.name, action: 'block', server: server.name } as Parameters<typeof createRule>[0]) } catch { /* ignore */ }
+                }
+              },
+            })
           }}
         />
       ))}
+
+      {confirmModal}
+
+      {/* Confirm remove modal */}
+      {confirmRemove && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex',
+          alignItems: 'center', justifyContent: 'center', zIndex: 1000,
+        }} onClick={() => setConfirmRemove(null)}>
+          <div onClick={e => e.stopPropagation()} style={{
+            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px',
+            padding: '24px', maxWidth: '420px', width: '90%',
+          }}>
+            <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text)', marginBottom: '12px' }}>
+              Remove server
+            </div>
+            <div style={{ fontSize: '13px', color: 'var(--muted)', marginBottom: '8px' }}>
+              Remove <strong style={{ color: 'var(--text)' }}>{confirmRemove.name}</strong>? This will disconnect and remove all its tools.
+            </div>
+            {confirmRemove.ruleCount > 0 && (
+              <div style={{
+                fontSize: '12px', color: 'var(--amber)', padding: '8px 12px', marginBottom: '8px',
+                background: 'color-mix(in srgb, var(--amber) 8%, transparent)', borderRadius: '4px',
+              }}>
+                {confirmRemove.ruleCount} rule{confirmRemove.ruleCount !== 1 ? 's' : ''} reference this server.
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', cursor: 'pointer', color: 'var(--text)', fontSize: '12px' }}>
+                  <input type="checkbox" checked={deleteOrphanedRules} onChange={e => setDeleteOrphanedRules(e.target.checked)} />
+                  Also delete orphaned rules
+                </label>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+              <button onClick={() => setConfirmRemove(null)} style={{
+                padding: '6px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500,
+                background: 'transparent', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer',
+              }}>Cancel</button>
+              <button onClick={doRemove} style={{
+                padding: '6px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500,
+                background: 'var(--red)', border: 'none', color: '#fff', cursor: 'pointer',
+              }}>Remove</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -582,6 +735,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
 
   const sColor = statusColor(server.status)
   const sLabel = statusLabel(server.status)
+  const sTooltip = statusTooltip(server.status)
 
   return (
     <div
@@ -603,10 +757,10 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexWrap: 'wrap' }}>
           {/* Status badge */}
-          <span style={{
+          <span title={sTooltip || undefined} style={{
             fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
             background: `color-mix(in srgb, ${sColor} 12%, transparent)`, color: sColor,
-            fontWeight: 500,
+            fontWeight: 500, cursor: sTooltip ? 'help' : undefined,
           }}>
             {sLabel}
           </span>
@@ -744,7 +898,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                           fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
                           transition: 'border-color 0.15s',
                         }}>
-                        {tool.name}
+                        {displayToolName(tool.name, tool.server)}
                         {/* Annotation badges */}
                         {ann?.readOnlyHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)' }}>RO</span>}
                         {ann?.destructiveHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>⚠D</span>}

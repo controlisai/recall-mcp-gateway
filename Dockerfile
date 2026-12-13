@@ -6,7 +6,8 @@ COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o recall-mcp-gateway ./cmd/gateway/
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata
+# Node.js + Python for stdio MCP servers (npx, python3); ca-certificates for HTTPS
+RUN apk add --no-cache ca-certificates tzdata nodejs npm python3
 RUN adduser -D -u 1000 gateway
 COPY --from=builder /app/recall-mcp-gateway /usr/local/bin/recall-mcp-gateway
 COPY --from=builder /app/configs/standalone.yaml /app/configs/standalone.yaml

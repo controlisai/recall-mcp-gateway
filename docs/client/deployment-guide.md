@@ -516,6 +516,65 @@ agents:
 
 Give the `rp_...` token to your agent. It sends `Authorization: Bearer rp_...` on every request.
 
+### Agent authentication model
+
+The gateway supports three agent authentication methods simultaneously. It detects the method by inspecting the `Authorization` header format:
+
+| Method | Header format | How it works | Best for |
+|--------|--------------|-------------|----------|
+| **Gateway token** | `Bearer rp_abc123...` | SHA-256 hash lookup against stored agent tokens | M2M agents, simple setups |
+| **JWT (Authorization Server)** | `Bearer eyJhbG...` (3 dot-separated parts) | Validated against configured AS via JWKS (issuer, audience, expiry, signature) | User-embedded agents, enterprise IdP (Okta, Auth0) |
+| **Anonymous (MCP client info)** | No `Authorization` header | Agent identified by `_meta.clientInfo.name` from MCP handshake | Local development, testing |
+
+**Key points:**
+- All three methods are active at the same time — no need to choose one globally
+- **Gateway tokens** are managed per-agent via the dashboard or API. Generate from the agent detail view.
+- **JWT auth** requires an Authorization Server configured in Settings (`auth_server` section). Once configured, any agent can authenticate with a valid JWT — no per-agent setup needed.
+- **Anonymous access** works when no agents have tokens configured. Auto-discovered agents (e.g., Claude Code connecting locally) use this by default. The dashboard shows a "No Auth" warning that can be acknowledged or resolved by generating a token.
+- Format detection is unambiguous: `rp_...` → gateway token, 3-part dot-separated → JWT, missing → anonymous.
+
+### Connecting MCP clients
+
+**Claude Code (CLI):**
+```bash
+# Without auth (anonymous — for local development)
+claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
+
+# With token auth
+claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
+  --header "Authorization: Bearer rp_your_token_here"
+
+# To update (remove + re-add)
+claude mcp remove recall-proxy
+claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
+  --header "Authorization: Bearer rp_new_token"
+```
+
+**Claude Desktop / Cursor / Windsurf** (`mcp.json` or equivalent):
+```json
+{
+  "mcpServers": {
+    "recall-proxy": {
+      "type": "http",
+      "url": "http://localhost:8090/mcp",
+      "headers": {
+        "Authorization": "Bearer rp_your_token_here"
+      }
+    }
+  }
+}
+```
+
+**Any MCP client (curl):**
+```bash
+curl http://localhost:8090/mcp \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer rp_your_token_here" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+> **Tip:** Generate a token from the dashboard: Agent Permissions → click an agent → Generate token. The token is shown once — copy it immediately.
+
 ---
 
 ## MCP Server Authentication
@@ -592,9 +651,18 @@ servers:
       ca_cert: /etc/certs/ca.pem         # optional: custom CA
 ```
 
+### Transport Types
+
+The gateway supports two transport types for connecting to upstream MCP servers:
+
+| Transport | How it works | When to use |
+|-----------|-------------|-------------|
+| **stdio** | Gateway **spawns and manages** the MCP server as a child process. You do NOT run it yourself — just provide the command and args. | Most MCP servers from npm/PyPI (filesystem, github, sqlite, etc.) |
+| **http** | MCP server runs **independently** as its own process or container. Gateway connects to it over HTTP. | Self-hosted servers, remote APIs, servers shared by multiple gateways |
+
 ### Stdio Servers (Local Processes)
 
-Stdio servers don't need auth — they run as local subprocesses:
+Stdio servers are spawned by the gateway as child processes. The gateway manages their lifecycle — starting them on first use, restarting on crash, and stopping on shutdown. You do **not** run them separately.
 
 ```yaml
 servers:
@@ -606,7 +674,7 @@ servers:
       NODE_ENV: production
 ```
 
-> **Note:** Stdio servers require the command to be available in the container/host PATH. In Docker, install Node.js tools in a custom image or use HTTP transport instead.
+> **Note:** Stdio servers require the command (e.g., `npx`, `python3`) to be available in PATH. The official Docker image includes Node.js and Python 3 — most npm and PyPI MCP servers work out of the box.
 
 ---
 
@@ -1105,6 +1173,41 @@ To connect:
 - Check server URLs are reachable from the gateway container
 - For stdio servers: ensure the command is available in the container PATH
 - Check `/admin/v1/status` for connection status and circuit breaker state
+
+### Reset to clean state
+
+All servers, agents, rules, and audit history are stored in `gateway.db`. Resetting deletes this file — the next startup recreates it empty.
+
+**Binary install:**
+```bash
+recall-mcp-gateway --reset
+# Output: Deleted /home/user/.recall-mcp-gateway/gateway.db
+# Then restart normally:
+recall-mcp-gateway --config config.yaml
+```
+
+**Manual:**
+```bash
+rm ~/.recall-mcp-gateway/gateway.db ~/.recall-mcp-gateway/gateway.db-wal ~/.recall-mcp-gateway/gateway.db-shm
+```
+
+**Docker:**
+```bash
+# Stop and remove the container (this deletes the in-container DB)
+docker stop gw-test && docker rm gw-test
+# If using named volumes, also remove them:
+docker volume rm recall-mcp-gateway_gateway-state
+# Start fresh:
+docker run -d --name gw-test -p 8090:8090 controlisai/recall-mcp-gateway
+```
+
+**Docker Compose:**
+```bash
+docker compose down -v   # -v removes volumes
+docker compose up -d
+```
+
+> **Note:** If a config file is present with `servers:`, `agents:`, or `rules:` sections, those are re-seeded into the empty database on first startup. Servers added via dashboard or API are not restored — they only exist in the database.
 
 ### Audit database growing large
 - Default retention: 30 days, max 100K entries

@@ -210,8 +210,9 @@ type AgentConfig struct {
 	AcknowledgedTools []string `yaml:"acknowledged_tools,omitempty" json:"acknowledgedTools,omitempty"` // tools where risk is explicitly accepted
 	OrgID          string   `yaml:"org_id,omitempty" json:"orgId,omitempty"`
 	ExpiresAt      string   `yaml:"expires_at,omitempty" json:"expiresAt,omitempty"` // ISO 8601 token expiry (empty = never expires)
-	Archetype      string   `yaml:"archetype,omitempty" json:"archetype,omitempty"` // autonomous (default), user_embedded, delegated
-	Source         string   `yaml:"-" json:"source,omitempty"` // "config", "dashboard", "auto-discovered"
+	Archetype        string   `yaml:"archetype,omitempty" json:"archetype,omitempty"` // autonomous (default), user_embedded, delegated
+	Source           string   `yaml:"-" json:"source,omitempty"` // "config", "dashboard", "auto-discovered"
+	AuthRiskAccepted bool     `yaml:"-" json:"authRiskAccepted,omitempty"` // user acknowledged no-auth risk
 }
 
 // Archetype constants for agent classification.
