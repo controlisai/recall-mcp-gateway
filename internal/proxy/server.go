@@ -69,6 +69,9 @@ type Server struct {
 	sessionClients    sync.Map // sessionID -> client name (from MCP initialize)
 	sessionUsers      sync.Map // sessionID -> JWT sub (user identity for legacy clients)
 	onAgentDiscovered func(agentID string) // callback when a new agent is auto-detected
+	refreshMu         sync.Mutex
+	refreshTimer      *time.Timer
+	registeredTools   []string // names of tools currently registered with mcp-go
 }
 
 // ServerConfig holds all dependencies for creating a proxy server.
@@ -188,24 +191,9 @@ func NewServer(cfg ServerConfig) *Server {
 
 	// Phase 2: Filter tools/list by agent's allowed servers + hide rules
 	hooks.AddAfterListTools(func(ctx context.Context, id any, msg *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
-		// Hide all tools from unauthorized requests and log the rejection
-		if IsUnauthorized(ctx) {
-			result.Tools = []mcp.Tool{}
-			rid := RequestIDFromContext(ctx)
-			if rid == "" {
-				rid = generateRequestID()
-			}
-			s.auditor.Log(audit.Entry{
-				Timestamp:      time.Now().UTC(),
-				RequestID:      rid,
-				AgentID:        "unauthorized",
-				Tool:           "(tools/list)",
-				Decision:       "block",
-				Mode:           "auth",
-				DecisionReason: "invalid or missing agent token",
-			})
-			return
-		}
+		// Allow tools/list for unauthorized clients — they can see tools but
+		// tool CALLS are blocked by the auth check in makeToolHandler.
+		// This ensures MCP clients discover available tools and can prompt for auth.
 		// Unified agent resolution: Bearer token → _meta.clientInfo → session → anonymous
 		resolution := resolveAgent(ctx, &s.sessionClients)
 		agentID := resolution.AgentID
@@ -368,27 +356,76 @@ func (s *Server) SetEngineBridge(bridge *engine.Bridge) {
 }
 
 func (s *Server) registerTools() {
-	// Register built-in proxy tools
-	s.mcpServer.AddTool(listServersTool(), s.listServersHandler)
-
-	// Register upstream tools with TaskSupportOptional (allows async task-based approval)
+	// Build batch of all tools (built-in + upstream) for single AddTools call
+	// so mcp-go sends only one notifications/tools/list_changed to clients.
 	tools := s.pool.Tools()
+	batch := make([]server.ServerTool, 0, len(tools)+1)
+	names := make([]string, 0, len(tools)+1)
+
+	// Built-in proxy tool
+	batch = append(batch, server.ServerTool{Tool: listServersTool(), Handler: s.listServersHandler})
+	names = append(names, "list_servers")
+
+	// Upstream tools with TaskSupportOptional (allows async task-based approval)
 	for _, tool := range tools {
 		t := tool
 		if t.Execution == nil {
 			t.Execution = &mcp.ToolExecution{}
 		}
 		t.Execution.TaskSupport = mcp.TaskSupportOptional
-		s.mcpServer.AddTool(t, s.makeToolHandler(t.Name))
+		batch = append(batch, server.ServerTool{Tool: t, Handler: s.makeToolHandler(t.Name)})
 		s.unusedTools.RegisterTool(t.Name)
+		names = append(names, t.Name)
 	}
+
+	s.mcpServer.AddTools(batch...)
+	s.registeredTools = names
 	slog.Info("tools registered", "component", "proxy", "total", len(tools)+1, "upstream", len(tools))
 }
 
-// RefreshTools re-registers tools after an upstream reconnection.
+// RefreshTools re-registers tools after an upstream change.
+// Debounced (500ms) to coalesce rapid successive calls from overlapping
+// notification paths (pool rebuild, subscription, server management).
 func (s *Server) RefreshTools() {
-	for _, t := range s.pool.Tools() {
-		s.mcpServer.DeleteTools(t.Name)
+	s.refreshMu.Lock()
+	if s.refreshTimer != nil {
+		s.refreshTimer.Stop()
+	}
+	s.refreshTimer = time.AfterFunc(500*time.Millisecond, func() {
+		s.doRefreshTools()
+	})
+	s.refreshMu.Unlock()
+}
+
+func (s *Server) doRefreshTools() {
+	// Check if tool set actually changed before re-registering
+	newTools := s.pool.Tools()
+	newNames := make([]string, len(newTools))
+	for i, t := range newTools {
+		newNames[i] = t.Name
+	}
+	// Compare with currently registered tools (skip "list_servers" built-in)
+	changed := len(newNames)+1 != len(s.registeredTools)
+	if !changed {
+		existing := make(map[string]bool, len(s.registeredTools))
+		for _, n := range s.registeredTools {
+			existing[n] = true
+		}
+		for _, n := range newNames {
+			if !existing[n] {
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed && len(s.registeredTools) > 0 {
+		return // tool set unchanged, skip re-registration
+	}
+
+	// Delete ALL previously registered tools (not just current pool tools),
+	// to handle name changes from collision resolution (prefix ↔ unprefixed).
+	if len(s.registeredTools) > 0 {
+		s.mcpServer.DeleteTools(s.registeredTools...)
 	}
 	s.registerTools()
 }

@@ -53,10 +53,33 @@ var version = "dev"
 func main() {
 	cfgPath := flag.String("config", "", "Path to configuration file")
 	showVersion := flag.Bool("version", false, "Print version and exit")
+	resetDB := flag.Bool("reset", false, "Delete gateway database and exit with clean state")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Printf("recall-mcp-gateway %s\n", version)
+		os.Exit(0)
+	}
+
+	if *resetDB {
+		dataDir := config.DataDir()
+		dbPath := filepath.Join(dataDir, "gateway.db")
+		removed := false
+		if err := os.Remove(dbPath); err == nil {
+			fmt.Printf("Deleted %s\n", dbPath)
+			removed = true
+		}
+		// Also remove WAL/SHM files
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if err := os.Remove(dbPath + suffix); err == nil {
+				fmt.Printf("Deleted %s%s\n", dbPath, suffix)
+			}
+		}
+		if !removed {
+			fmt.Printf("No database found at %s (already clean)\n", dbPath)
+		} else {
+			fmt.Println("Gateway reset complete. Restart to begin fresh.")
+		}
 		os.Exit(0)
 	}
 
@@ -1266,11 +1289,15 @@ func loadConfig(path string) (*config.Config, error) {
 			fmt.Printf("  Docs:\n")
 			fmt.Printf("    http://localhost:8090/dashboard/#docs — full config reference\n\n")
 			fmt.Printf("  Starting with empty config (dashboard-only mode)...\n\n")
+			slog.Warn("dashboard using default credentials (admin/admin) — change password before exposing to network")
 			return &config.Config{
 				Proxy: config.ProxyConfig{
-					Port:      8090,
-					Dashboard: true,
-					Audit:     config.AuditConfig{Storage: "sqlite"},
+					Port:          8090,
+					Dashboard:     true,
+					DashboardUser: "admin",
+					// bcrypt hash of "admin" — matches configs/standalone.yaml default
+					DashboardPassHash: "$2a$10$xOSN3VOa3TPlwd/1znuNPe3XJN3GZkv12tmCVfo7Hy7MyPLy7cZX2",
+					Audit: config.AuditConfig{Storage: "sqlite"},
 				},
 			}, nil
 		}

@@ -125,7 +125,10 @@ func (a *AgentAuthenticator) Swap(agents []config.AgentConfig) {
 			hm[ag.TokenHash] = agentAuthEntry{AgentID: ag.ID, ExpiresAt: expiresAt}
 		}
 	}
-	a.data.Store(&agentAuthData{hashMap: hm})
+	// If no agents have tokens (e.g. all auto-discovered via _meta.clientInfo),
+	// keep anonymous mode so tokenless requests aren't blocked.
+	anon := len(hm) == 0
+	a.data.Store(&agentAuthData{hashMap: hm, anonymous: anon})
 }
 
 // SetOAuthValidator sets an optional OAuth token validator. Tokens not found
@@ -160,6 +163,7 @@ func (a *AgentAuthenticator) Authenticate(r *http.Request) (string, bool) {
 // Priority: JWT (external AS, exclusive) → static hash → built-in OAuth → fail.
 func (a *AgentAuthenticator) AuthenticateWithClaims(r *http.Request) AuthResult {
 	d := a.data.Load()
+
 	if d.anonymous && a.jwtCheck == nil {
 		return AuthResult{AgentID: "anonymous", OK: true, Source: IdentityAnonymous}
 	}

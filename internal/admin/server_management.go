@@ -83,14 +83,31 @@ func (h *ServerManagementHandlers) handleAdd(w http.ResponseWriter, r *http.Requ
 	ctx := context.Background()
 	if err := h.pool.AddServer(ctx, sc); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		resp := map[string]string{"error": err.Error()}
+		// Add actionable hints for common failure modes
+		errStr := err.Error()
+		switch {
+		case strings.Contains(errStr, "transport closed") || strings.Contains(errStr, "process exited"):
+			resp["hint"] = "The server process exited immediately. Verify the package name and command are correct."
+		case strings.Contains(errStr, "executable file not found") || strings.Contains(errStr, "not found in") || strings.Contains(errStr, "no such file"):
+			resp["hint"] = "Command not found. Ensure the runtime (node, npx, python3) is installed and in PATH."
+		case strings.Contains(errStr, "connection refused"):
+			resp["hint"] = "Server is not reachable. Verify the URL and that the server is running."
+		case strings.Contains(errStr, "no such host"):
+			resp["hint"] = "DNS lookup failed. Verify the hostname in the URL is correct."
+		case strings.Contains(errStr, "timeout") || strings.Contains(errStr, "deadline exceeded"):
+			resp["hint"] = "Connection timed out. The server may be slow to start or unreachable."
+		case strings.Contains(errStr, "already exists"):
+			resp["hint"] = "A server with this name already exists. Use a different name or remove the existing one first."
+		}
+		json.NewEncoder(w).Encode(resp)
 		return
 	}
 
 	// Persist to DB
 	h.saveServer(sc)
 
-	// Notify proxy
+	// Refresh proxy tool registration (debounced in RefreshTools to prevent loops)
 	if h.onChanged != nil {
 		h.onChanged()
 	}

@@ -22,3 +22,9 @@ func HasSavedConfig() bool {
 	_, err := os.Stat(SavedConfigPath())
 	return err == nil
 }
+
+// DataDir returns the gateway's data directory (~/.recall-mcp-gateway).
+func DataDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".recall-mcp-gateway")
+}

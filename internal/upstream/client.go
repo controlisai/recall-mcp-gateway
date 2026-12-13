@@ -68,8 +68,27 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 				slog.Info("server requires OAuth, switching to OAuth flow", "component", "client", "server", cfg.Name)
 				return newOAuthClient(ctx, cfg, oauth)
 			}
-			return nil, fmt.Errorf("http client for %s: %w", cfg.Name, err)
+			// Auto-detect: try SSE fallback for legacy servers
+			slog.Info("streamable HTTP failed, trying SSE transport", "component", "client", "server", cfg.Name, "error", err)
+			sseClient, sseErr := newSSEClient(cfg, provider)
+			if sseErr != nil {
+				return nil, fmt.Errorf("http client for %s (streamable and SSE both failed): %w", cfg.Name, err)
+			}
+			mcpClient = sseClient
+			slog.Info("connected via SSE transport (legacy)", "component", "client", "server", cfg.Name)
 		}
+	case "sse":
+		// Explicit SSE transport — skip streamable HTTP auto-detect
+		var authErr error
+		provider, authErr = buildAuthProvider(cfg)
+		if authErr != nil {
+			return nil, fmt.Errorf("auth for %s: %w", cfg.Name, authErr)
+		}
+		mcpClient, err = newSSEClient(cfg, provider)
+		if err != nil {
+			return nil, fmt.Errorf("sse client for %s: %w", cfg.Name, err)
+		}
+		slog.Info("connected via SSE transport", "component", "client", "server", cfg.Name)
 	case "oauth":
 		if oauth == nil {
 			return nil, fmt.Errorf("oauth transport for %s requires OAuthConnector", cfg.Name)
@@ -96,6 +115,19 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 	}
 
 	return c, nil
+}
+
+// newSSEClient creates an MCP client using legacy SSE transport.
+func newSSEClient(cfg config.ServerConfig, provider auth.Provider) (*client.Client, error) {
+	sseOpts := []transport.ClientOption{}
+	if provider.Name() != "none" {
+		if tp, ok := provider.(auth.TransportProvider); ok {
+			sseOpts = append(sseOpts, transport.WithHTTPClient(tp.HTTPClient()))
+		} else {
+			sseOpts = append(sseOpts, transport.WithHeaderFunc(provider.Headers))
+		}
+	}
+	return client.NewSSEMCPClient(cfg.URL, sseOpts...)
 }
 
 // Tools returns the tools discovered from this server.

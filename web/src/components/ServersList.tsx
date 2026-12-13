@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, TriangleAlert, Info } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, TriangleAlert, Info, FolderOpen, Github, Database, Brain, Search, MessageSquare, FileText, Globe, FlaskConical, HardDrive } from 'lucide-react'
 import type { Server, ToolProfile, ToolAnnotation, ConnectionEvent } from '@/lib/types'
 import {
   addServer,
@@ -22,12 +22,20 @@ const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospa
 
 function statusColor(status: string): string {
   if (status === 'connected') return 'var(--green)'
-  if (status === 'reconnecting' || status === 'idle-closed') return 'var(--amber)'
+  if (status === 'idle-closed') return 'var(--muted)'
+  if (status === 'reconnecting') return 'var(--amber)'
   return 'var(--red)'
 }
 
 function statusLabel(status: string): string {
+  if (status === 'idle-closed') return 'standby'
   return status
+}
+
+function statusTooltip(status: string): string {
+  if (status === 'idle-closed') return 'Connection closed after 5min idle. Reconnects automatically on next tool call.'
+  if (status === 'reconnecting') return 'Reconnecting to server...'
+  return ''
 }
 
 function riskColor(risk: string): string {
@@ -104,6 +112,31 @@ interface AddServerFormState {
   mtlsKey: string
   mtlsCa: string
 }
+
+interface ServerTemplate {
+  name: string
+  transport: 'stdio' | 'http'
+  command: string
+  args: string
+  envHint: string
+  description: string
+  icon: React.ReactNode
+}
+
+const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const
+
+const SERVER_TEMPLATES: ServerTemplate[] = [
+  { name: 'filesystem', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem /tmp', envHint: '', description: 'Read/write local files', icon: <FolderOpen {...ICON_PROPS} /> },
+  { name: 'github', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-github', envHint: 'GITHUB_TOKEN=ghp_...', description: 'Repos, issues, PRs', icon: <Github {...ICON_PROPS} /> },
+  { name: 'sqlite', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-sqlite /path/to/db.sqlite', envHint: '', description: 'Query SQLite databases', icon: <Database {...ICON_PROPS} /> },
+  { name: 'memory', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-memory', envHint: '', description: 'Persistent key-value store', icon: <Brain {...ICON_PROPS} /> },
+  { name: 'brave-search', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-brave-search', envHint: 'BRAVE_API_KEY=...', description: 'Web search via Brave', icon: <Search {...ICON_PROPS} /> },
+  { name: 'postgres', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-postgres postgresql://user:pass@localhost/db', envHint: '', description: 'Query PostgreSQL', icon: <HardDrive {...ICON_PROPS} /> },
+  { name: 'slack', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-slack', envHint: 'SLACK_BOT_TOKEN=xoxb-...', description: 'Channels and messages', icon: <MessageSquare {...ICON_PROPS} /> },
+  { name: 'google-drive', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-google-drive', envHint: '', description: 'Google Drive files', icon: <FileText {...ICON_PROPS} /> },
+  { name: 'puppeteer', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-puppeteer', envHint: '', description: 'Browser automation', icon: <Globe {...ICON_PROPS} /> },
+  { name: 'everything', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-everything', envHint: '', description: 'Test server (all features)', icon: <FlaskConical {...ICON_PROPS} /> },
+]
 
 const emptyForm: AddServerFormState = {
   name: '', transport: 'http', url: '', command: '', args: '', envVars: '',
@@ -197,7 +230,11 @@ export function ServersList() {
   }
 
   const handleRemove = async (name: string) => {
-    if (!confirm(`Remove server "${name}"? This will disconnect and remove all its tools.`)) return
+    const affectedRules = rules.filter(r => r.server === name)
+    const ruleWarning = affectedRules.length > 0
+      ? `\n\n${affectedRules.length} rule(s) reference this server and will become orphaned.`
+      : ''
+    if (!confirm(`Remove server "${name}"? This will disconnect and remove all its tools.${ruleWarning}`)) return
     try {
       await removeServer(name)
       // Reconnect SSE to refresh server list
@@ -216,7 +253,7 @@ export function ServersList() {
     } else {
       cfg.transport = 'stdio'
       cfg.command = form.command
-      if (form.args.trim()) cfg.args = form.args.trim().split(/\s+/)
+      if (form.args.trim()) cfg.args = form.args.trim().split(/\s+/).filter(Boolean)
       if (form.envVars.trim()) {
         cfg.env = {}
         for (const line of form.envVars.split('\n')) {
@@ -314,6 +351,38 @@ export function ServersList() {
         <div style={{
           padding: '16px 20px', borderBottom: '1px solid var(--border)',
         }}>
+          {/* Quick Add templates — only show for new servers */}
+          {!editingServer && (
+            <div style={{ marginBottom: '14px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Quick Add</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
+                {SERVER_TEMPLATES.map(t => (
+                  <button key={t.name} type="button"
+                    onClick={() => setForm(f => ({
+                      ...f,
+                      name: t.name,
+                      transport: t.transport,
+                      command: t.command,
+                      args: t.args,
+                      envVars: t.envHint,
+                    }))}
+                    style={{
+                      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '6px',
+                      padding: '8px 6px', cursor: 'pointer', textAlign: 'center', fontSize: '11px',
+                      color: 'var(--text)', transition: 'border-color 0.15s',
+                    }}
+                    onMouseOver={e => (e.currentTarget.style.borderColor = 'var(--accent)')}
+                    onMouseOut={e => (e.currentTarget.style.borderColor = 'var(--border)')}
+                  >
+                    <div style={{ marginBottom: '4px', color: 'var(--muted)' }}>{t.icon}</div>
+                    <div style={{ fontWeight: 600, fontSize: '15px' }}>{t.name}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>{t.description}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Row 1: Name, Transport, Server Type */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
             <div>
@@ -331,6 +400,9 @@ export function ServersList() {
                 <option value="http">http (URL)</option>
                 <option value="stdio">stdio (command)</option>
               </select>
+              <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
+                {form.transport === 'stdio' ? 'Gateway spawns and manages the process' : 'Connect to a running server over HTTP'}
+              </div>
             </div>
             <div>
               <label style={labelStyle}>Server Type</label>
@@ -582,6 +654,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
 
   const sColor = statusColor(server.status)
   const sLabel = statusLabel(server.status)
+  const sTooltip = statusTooltip(server.status)
 
   return (
     <div
@@ -603,10 +676,10 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexWrap: 'wrap' }}>
           {/* Status badge */}
-          <span style={{
+          <span title={sTooltip || undefined} style={{
             fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
             background: `color-mix(in srgb, ${sColor} 12%, transparent)`, color: sColor,
-            fontWeight: 500,
+            fontWeight: 500, cursor: sTooltip ? 'help' : undefined,
           }}>
             {sLabel}
           </span>

@@ -8,6 +8,7 @@ import {
   deleteAgent,
   updateAgentServers,
   updateAgentProduct,
+  updateAgent,
   rotateAgentToken,
   type AgentConfig,
   type RuleEntry,
@@ -284,7 +285,7 @@ export function AgentsList() {
               <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: hasAS ? 'pointer' : 'default', color: hasAS ? 'var(--text)' : 'var(--muted)' }}>
                 <input type="radio" name="auth-method" checked={formAuthMethod === 'jwt'}
                   disabled={!hasAS} onChange={() => { setFormAuthMethod('jwt'); setFormGenToken(false) }} />
-                JWT (external AS)
+                JWT (external AS){!hasAS && ' — not configured'}
               </label>
             </div>
           </div>
@@ -365,6 +366,9 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
 }) {
   const [hovered, setHovered] = useState(false)
   const [toolPopup, setToolPopup] = useState<{ name: string; pos: { x: number; y: number } } | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [editArchetype, setEditArchetype] = useState(agent.archetype || 'autonomous')
+  const [editSaving, setEditSaving] = useState(false)
   const archetype = agent.archetype || 'autonomous'
 
   // Compute last-seen per tool for stale indicator (7 days)
@@ -532,15 +536,47 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
         <div style={{ padding: '0 20px 14px 20px' }}>
           {/* Archetype & Auth — two columns */}
           <div style={{
-            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '14px',
+            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '8px',
           }}>
             <div>
               <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
                 Archetype
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text)' }}>
-                {archetypeLabels[archetype] || archetype}
-              </div>
+              {editing ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <select value={editArchetype} onChange={e => setEditArchetype(e.target.value)}
+                    style={{ fontSize: '12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)', padding: '3px 6px' }}>
+                    <option value="autonomous">Autonomous</option>
+                    <option value="user_embedded">User-embedded</option>
+                    <option value="delegated">Delegated</option>
+                  </select>
+                  <button disabled={editSaving} onClick={async e => {
+                    e.stopPropagation()
+                    setEditSaving(true)
+                    try {
+                      await updateAgent(agent.id, { archetype: editArchetype })
+                      onUpdate()
+                      setEditing(false)
+                    } catch { /* ignore */ }
+                    setEditSaving(false)
+                  }} style={{ fontSize: '11px', padding: '2px 10px', borderRadius: '4px', border: 'none', background: 'var(--accent)', color: '#fff', cursor: 'pointer' }}>
+                    {editSaving ? '...' : 'Save'}
+                  </button>
+                  <button onClick={() => setEditing(false)} style={{ fontSize: '11px', color: 'var(--muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div style={{ fontSize: '12px', color: 'var(--text)' }}>
+                  {archetypeLabels[archetype] || archetype}
+                  {' '}
+                  <button onClick={e => { e.stopPropagation(); setEditing(true); setEditArchetype(agent.archetype || 'autonomous') }}
+                    style={{ fontSize: '10px', color: 'var(--muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
+                    title="Edit archetype">
+                    ✎
+                  </button>
+                </div>
+              )}
             </div>
             <div>
               <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
@@ -560,6 +596,46 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
                       ↻ Rotate
                     </button>
                   </>
+                ) : agent.source === 'auto-discovered' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{
+                        fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
+                        background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)',
+                      }}>MCP</span>
+                      Identified via MCP client info
+                      {!agent.authRiskAccepted && (
+                        <span title="This agent connects without authentication" style={{
+                          fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
+                          background: 'color-mix(in srgb, var(--amber) 12%, transparent)', color: 'var(--amber)',
+                        }}>No Auth</span>
+                      )}
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button onClick={e => { e.stopPropagation(); onRotateToken() }} style={{
+                        fontSize: '11px', color: 'var(--accent)', background: 'transparent',
+                        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+                        padding: '2px 8px', cursor: 'pointer',
+                      }}>
+                        Generate token
+                      </button>
+                      {!agent.authRiskAccepted && (
+                        <button onClick={async e => {
+                          e.stopPropagation()
+                          try {
+                            await updateAgent(agent.id, { authRiskAccepted: true } as any)
+                            onUpdate()
+                          } catch { /* ignore */ }
+                        }} style={{
+                          fontSize: '11px', color: 'var(--muted)', background: 'transparent',
+                          border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+                          padding: '2px 8px', cursor: 'pointer',
+                        }}>
+                          Accept risk
+                        </button>
+                      )}
+                    </span>
+                  </div>
                 ) : (
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span style={{

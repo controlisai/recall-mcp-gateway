@@ -91,6 +91,9 @@ type Pool struct {
 	// Registry rebuild notification — called after registry is rebuilt (for profiling, etc.)
 	onRegistryRebuilt func()
 
+	// Hash of last registry state to skip redundant onRegistryRebuilt callbacks
+	lastRegistryHash uint64
+
 	// Global MCP header mode default (per-server overrides in ServerConfig)
 	globalHeaderMode string
 }
@@ -1492,7 +1495,24 @@ func (p *Pool) rebuildRegistry() {
 	p.mu.RUnlock()
 
 	collisions := p.registry.Build(serverTools)
-	slog.Info("registry rebuilt", "component", "pool", "tools", p.registry.ToolCount(), "collisions", collisions)
+	toolCount := p.registry.ToolCount()
+
+	// Compute a simple hash of tool names to detect actual changes
+	var hash uint64
+	for _, t := range p.registry.Tools() {
+		for _, c := range t.Name {
+			hash = hash*31 + uint64(c)
+		}
+		hash = hash*31 + uint64(len(t.Name))
+	}
+
+	if hash == p.lastRegistryHash && toolCount > 0 {
+		slog.Debug("registry unchanged, skipping rebuild notification", "component", "pool", "tools", toolCount)
+		return
+	}
+	p.lastRegistryHash = hash
+
+	slog.Info("registry rebuilt", "component", "pool", "tools", toolCount, "collisions", collisions)
 
 	if p.onRegistryRebuilt != nil {
 		p.onRegistryRebuilt()

@@ -97,7 +97,9 @@ jobs:
           push: true
           tags: |
             controlisai/recall-mcp-gateway:${{ steps.version.outputs.tag }}
+            controlisai/recall-mcp-gateway:latest
             ghcr.io/controlisai/recall-mcp-gateway:${{ steps.version.outputs.tag }}
+            ghcr.io/controlisai/recall-mcp-gateway:latest
 
       - name: Build and push (stable)
         if: steps.version.outputs.is_prerelease == 'false'

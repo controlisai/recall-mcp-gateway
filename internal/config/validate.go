@@ -32,6 +32,13 @@ func Validate(cfg *Config) error {
 			if s.Command == "" {
 				return fmt.Errorf("config: servers[%d] (%s): command is required for stdio transport", i, s.Name)
 			}
+		case "sse":
+			if s.URL == "" {
+				return fmt.Errorf("config: servers[%d] (%s): url is required for sse transport", i, s.Name)
+			}
+			if _, err := url.ParseRequestURI(s.URL); err != nil {
+				return fmt.Errorf("config: servers[%d] (%s): invalid url: %w", i, s.Name, err)
+			}
 		case "oauth":
 			if s.URL == "" {
 				return fmt.Errorf("config: servers[%d] (%s): url is required for oauth transport", i, s.Name)
@@ -40,7 +47,7 @@ func Validate(cfg *Config) error {
 				return fmt.Errorf("config: servers[%d] (%s): invalid url: %w", i, s.Name, err)
 			}
 		default:
-			return fmt.Errorf("config: servers[%d] (%s): transport must be \"http\", \"stdio\", or \"oauth\", got %q", i, s.Name, s.Transport)
+			return fmt.Errorf("config: servers[%d] (%s): transport must be \"http\", \"stdio\", \"sse\", or \"oauth\", got %q", i, s.Name, s.Transport)
 		}
 
 		// Validate auth config

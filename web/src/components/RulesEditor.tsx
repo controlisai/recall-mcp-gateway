@@ -24,8 +24,8 @@ function actionColor(action: string): string {
 
 function actionLabel(action: string): string {
   switch (action) {
-    case 'require_approval': return 'approval'
-    case 'require_consent': return 'consent'
+    case 'require_approval': return 'approval (admin decides)'
+    case 'require_consent': return 'consent (user decides)'
     case 'rate_limit': return 'rate limit'
     default: return action
   }
@@ -55,6 +55,8 @@ const emptyRuleForm: RuleFormState = {
 export function RulesEditor() {
   const defaultAction = useGatewayStore(s => s.defaultAction)
   const toolProfiles = useGatewayStore(s => s.tools)
+  const servers = useGatewayStore(s => s.servers)
+  const serverNames = useMemo(() => new Set(servers.map(sv => sv.name)), [servers])
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [showForm, setShowForm] = useState(false)
@@ -112,25 +114,8 @@ export function RulesEditor() {
   }, [toolProfiles])
 
   // Get archetype of selected agent
-  const selectedAgentArchetype = useMemo(() => {
-    if (!form.agent) return null
-    const a = agents.find(a => a.id === form.agent)
-    return a?.archetype || 'autonomous'
-  }, [form.agent, agents])
-
-  // Available actions depend on whether agent is selected and archetype
-  const availableActions = useMemo(() => {
-    if (!form.agent) {
-      return ['allow', 'block', 'rate_limit', 'hide']
-    }
-    const base = ['allow', 'block', 'rate_limit', 'hide']
-    if (selectedAgentArchetype === 'user_embedded') {
-      base.push('require_consent')
-    } else {
-      base.push('require_approval')
-    }
-    return base
-  }, [form.agent, selectedAgentArchetype])
+  // All governance actions always visible
+  const availableActions = ['allow', 'block', 'rate_limit', 'hide', 'require_consent', 'require_approval']
 
   const onToolChange = (tool: string) => {
     const server = toolServerMap[tool] || ''
@@ -413,7 +398,7 @@ export function RulesEditor() {
 
           {/* Table rows */}
           {displayRules.map((rule, i) => (
-            <RuleRow key={i} rule={rule} index={rule.originalIndex} onDelete={handleDelete} onEdit={handleEdit} toolNames={discoveredTools} />
+            <RuleRow key={i} rule={rule} index={rule.originalIndex} onDelete={handleDelete} onEdit={handleEdit} toolNames={discoveredTools} serverNames={serverNames} />
           ))}
         </div>
       ) : (
@@ -425,12 +410,13 @@ export function RulesEditor() {
   )
 }
 
-function RuleRow({ rule, index, onDelete, onEdit, toolNames }: {
+function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
   rule: RuleEntry & { originalIndex: number }
   index: number
   onDelete: (index: number) => void
   onEdit: (rule: RuleEntry & { originalIndex: number }) => void
   toolNames: string[]
+  serverNames: Set<string>
 }) {
   const [hovered, setHovered] = useState(false)
   const color = actionColor(rule.action)
@@ -482,10 +468,14 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames }: {
 
       {/* Server */}
       <span style={{
-        color: rule.server ? 'var(--accent)' : 'var(--muted)', fontSize: '12px',
+        color: rule.server ? (rule.server && !serverNames.has(rule.server) ? 'var(--amber)' : 'var(--accent)') : 'var(--muted)',
+        fontSize: '12px',
         fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>
+      }} title={rule.server && !serverNames.has(rule.server) ? 'Server no longer exists' : undefined}>
         {rule.server || 'all'}
+        {rule.server && !serverNames.has(rule.server) && (
+          <span style={{ fontSize: '10px', color: 'var(--amber)', marginLeft: '4px' }}>⚠</span>
+        )}
       </span>
 
       {/* Agent */}
