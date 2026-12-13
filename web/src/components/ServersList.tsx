@@ -34,6 +34,13 @@ function statusLabel(status: string): string {
   return status
 }
 
+// Strip server prefix from tool name for display under server group
+// e.g., "test-http__echo" → "echo" when displayed under test-http
+function displayToolName(toolName: string, serverName: string): string {
+  const prefix = serverName + '__'
+  return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : toolName
+}
+
 function statusTooltip(status: string): string {
   if (status === 'idle-closed') return 'Connection closed after 5min idle. Reconnects automatically on next tool call.'
   if (status === 'reconnecting') return 'Reconnecting to server...'
@@ -891,7 +898,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                           fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
                           transition: 'border-color 0.15s',
                         }}>
-                        {tool.name}
+                        {displayToolName(tool.name, tool.server)}
                         {/* Annotation badges */}
                         {ann?.readOnlyHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)' }}>RO</span>}
                         {ann?.destructiveHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>⚠D</span>}
