@@ -318,6 +318,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			HasToken               bool     `json:"hasToken"`
 			Source                 string   `json:"source,omitempty"`
 			AuthRiskAccepted       bool     `json:"authRiskAccepted,omitempty"`
+			AuthMethod             string   `json:"authMethod,omitempty"`
 		}
 		agents := make([]agentResponse, len(h.agents))
 		for i, a := range h.agents {
@@ -350,6 +351,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				HasToken:               a.TokenHash != "",
 				Source:                 a.Source,
 				AuthRiskAccepted:       a.AuthRiskAccepted,
+				AuthMethod:             a.AuthMethod,
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{
@@ -551,6 +553,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			Product           *string   `json:"product,omitempty"`
 			Archetype         *string   `json:"archetype,omitempty"`
 			AuthRiskAccepted  *bool     `json:"authRiskAccepted,omitempty"`
+			AuthMethod        *string   `json:"authMethod,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -611,6 +614,13 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				}
 				if body.AuthRiskAccepted != nil {
 					h.agents[i].AuthRiskAccepted = *body.AuthRiskAccepted
+				}
+				if body.AuthMethod != nil {
+					h.agents[i].AuthMethod = *body.AuthMethod
+					// Switching to JWT: clear the token hash (identity comes from JWT sub claim)
+					if *body.AuthMethod == config.AuthMethodJWT {
+						h.agents[i].TokenHash = ""
+					}
 				}
 				found = true
 				break

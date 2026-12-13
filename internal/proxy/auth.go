@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -170,6 +171,7 @@ func (a *AgentAuthenticator) AuthenticateWithClaims(r *http.Request) AuthResult 
 
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
+		slog.Debug("no Authorization header", "component", "auth")
 		return AuthResult{}
 	}
 
@@ -186,6 +188,7 @@ func (a *AgentAuthenticator) AuthenticateWithClaims(r *http.Request) AuthResult 
 		claims, err := a.jwtCheck.Validate(token)
 		if err != nil {
 			// JWT-formatted token failed validation — reject (don't fall through).
+			slog.Warn("JWT validation failed", "component", "auth", "error", err.Error())
 			return AuthResult{}
 		}
 		agentID := claims.Subject

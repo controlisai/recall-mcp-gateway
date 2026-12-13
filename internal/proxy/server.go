@@ -462,6 +462,33 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			s.onAgentDiscovered(agentID)
 		}
 
+		// Enforce per-agent auth method requirement
+		if reqMethod := s.agentAuthMethod(agentID); reqMethod != "" {
+			allowed := false
+			switch reqMethod {
+			case config.AuthMethodJWT:
+				allowed = resolution.IdentitySource == IdentityJWT
+			case config.AuthMethodToken:
+				allowed = resolution.IdentitySource == IdentityBearerToken
+			}
+			if !allowed {
+				rid := RequestIDFromContext(ctx)
+				if rid == "" {
+					rid = generateRequestID()
+				}
+				s.auditor.Log(audit.Entry{
+					Timestamp:      time.Now().UTC(),
+					RequestID:      rid,
+					AgentID:        agentID,
+					Tool:           exposedName,
+					Decision:       "block",
+					Mode:           "auth",
+					DecisionReason: "agent requires " + reqMethod + " authentication",
+				})
+				return governanceError(ErrCodeUnauthorized, rid, "agent requires %s authentication", reqMethod), nil
+			}
+		}
+
 		requestID := RequestIDFromContext(ctx)
 		if requestID == "" {
 			requestID = generateRequestID()
@@ -1173,6 +1200,19 @@ func (s *Server) resolveAPIKey(agentID string) string {
 					return p.APIKey
 				}
 			}
+		}
+	}
+	return ""
+}
+
+// agentAuthMethod returns the required auth method for an agent, or "" if no preference.
+func (s *Server) agentAuthMethod(agentID string) string {
+	s.agentMu.RLock()
+	agents := s.agentConfigs
+	s.agentMu.RUnlock()
+	for _, a := range agents {
+		if a.ID == agentID {
+			return a.AuthMethod
 		}
 	}
 	return ""

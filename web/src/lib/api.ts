@@ -58,6 +58,7 @@ export interface AgentConfig {
   source?: string
   orgId?: string
   authRiskAccepted?: boolean
+  authMethod?: string // "token", "jwt", "" (unset)
 }
 
 export interface ServerConfig {
