@@ -126,8 +126,7 @@ export interface RuleEntry {
   action: string
   actions?: Record<string, string>
   agents?: string[]
-  rateLimit?: number
-  ratePeriod?: string
+  rate_limit?: string
   reason?: string
   notify?: string
   retryMethod?: string
@@ -412,7 +411,7 @@ export function rotateAgentToken(id: string) {
 
 // --- Rules CRUD ---
 
-export function createRule(rule: Omit<RuleEntry, 'rateLimit' | 'ratePeriod'> & { rate_limit?: string }) {
+export function createRule(rule: RuleEntry) {
   return apiFetch<{ status: string; rule: RuleEntry; index: number }>('/admin/v1/rules', {
     method: 'POST',
     body: JSON.stringify(rule),

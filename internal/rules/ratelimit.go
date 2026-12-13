@@ -80,7 +80,12 @@ func parseRateLimit(s string) (int, time.Duration, error) {
 	}
 
 	var window time.Duration
-	switch strings.TrimSpace(parts[1]) {
+	period := strings.TrimSpace(parts[1])
+	// Support both "m" and "1m" formats (strip leading digits)
+	for len(period) > 0 && period[0] >= '0' && period[0] <= '9' {
+		period = period[1:]
+	}
+	switch period {
 	case "second", "s":
 		window = time.Second
 	case "minute", "m":
@@ -88,7 +93,7 @@ func parseRateLimit(s string) (int, time.Duration, error) {
 	case "hour", "h":
 		window = time.Hour
 	default:
-		return 0, 0, fmt.Errorf("invalid period in rate limit: %s", parts[1])
+		return 0, 0, fmt.Errorf("invalid period in rate limit: %s (use s, m, or h)", parts[1])
 	}
 
 	return count, window, nil

@@ -134,7 +134,7 @@ export function RulesEditor() {
   const handleEdit = (rule: RuleEntry & { originalIndex: number }) => {
     setForm({
       tool: rule.tool, server: rule.server || '', agent: rule.agents?.[0] || '',
-      action: rule.action, reason: rule.reason || '', rateLimit: rule.rateLimit ? `${rule.rateLimit}/${rule.ratePeriod || '1m'}` : '',
+      action: rule.action, reason: rule.reason || '', rateLimit: rule.rate_limit || '',
       notify: rule.notify || '', retryMethod: rule.retryMethod || 'poll',
       statusWebhook: rule.statusWebhook || '',
       consentTitle: rule.consentForm?.title || '', consentDescription: rule.consentForm?.description || '',
@@ -173,7 +173,7 @@ export function RulesEditor() {
       if (editingIndex !== null) {
         await deleteRule(editingIndex)
       }
-      await createRule(payload as Parameters<typeof createRule>[0])
+      await createRule(payload as unknown as RuleEntry)
       resetForm()
       await loadData()
     } catch (e) {
@@ -316,9 +316,9 @@ export function RulesEditor() {
           {/* Rate limit fields */}
           {form.action === 'rate_limit' && (
             <div style={{ marginBottom: '12px' }}>
-              <label style={labelStyle}>Rate Limit (e.g., 10/1m, 100/1h)</label>
+              <label style={labelStyle}>Rate Limit (e.g., 10/m, 100/h, 5/s)</label>
               <input style={{ ...inputStyle, maxWidth: '200px' }} value={form.rateLimit}
-                placeholder="10/1m"
+                placeholder="10/m"
                 onChange={e => setForm(f => ({ ...f, rateLimit: e.target.value }))} />
             </div>
           )}
@@ -469,9 +469,9 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
         }}>
           {actionLabel(rule.action)}
         </span>
-        {rule.action === 'rate_limit' && rule.rateLimit && (
+        {rule.action === 'rate_limit' && rule.rate_limit && (
           <span style={{ fontSize: '10px', color: 'var(--muted)', marginLeft: '4px', fontFamily: MONO }}>
-            {rule.rateLimit}/{rule.ratePeriod || '1m'}
+            {rule.rate_limit}
           </span>
         )}
       </span>

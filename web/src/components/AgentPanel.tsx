@@ -209,9 +209,9 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
                     }}>
                       {r.action}
                     </span>
-                    {r.action === 'rate_limit' && r.rateLimit && (
+                    {r.action === 'rate_limit' && r.rate_limit && (
                       <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                        {r.rateLimit}/{r.ratePeriod || 'minute'}
+                        {r.rate_limit}
                       </span>
                     )}
                   </div>
