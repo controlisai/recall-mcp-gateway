@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
+import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import {
   fetchRulesConfig,
@@ -64,6 +65,7 @@ export function RulesEditor() {
   const [form, setForm] = useState<RuleFormState>(emptyRuleForm)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
   const loadData = useCallback(async () => {
     try {
@@ -181,14 +183,21 @@ export function RulesEditor() {
     }
   }
 
-  const handleDelete = async (index: number) => {
-    if (!confirm('Delete this rule?')) return
-    try {
-      await deleteRule(index)
-      await loadData()
-    } catch (e) {
-      setError(String(e))
-    }
+  const handleDelete = (index: number) => {
+    showConfirm({
+      title: 'Delete rule',
+      message: 'Delete this rule? This cannot be undone.',
+      confirmLabel: 'Delete',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteRule(index)
+          await loadData()
+        } catch (e) {
+          setError(String(e))
+        }
+      },
+    })
   }
 
   const handleDefaultToggle = async (action: 'allow' | 'block') => {
@@ -406,6 +415,7 @@ export function RulesEditor() {
           No rules configured — click + Add Rule to create your first.
         </div>
       )}
+      {confirmModal}
     </div>
   )
 }

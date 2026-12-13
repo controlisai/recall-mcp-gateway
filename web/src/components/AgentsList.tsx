@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
+import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import {
@@ -102,6 +103,7 @@ export function AgentsList() {
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
   const loadData = useCallback(async () => {
     try {
@@ -144,14 +146,21 @@ export function AgentsList() {
     }
   }
 
-  const handleDelete = async (id: string) => {
-    if (!confirm(`Delete agent "${id}"?`)) return
-    try {
-      await deleteAgent(id)
-      await loadData()
-    } catch (e) {
-      setError(String(e))
-    }
+  const handleDelete = (id: string) => {
+    showConfirm({
+      title: 'Delete agent',
+      message: `Delete agent "${id}"? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteAgent(id)
+          await loadData()
+        } catch (e) {
+          setError(String(e))
+        }
+      },
+    })
   }
 
   const handleServerToggle = async (agent: AgentConfig, serverName: string, enabled: boolean) => {
@@ -167,15 +176,21 @@ export function AgentsList() {
     }
   }
 
-  const handleRotateToken = async (id: string) => {
-    if (!confirm(`Rotate token for "${id}"? The old token will be invalidated.`)) return
-    try {
-      const resp = await rotateAgentToken(id)
-      setNewToken(resp.token)
-      await loadData()
-    } catch (e) {
-      setError(String(e))
-    }
+  const handleRotateToken = (id: string) => {
+    showConfirm({
+      title: 'Generate token',
+      message: `Generate a new token for "${id}"? Any existing token will be invalidated.`,
+      confirmLabel: 'Generate',
+      onConfirm: async () => {
+        try {
+          const resp = await rotateAgentToken(id)
+          setNewToken(resp.token)
+          await loadData()
+        } catch (e) {
+          setError(String(e))
+        }
+      },
+    })
   }
 
   const inputStyle: React.CSSProperties = {
@@ -346,6 +361,7 @@ export function AgentsList() {
           onUpdate={loadData}
         />
       ))}
+      {confirmModal}
     </div>
   )
 }

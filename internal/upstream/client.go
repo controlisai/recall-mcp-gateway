@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mark3labs/mcp-go/client"
@@ -70,7 +71,7 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 			}
 			// Auto-detect: try SSE fallback for legacy servers
 			slog.Info("streamable HTTP failed, trying SSE transport", "component", "client", "server", cfg.Name, "error", err)
-			sseClient, sseErr := newSSEClient(cfg, provider)
+			sseClient, sseErr := newSSEClient(ctx, cfg, provider)
 			if sseErr != nil {
 				return nil, fmt.Errorf("http client for %s (streamable and SSE both failed): %w", cfg.Name, err)
 			}
@@ -84,7 +85,7 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 		if authErr != nil {
 			return nil, fmt.Errorf("auth for %s: %w", cfg.Name, authErr)
 		}
-		mcpClient, err = newSSEClient(cfg, provider)
+		mcpClient, err = newSSEClient(ctx, cfg, provider)
 		if err != nil {
 			return nil, fmt.Errorf("sse client for %s: %w", cfg.Name, err)
 		}
@@ -106,6 +107,28 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 
 	if err := c.initialize(ctx); err != nil {
 		mcpClient.Close()
+		// Auto-detect: if streamable HTTP initialization fails (4xx = likely SSE server),
+		// try SSE fallback before giving up
+		if cfg.Transport == "http" && strings.Contains(err.Error(), "4xx") {
+			slog.Info("streamable HTTP init failed, trying SSE fallback", "component", "client", "server", cfg.Name)
+			sseClient, sseErr := newSSEClient(ctx, cfg, provider)
+			if sseErr != nil {
+				slog.Warn("SSE fallback failed to start", "component", "client", "server", cfg.Name, "error", sseErr)
+			} else {
+				c.mcpClient = sseClient
+				if err2 := c.initialize(ctx); err2 != nil {
+					slog.Warn("SSE fallback init failed", "component", "client", "server", cfg.Name, "error", err2)
+					sseClient.Close()
+				} else {
+					slog.Info("connected via SSE transport (auto-detected)", "component", "client", "server", cfg.Name)
+					if err3 := c.fetchTools(ctx); err3 != nil {
+						sseClient.Close()
+						return nil, fmt.Errorf("list tools for %s (SSE): %w", cfg.Name, err3)
+					}
+					return c, nil
+				}
+			}
+		}
 		return nil, fmt.Errorf("initialize %s: %w", cfg.Name, err)
 	}
 
@@ -117,8 +140,9 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 	return c, nil
 }
 
-// newSSEClient creates an MCP client using legacy SSE transport.
-func newSSEClient(cfg config.ServerConfig, provider auth.Provider) (*client.Client, error) {
+// newSSEClient creates and starts an MCP client using legacy SSE transport.
+// SSE transport requires Start() to connect to the SSE endpoint before Initialize().
+func newSSEClient(ctx context.Context, cfg config.ServerConfig, provider auth.Provider) (*client.Client, error) {
 	sseOpts := []transport.ClientOption{}
 	if provider.Name() != "none" {
 		if tp, ok := provider.(auth.TransportProvider); ok {
@@ -127,7 +151,14 @@ func newSSEClient(cfg config.ServerConfig, provider auth.Provider) (*client.Clie
 			sseOpts = append(sseOpts, transport.WithHeaderFunc(provider.Headers))
 		}
 	}
-	return client.NewSSEMCPClient(cfg.URL, sseOpts...)
+	c, err := client.NewSSEMCPClient(cfg.URL, sseOpts...)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Start(ctx); err != nil {
+		return nil, fmt.Errorf("sse start: %w", err)
+	}
+	return c, nil
 }
 
 // Tools returns the tools discovered from this server.
