@@ -49,7 +49,7 @@ recall-mcp-gateway
 ### Docker
 
 ```bash
-docker run -p 8090:8090 controlisai/recall-mcp-gateway:v1.0.0-beta.7
+docker run -p 8090:8090 controlisai/recall-mcp-gateway:latest
 ```
 
 ### From Source
@@ -67,8 +67,10 @@ Open http://localhost:8090/dashboard — no config needed. Add MCP servers, crea
 
 | Guide | Covers |
 |-------|--------|
+| [Docker Testing Guide](docs/client/docker-testing-guide.md) | Pull image, configure all MCP server types, set up agents, connect Claude end-to-end |
 | [Deployment Guide](docs/client/deployment-guide.md) | Production setup: Docker, Helm, TLS, auth, PostgreSQL, full config reference |
 | [Usage Guide](docs/client/usage-guide.md) | Agents, rules, approval workflows, framework connection, dashboard |
+| [Compliance Guide](docs/client/compliance-guide.md) | Compliance scoring, recommendations, governance gap analysis |
 | [Security Hardening](docs/client/security-hardening-guide.md) | Production security checklist, JWT, CORS, audit integrity |
 
 ## Features
