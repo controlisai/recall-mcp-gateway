@@ -345,11 +345,56 @@ web/
 - All clickable elements: minimum 32px touch target, 15px font for navigation items
 - Badge text uses `--muted`, only icons get signature colors
 
+## UI Components
+
+- **ConfirmModal** (`web/src/components/ConfirmModal.tsx`): Shared styled modal for all destructive confirmations. Never use native `confirm()`. Use the `useConfirmModal()` hook for simple confirm/cancel flows.
+- **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
+- **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
+
+## Agent Authentication
+
+Three methods active simultaneously, detected by `Authorization` header format:
+- **Gateway token** (`rp_...`): SHA-256 hash lookup. Generated via dashboard or API.
+- **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS).
+- **Anonymous** (no header): Agent identified by `clientInfo.name` from MCP `initialize` handshake.
+
+When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`).
+
+`tools/list` is never blocked for unauthorized clients — only `tools/call` requires auth.
+
+## SSE Transport
+
+- Explicit: `transport: "sse"` in config. Uses `client.NewSSEMCPClient` + `Start()` before `Initialize()`.
+- Auto-detect: `transport: "http"` tries streamable HTTP first, falls back to SSE on 4xx at initialization.
+- SSE servers always get `ServerEra = "legacy"` regardless of protocol version.
+- Era must be set explicitly in both `Pool.Connect()` and `Pool.AddServer()` paths.
+
+## Rate Limiting
+
+Format: `N/period` where period is `s`, `m`, or `h`. Leading digits in period are stripped (`1m` → `m`).
+Examples: `10/m` (10 per minute), `100/h`, `5/s`. Both `2/m` and `2/1m` work.
+Key: `agentID:toolName`. Rate limit rule action is `rate_limit`; blocked action is `rate_limited`.
+
+## Tool Registration (Infinite Loop Prevention)
+
+- `RefreshTools()` is debounced (500ms) to coalesce rapid calls
+- `doRefreshTools()` has a change guard — skips if tool set unchanged
+- `registerTools()` uses batch `AddTools()` for single notification to clients
+- `rebuildRegistry()` has a hash guard — skips `onRegistryRebuilt` if tool names unchanged
+- Track `registeredTools` slice to delete ALL old names on refresh (handles collision name changes)
+
 ## CI/CD
 
 GitHub Actions workflows in `.github/workflows/`:
 - **ci.yml** — runs on push and PR: build, test, vet
-- **release.yml** — release workflow: cross-compile, package, Docker image, Helm chart
+- **release.yml** — release workflow: cross-compile, package, Docker image (with `latest` tag for prerelease), Helm chart
+
+## Docker
+
+- Image includes Node.js + Python for stdio MCP servers
+- Zero-config mode sets default dashboard auth (admin/admin) with WARN log
+- `--reset` flag deletes gateway DB and exits
+- Mount volume for persistent state: `-v gateway-data:/data`
 
 ## Module Path
 
