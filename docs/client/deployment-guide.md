@@ -533,6 +533,48 @@ The gateway supports three agent authentication methods simultaneously. It detec
 - **Anonymous access** works when no agents have tokens configured. Auto-discovered agents (e.g., Claude Code connecting locally) use this by default. The dashboard shows a "No Auth" warning that can be acknowledged or resolved by generating a token.
 - Format detection is unambiguous: `rp_...` → gateway token, 3-part dot-separated → JWT, missing → anonymous.
 
+### Connecting MCP clients
+
+**Claude Code (CLI):**
+```bash
+# Without auth (anonymous — for local development)
+claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
+
+# With token auth
+claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
+  --header "Authorization: Bearer rp_your_token_here"
+
+# To update (remove + re-add)
+claude mcp remove recall-proxy
+claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
+  --header "Authorization: Bearer rp_new_token"
+```
+
+**Claude Desktop / Cursor / Windsurf** (`mcp.json` or equivalent):
+```json
+{
+  "mcpServers": {
+    "recall-proxy": {
+      "type": "http",
+      "url": "http://localhost:8090/mcp",
+      "headers": {
+        "Authorization": "Bearer rp_your_token_here"
+      }
+    }
+  }
+}
+```
+
+**Any MCP client (curl):**
+```bash
+curl http://localhost:8090/mcp \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer rp_your_token_here" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+> **Tip:** Generate a token from the dashboard: Agent Permissions → click an agent → Generate token. The token is shown once — copy it immediately.
+
 ---
 
 ## MCP Server Authentication
