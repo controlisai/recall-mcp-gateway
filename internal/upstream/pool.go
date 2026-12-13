@@ -156,12 +156,11 @@ func (p *Pool) Connect(ctx context.Context) error {
 				return
 			}
 
-			p.startClientSubscription(client)
-
 			tools := client.Tools()
 			status.Status = "connected"
 			status.LastConnected = time.Now()
 			status.ToolCount = len(tools)
+			status.ServerEra = client.ServerEra
 
 			mu.Lock()
 			p.clients[cfg.Name] = client
@@ -173,6 +172,7 @@ func (p *Pool) Connect(ctx context.Context) error {
 			serverTools[cfg.Name] = tools
 			mu.Unlock()
 
+			p.startClientSubscription(client)
 			p.recordEvent(cfg.Name, "connected", fmt.Sprintf("%d tools", len(tools)))
 			slog.Info("connected to server", "component", "pool", "server", cfg.Name, "tools", len(tools))
 			metrics.ActiveConnections.Inc()
@@ -662,6 +662,7 @@ func (p *Pool) AddServer(ctx context.Context, cfg config.ServerConfig) error {
 	p.statuses[cfg.Name].Status = "connected"
 	p.statuses[cfg.Name].LastConnected = time.Now()
 	p.statuses[cfg.Name].ToolCount = len(tools)
+	p.statuses[cfg.Name].ServerEra = client.ServerEra
 	if client.AuthProvider != nil {
 		p.providers[cfg.Name] = client.AuthProvider
 	}

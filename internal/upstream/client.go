@@ -120,6 +120,7 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 					slog.Warn("SSE fallback init failed", "component", "client", "server", cfg.Name, "error", err2)
 					sseClient.Close()
 				} else {
+					c.ServerEra = "legacy" // SSE transport is always legacy
 					slog.Info("connected via SSE transport (auto-detected)", "component", "client", "server", cfg.Name)
 					if err3 := c.fetchTools(ctx); err3 != nil {
 						sseClient.Close()
@@ -130,6 +131,11 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 			}
 		}
 		return nil, fmt.Errorf("initialize %s: %w", cfg.Name, err)
+	}
+
+	// SSE transport is always legacy, regardless of protocol version reported
+	if cfg.Transport == "sse" {
+		c.ServerEra = "legacy"
 	}
 
 	if err := c.fetchTools(ctx); err != nil {
