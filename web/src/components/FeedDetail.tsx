@@ -114,7 +114,12 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
 
       {/* Governance section */}
       <Section label="Governance">
-        {entry.matchedRule ? (
+        {entry.mode === 'auth' && entry.decisionReason ? (
+          <div>
+            <span style={{ color: 'var(--red)' }}>●</span>{' '}
+            {entry.decisionReason}
+          </div>
+        ) : entry.matchedRule ? (
           <div>
             <span style={{ color: 'var(--green)' }}>●</span>{' '}
             Rule matched: {entry.matchedRule}

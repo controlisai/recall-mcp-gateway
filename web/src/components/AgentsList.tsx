@@ -87,7 +87,8 @@ function sourceBadge(source?: string) {
 export function AgentsList() {
   const servers = useGatewayStore(s => s.servers)
   const tools = useGatewayStore(s => s.tools)
-  const hasAS = !!useGatewayStore(s => s.authIssuer)
+  const authIssuer = useGatewayStore(s => s.authIssuer)
+  const hasAS = !!authIssuer
   const agentCounts = useFeedStore(s => s.agentCounts)
   const entries = useFeedStore(s => s.entries)
   const [agents, setAgents] = useState<AgentConfig[]>([])
@@ -359,6 +360,8 @@ export function AgentsList() {
           callCount={agentCounts[agent.id] || 0}
           entries={entries}
           onUpdate={loadData}
+          hasAS={hasAS}
+          authIssuer={authIssuer}
         />
       ))}
       {confirmModal}
@@ -366,7 +369,7 @@ export function AgentsList() {
   )
 }
 
-function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServerToggle, onUpdate, servers, tools, rules, callCount, entries }: {
+function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServerToggle, onUpdate, servers, tools, rules, callCount, entries, hasAS, authIssuer }: {
   agent: AgentConfig
   isExpanded: boolean
   onToggle: () => void
@@ -379,6 +382,8 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
   rules: RuleEntry[]
   callCount: number
   entries: import('@/lib/types').Entry[]
+  hasAS: boolean
+  authIssuer: string
 }) {
   const [hovered, setHovered] = useState(false)
   const [toolPopup, setToolPopup] = useState<{ name: string; pos: { x: number; y: number } } | null>(null)
@@ -550,9 +555,10 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
       {/* Expanded */}
       {isExpanded && (
         <div style={{ padding: '0 20px 14px 20px' }}>
-          {/* Archetype & Auth — two columns */}
+          {/* Archetype+Product & Auth — two columns */}
           <div style={{
             display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '8px',
+            alignItems: 'start',
           }}>
             <div>
               <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
@@ -593,26 +599,89 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
                   </button>
                 </div>
               )}
+              {/* Product (inline editable) — in left column under Archetype */}
+              <div style={{ marginTop: '10px' }}>
+                <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
+                  Product
+                </div>
+                <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
+              </div>
             </div>
             <div>
               <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
                 Authentication
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--text)' }}>
+                {/* State 1: Has bearer token (token auth active) */}
                 {agent.hasToken ? (
-                  <>
-                    <span>Bearer token</span>
-                    <span style={{ fontFamily: MONO, color: 'var(--muted)', letterSpacing: '2px' }}>••••••</span>
-                    <span style={{ fontSize: '11px', color: 'var(--muted)' }}>(hashed)</span>
-                    <button onClick={e => { e.stopPropagation(); onRotateToken() }} style={{
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{
+                        fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
+                        background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)',
+                      }}>Token</span>
+                      <span>Bearer token</span>
+                      <span style={{ fontFamily: MONO, color: 'var(--muted)', letterSpacing: '2px' }}>••••••</span>
+                      <span style={{ fontSize: '11px', color: 'var(--muted)' }}>(hashed)</span>
+                      <button onClick={e => { e.stopPropagation(); onRotateToken() }} style={{
+                        fontSize: '11px', color: 'var(--muted)', background: 'transparent',
+                        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+                        padding: '2px 8px', cursor: 'pointer',
+                      }}>
+                        ↻ Rotate
+                      </button>
+                    </span>
+                    {hasAS && (
+                      <button onClick={async e => {
+                        e.stopPropagation()
+                        try {
+                          await updateAgent(agent.id, { authMethod: 'jwt' } as any)
+                          onUpdate()
+                        } catch { /* ignore */ }
+                      }} style={{
+                        fontSize: '11px', color: 'var(--accent)', background: 'transparent',
+                        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+                        padding: '2px 8px', cursor: 'pointer', alignSelf: 'flex-start',
+                      }}>
+                        Switch to JWT
+                      </button>
+                    )}
+                  </div>
+
+                /* State 2: JWT auth method set (no token, identity from AS) */
+                ) : agent.authMethod === 'jwt' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{
+                        fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
+                        background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)',
+                      }}>JWT</span>
+                      External AS — identity from JWT <code style={{ fontFamily: MONO, fontSize: '11px' }}>sub</code> claim
+                    </span>
+                    <div style={{
+                      fontSize: '11px', color: 'var(--muted)', padding: '6px 10px',
+                      background: 'var(--bg)', borderRadius: 'var(--radius)', border: '1px solid var(--border)',
+                    }}>
+                      <div>Issuer: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{authIssuer}</span></div>
+                      <div>JWT <code style={{ fontFamily: MONO }}>sub</code> must be: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{agent.id}</span></div>
+                    </div>
+                    <button onClick={async e => {
+                      e.stopPropagation()
+                      try {
+                        await updateAgent(agent.id, { authMethod: 'token' } as any)
+                        onRotateToken()
+                      } catch { /* ignore */ }
+                    }} style={{
                       fontSize: '11px', color: 'var(--muted)', background: 'transparent',
                       border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                      padding: '2px 8px', cursor: 'pointer',
+                      padding: '2px 8px', cursor: 'pointer', alignSelf: 'flex-start',
                     }}>
-                      ↻ Rotate
+                      Switch to token
                     </button>
-                  </>
-                ) : agent.source === 'auto-discovered' ? (
+                  </div>
+
+                /* State 3: Auto-discovered or no auth — show all options */
+                ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{
@@ -627,7 +696,7 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
                         }}>No Auth</span>
                       )}
                     </span>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                       <button onClick={e => { e.stopPropagation(); onRotateToken() }} style={{
                         fontSize: '11px', color: 'var(--accent)', background: 'transparent',
                         border: '1px solid var(--border)', borderRadius: 'var(--radius)',
@@ -635,6 +704,21 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
                       }}>
                         Generate token
                       </button>
+                      {hasAS && (
+                        <button onClick={async e => {
+                          e.stopPropagation()
+                          try {
+                            await updateAgent(agent.id, { authMethod: 'jwt' } as any)
+                            onUpdate()
+                          } catch { /* ignore */ }
+                        }} style={{
+                          fontSize: '11px', color: 'var(--accent)', background: 'transparent',
+                          border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+                          padding: '2px 8px', cursor: 'pointer',
+                        }}>
+                          Use JWT
+                        </button>
+                      )}
                       {!agent.authRiskAccepted && (
                         <button onClick={async e => {
                           e.stopPropagation()
@@ -651,26 +735,19 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
                         </button>
                       )}
                     </span>
+                    {hasAS && !agent.authRiskAccepted && (
+                      <div style={{
+                        fontSize: '11px', color: 'var(--muted)', padding: '6px 10px',
+                        background: 'var(--bg)', borderRadius: 'var(--radius)', border: '1px solid var(--border)',
+                      }}>
+                        <div>AS: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{authIssuer}</span></div>
+                        <div>JWT <code style={{ fontFamily: MONO }}>sub</code> for this agent: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{agent.id}</span></div>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{
-                      fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
-                      background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)',
-                    }}>JWT</span>
-                    External AS — identity from JWT <code style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '11px' }}>sub</code> claim
-                  </span>
                 )}
               </div>
             </div>
-          </div>
-
-          {/* Product (inline editable) */}
-          <div style={{ marginBottom: '14px' }}>
-            <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
-              Product
-            </div>
-            <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
           </div>
 
           {/* Server Access */}

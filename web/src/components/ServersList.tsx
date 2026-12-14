@@ -120,6 +120,7 @@ interface AddServerFormState {
   mtlsCert: string
   mtlsKey: string
   mtlsCa: string
+  mcpHeaderMode: string
 }
 
 interface ServerTemplate {
@@ -150,7 +151,7 @@ const SERVER_TEMPLATES: ServerTemplate[] = [
 
 const emptyForm: AddServerFormState = {
   name: '', transport: 'http', url: '', command: '', args: '', envVars: '',
-  serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '',
+  serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '', mcpHeaderMode: '',
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
 }
@@ -229,6 +230,7 @@ export function ServersList() {
         oauthClientSecret: cfg.auth?.clientSecret || '',
         oauthScopes: cfg.auth?.scopes?.join(', ') || '',
         serverType: cfg.serverType || '',
+        mcpHeaderMode: cfg.mcpHeaderMode || '',
         mtlsCert: cfg.auth?.clientCert || '',
         mtlsKey: cfg.auth?.clientKey || '',
         mtlsCa: cfg.auth?.caCert || '',
@@ -288,6 +290,7 @@ export function ServersList() {
         }
       }
     }
+    if (form.mcpHeaderMode) cfg.mcpHeaderMode = form.mcpHeaderMode
     if (form.authType !== 'none') {
       cfg.auth = { type: form.authType }
       if (form.authType === 'bearer') cfg.auth.token = form.authToken
@@ -454,6 +457,7 @@ export function ServersList() {
             <div style={{ marginBottom: '12px' }}>
               <label style={labelStyle}>URL</label>
               <input style={inputStyle} value={form.url} placeholder="https://mcp.example.com/sse"
+                autoComplete="off"
                 onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
               />
             </div>
@@ -502,6 +506,7 @@ export function ServersList() {
             <div style={{ marginBottom: '12px' }}>
               <label style={labelStyle}>Token</label>
               <input style={inputStyle} type="password" value={form.authToken} placeholder="${API_TOKEN}"
+                autoComplete="new-password" data-1p-ignore
                 onChange={e => setForm(f => ({ ...f, authToken: e.target.value }))}
               />
             </div>
@@ -511,11 +516,13 @@ export function ServersList() {
               <div>
                 <label style={labelStyle}>Username</label>
                 <input style={inputStyle} value={form.authUser}
+                  autoComplete="off" data-1p-ignore
                   onChange={e => setForm(f => ({ ...f, authUser: e.target.value }))} />
               </div>
               <div>
                 <label style={labelStyle}>Password</label>
                 <input style={inputStyle} type="password" value={form.authPass}
+                  autoComplete="new-password" data-1p-ignore
                   onChange={e => setForm(f => ({ ...f, authPass: e.target.value }))} />
               </div>
             </div>
@@ -525,16 +532,19 @@ export function ServersList() {
               <div>
                 <label style={labelStyle}>Token URL</label>
                 <input style={inputStyle} value={form.oauthTokenUrl}
+                  autoComplete="off"
                   onChange={e => setForm(f => ({ ...f, oauthTokenUrl: e.target.value }))} />
               </div>
               <div>
                 <label style={labelStyle}>Client ID</label>
                 <input style={inputStyle} value={form.oauthClientId}
+                  autoComplete="off" data-1p-ignore
                   onChange={e => setForm(f => ({ ...f, oauthClientId: e.target.value }))} />
               </div>
               <div>
                 <label style={labelStyle}>Client Secret</label>
                 <input style={inputStyle} type="password" value={form.oauthClientSecret}
+                  autoComplete="new-password" data-1p-ignore
                   onChange={e => setForm(f => ({ ...f, oauthClientSecret: e.target.value }))} />
               </div>
               <div>

@@ -163,15 +163,11 @@ Reason: File writes need review</code></pre>
 <tr><td>Response streaming</td><td>SSE or JSON (client choice)</td><td>JSON only</td></tr>
 </table>
 
-<h3>MCP Header Mode</h3>
-<p>The <code>mcp_header_mode</code> config controls how the gateway handles <code>x-mcp-*</code> headers between agents and upstream servers:</p>
-<table>
-<tr><th>Mode</th><th>Behavior</th><th>Use Case</th></tr>
-<tr><td><code>passthrough</code> (default)</td><td>Validates incoming headers, forwards to upstream unchanged</td><td>Standards-compliant deployments</td></tr>
-<tr><td><code>generate</code></td><td>Gateway generates headers from request content (method, tool name)</td><td>Legacy servers that don't emit headers</td></tr>
-<tr><td><code>managed</code></td><td>Gateway manages all headers — strips incoming, generates outgoing</td><td>Full control over header semantics</td></tr>
-</table>
-<p>Can be set globally or per-server via <code>mcp_header_mode</code> in server config.</p>
+<h3>MCP Param Headers</h3>
+<p>MCP servers can annotate tool parameters with <code>x-mcp-header</code> in their JSON Schema. This promotes argument values into <code>Mcp-Param-*</code> HTTP headers, so load balancers, WAFs, and reverse proxies can inspect them without parsing the JSON-RPC body.</p>
+<p>Example: an upstream server declares <code>"tenant_id": {"type":"string", "x-mcp-header":"TenantId"}</code>. When an agent calls that tool with <code>"tenant_id":"acme"</code>, the MCP protocol layer automatically adds <code>Mcp-Param-TenantId: acme</code> as an HTTP header — both on the agent→gateway request and the gateway→upstream request.</p>
+<p><b>No configuration needed.</b> The gateway automatically discovers <code>x-mcp-header</code> annotations when it connects to an upstream server and fetches <code>tools/list</code>. Header generation is handled by the MCP protocol layer (mcp-go) and is mandatory per the MCP 2026-07-28 spec — it cannot be disabled.</p>
+<p>Core routing headers (<code>Mcp-Method</code>, <code>Mcp-Name</code>, <code>MCP-Protocol-Version</code>) are also handled automatically by the protocol layer.</p>
 
 <h3>Upstream Server Detection</h3>
 <p>Each upstream MCP server is probed at connection time via <code>server/discover</code>:</p>

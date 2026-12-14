@@ -194,17 +194,11 @@ export function SettingsTab() {
               </div>
             </div>
             <div>
-              <label style={fieldLabel}>
-                MCP Header Mode
-                {savedField === 'mcpHeaderMode' && <span style={{ color: 'var(--green)', marginLeft: '6px', fontWeight: 400 }}>Saved</span>}
-              </label>
-              <select style={selectStyle} value={gw.mcpHeaderMode}
-                onChange={e => handleRuntimeSave('mcpHeaderMode', e.target.value)}>
-                <option value="passthrough">passthrough — validate + forward as-is</option>
-                <option value="generate">generate — create headers for upstream</option>
-                <option value="managed">managed — full header control</option>
-              </select>
-              <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>Affects new upstream connections</div>
+              <label style={fieldLabel}>MCP Param Headers</label>
+              <div style={readOnly}>
+                <span style={{ fontSize: '12px', color: 'var(--text)' }}>Auto-generated</span>
+                <span style={{ fontSize: '11px', color: 'var(--muted)', marginLeft: '6px' }}>from x-mcp-header tool annotations (MCP spec)</span>
+              </div>
             </div>
           </div>
         </div>

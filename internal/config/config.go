@@ -213,7 +213,14 @@ type AgentConfig struct {
 	Archetype        string   `yaml:"archetype,omitempty" json:"archetype,omitempty"` // autonomous (default), user_embedded, delegated
 	Source           string   `yaml:"-" json:"source,omitempty"` // "config", "dashboard", "auto-discovered"
 	AuthRiskAccepted bool     `yaml:"-" json:"authRiskAccepted,omitempty"` // user acknowledged no-auth risk
+	AuthMethod       string   `yaml:"auth_method,omitempty" json:"authMethod,omitempty"` // "token", "jwt", "" (unset = token if has hash, otherwise none)
 }
+
+// Auth method constants for agent authentication preference.
+const (
+	AuthMethodToken = "token"
+	AuthMethodJWT   = "jwt"
+)
 
 // Archetype constants for agent classification.
 const (

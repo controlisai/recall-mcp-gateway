@@ -1,0 +1,51 @@
+# Auth server testing config — use with local test AS on host port 9000
+#
+# 1. Start auth server:  node test/auth-server/server.js
+# 2. Start gateway:
+#    docker run -p 8090:8090 \
+#      -v $(pwd)/configs/dev/auth-test.yaml:/app/config.yaml:ro \
+#      controlisai/recall-mcp-gateway:latest
+#
+# 3. Get a token:
+#    TOKEN=$(curl -s "http://localhost:9000/token?sub=claude-agent&scope=mcp:tools" | jq -r .access_token)
+#
+# 4. Use it:
+#    curl http://localhost:8090/mcp \
+#      -H "Authorization: Bearer $TOKEN" \
+#      -H "Content-Type: application/json" \
+#      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+
+proxy:
+  port: 8090
+  dashboard: true
+  dashboard_user: admin
+  dashboard_pass_hash: "$2a$10$xOSN3VOa3TPlwd/1znuNPe3XJN3GZkv12tmCVfo7Hy7MyPLy7cZX2"  # password: admin
+  log_level: debug
+  rate_limit: 100
+
+auth_server:
+  issuer: "http://localhost:9000"
+  audience: "http://localhost:8090/mcp"
+  approval_secret: "test-secret-at-least-32-chars!!"
+
+servers:
+  - name: filesystem
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+
+  - name: memory
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-memory"]
+
+  - name: everything
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-everything"]
+
+agents: []
+
+rules:
+  - tool: "*"
+    action: allow
