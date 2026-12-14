@@ -180,8 +180,11 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 	req.Params.Name = name
 	req.Params.Arguments = args
 
-	// Generate Mcp-Param headers from annotations when in generate or managed mode
-	if (c.McpHeaderMode == "generate" || c.McpHeaderMode == "managed") && c.HeaderMap != nil {
+	// Generate Mcp-Param headers from x-mcp-header annotations.
+	// Always generated when annotations exist — mcp-go enforces that annotated params
+	// have matching Mcp-Param-* headers at the transport layer. The mode controls
+	// client-sent header handling, not whether the gateway generates them.
+	if c.HeaderMap != nil {
 		if annotations, ok := c.HeaderMap[name]; ok && len(annotations) > 0 {
 			headers := make(http.Header)
 			for _, ann := range annotations {
@@ -214,8 +217,8 @@ func (c *Client) CallToolWithMRTP(ctx context.Context, name string, args map[str
 	req.Params.Arguments = args
 	req.Params.MultiRoundTripParams = mrtp
 
-	// Same header generation as CallTool
-	if (c.McpHeaderMode == "generate" || c.McpHeaderMode == "managed") && c.HeaderMap != nil {
+	// Same header generation as CallTool — always when annotations exist
+	if c.HeaderMap != nil {
 		if annotations, ok := c.HeaderMap[name]; ok && len(annotations) > 0 {
 			headers := make(http.Header)
 			for _, ann := range annotations {
