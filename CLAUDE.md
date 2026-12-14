@@ -214,13 +214,17 @@ Archetype is configured per agent (`AgentConfig.Archetype`), NOT inferred from J
 agents:
   - id: pipeline-bot
     archetype: autonomous        # admin approves
+    auth_method: jwt             # requires JWT from AS
   - id: claude-desktop
     archetype: user_embedded     # consent elicitation
+    auth_method: token           # uses gateway token (rp_...)
   - id: alice-service
     archetype: delegated         # user approves
 ```
 
 **Values:** `autonomous` (default for auto-registered), `user_embedded`, `delegated`
+
+**Auth method:** `token` (gateway bearer token), `jwt` (external AS), or empty (no enforcement — any identity source accepted). Set via dashboard or `auth_method` in YAML.
 
 **Simplified rule model:** Rules use specific tool + server + agent. No regex patterns, no classification filters.
 
@@ -355,12 +359,18 @@ web/
 
 Three methods active simultaneously, detected by `Authorization` header format:
 - **Gateway token** (`rp_...`): SHA-256 hash lookup. Generated via dashboard or API.
-- **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS).
+- **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS). All validation is local — JWKS public key fetched once, cached 1 hour, kid-miss triggers immediate re-fetch.
 - **Anonymous** (no header): Agent identified by `clientInfo.name` from MCP `initialize` handshake.
 
 When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`).
 
 `tools/list` is never blocked for unauthorized clients — only `tools/call` requires auth.
+
+**Per-agent auth method enforcement** (`AgentConfig.AuthMethod`): Each agent can be set to `"token"` or `"jwt"`. Enforced in `makeToolHandler` — if an agent requires JWT but authenticates via session/clientInfo (or vice versa), the tool call is blocked with "agent requires {method} authentication". Switching to JWT clears the token hash. Dashboard shows three auth states: Token (with rotate/switch), JWT (with issuer info/switch), No Auth (with generate token/use JWT/accept risk options).
+
+**Test Authorization Server** (`test/auth-server/server.js`): Generates RSA-2048 key pair on startup, serves JWKS at `/.well-known/jwks.json`, mints JWTs via `GET/POST /token`. Keys are ephemeral — restart invalidates all tokens. Long-lived tokens (TTL > 5min) omit `jti` to avoid replay false positives.
+
+**Test Header Server** (`test/header-server/server.js`): MCP server with `x-mcp-header` annotations on tool parameters. Returns received `Mcp-Param-*` headers in tool response for verification.
 
 ## SSE Transport
 
