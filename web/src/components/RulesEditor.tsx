@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
+import { Scale, ShieldCheck, Ban, Clock } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
+import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
 import {
   fetchRulesConfig,
@@ -224,15 +226,31 @@ export function RulesEditor() {
     textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
   }
 
+  // Compute stats
+  const blockCount = displayRules.filter(r => r.action === 'block').length
+  const approvalCount = displayRules.filter(r => r.action === 'require_approval' || r.action === 'require_consent').length
+  const rateLimitCount = displayRules.filter(r => r.action === 'rate_limit').length
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
-      {/* Header */}
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '12px 20px', borderBottom: '1px solid var(--border)',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>Active Rules</span>
+    <div className="p-6 space-y-5">
+      <PageHeader
+        title="Rules"
+        icon={<Scale className="w-5 h-5 text-primary" />}
+        description="First-match-wins governance rules. Tools without a matching rule use the default action."
+        badge={displayRules.length}
+      >
+        <Button onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
+      </PageHeader>
+
+      {/* Stats toolbar */}
+      <div className="rounded-lg bg-card shadow-[0_0_8px_rgba(0,0,0,0.05)] px-5 py-3.5">
+        <div className="flex items-center gap-5 text-sm">
+          <div className="flex items-center gap-1.5">
+            <Scale className="w-4 h-4 text-muted-foreground" />
+            <span className="font-bold text-lg">{displayRules.length}</span>
+            <span className="text-muted-foreground">rules</span>
+          </div>
+          <div className="h-5 w-px bg-border" />
           {/* Default action toggle */}
           <div style={{ display: 'flex', gap: '0', borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)' }}>
             <button onClick={() => handleDefaultToggle('allow')} style={{
@@ -251,18 +269,43 @@ export function RulesEditor() {
               Block
             </button>
           </div>
-          <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-            Default: {defaultAction || 'allow'}
-          </span>
+          <span className="text-xs text-muted-foreground">Default: {defaultAction || 'allow'}</span>
+          {blockCount > 0 && (
+            <>
+              <div className="h-5 w-px bg-border" />
+              <div className="flex items-center gap-1.5">
+                <Ban className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="font-semibold" style={{ color: 'var(--red)' }}>{blockCount}</span>
+                <span className="text-muted-foreground">blocked</span>
+              </div>
+            </>
+          )}
+          {approvalCount > 0 && (
+            <>
+              <div className="h-5 w-px bg-border" />
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="font-semibold" style={{ color: 'var(--purple)' }}>{approvalCount}</span>
+                <span className="text-muted-foreground">approval</span>
+              </div>
+            </>
+          )}
+          {rateLimitCount > 0 && (
+            <>
+              <div className="h-5 w-px bg-border" />
+              <div className="flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="font-semibold" style={{ color: 'var(--amber)' }}>{rateLimitCount}</span>
+                <span className="text-muted-foreground">rate limited</span>
+              </div>
+            </>
+          )}
         </div>
-        <Button size="sm" onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
       </div>
 
       {/* Add rule form */}
       {showForm && (
-        <div style={{
-          padding: '16px 20px', borderBottom: '1px solid var(--border)', background: 'var(--bg)',
-        }}>
+        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] border border-border p-5">
           {/* Row 1: Tool, Server, Agent */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
             <div>
@@ -364,34 +407,20 @@ export function RulesEditor() {
           {error && <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{error}</div>}
 
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={handleSubmit} disabled={loading} style={{
-              padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-              cursor: 'pointer', border: 'none', background: 'var(--accent)', color: '#fff',
-            }}>
+            <Button onClick={handleSubmit} disabled={loading}>
               {editingIndex !== null ? 'Update Rule' : 'Create Rule'}
-            </button>
-            <button onClick={resetForm} style={{
-              padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-              cursor: 'pointer', border: 'none', background: 'transparent', color: 'var(--muted)',
-            }}>
-              Cancel
-            </button>
+            </Button>
+            <Button variant="outline" onClick={resetForm}>Cancel</Button>
           </div>
         </div>
       )}
 
       {/* Rules table */}
       {displayRules.length > 0 ? (
-        <div style={{ overflow: 'auto' }}>
+        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
           {/* Table header */}
-          <div style={{
-            display: 'grid',
+          <div className="grid text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider px-5 py-3" style={{
             gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',
-            padding: '8px 20px',
-            background: 'color-mix(in srgb, var(--border) 30%, transparent)',
-            borderBottom: '1px solid var(--border)',
-            fontSize: '11px', fontWeight: 600, color: 'var(--muted)',
-            textTransform: 'uppercase', letterSpacing: '0.05em',
           }}>
             <span>Tool</span>
             <span>Action</span>
@@ -407,7 +436,7 @@ export function RulesEditor() {
           ))}
         </div>
       ) : (
-        <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--muted)', fontSize: '13px' }}>
+        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] py-10 text-center text-sm text-muted-foreground">
           No rules configured — click + Add Rule to create your first.
         </div>
       )}
@@ -430,16 +459,12 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
 
   return (
     <div
-      className="audit-row"
+      className="border-t border-border hover:bg-muted/30 transition-colors px-5 py-3.5"
       style={{
         display: 'grid',
         gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',
-        padding: '8px 20px',
-        borderBottom: '1px solid var(--border)',
         alignItems: 'center',
         fontSize: '13px',
-        background: hovered ? 'var(--surface-hover)' : 'transparent',
-        transition: 'background 0.1s',
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

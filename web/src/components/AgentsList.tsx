@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Bot } from 'lucide-react'
+import { Bot, Shield, Eye } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
@@ -208,17 +208,27 @@ export function AgentsList() {
     textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
   }
 
+  // Compute page-level stats
+  const totalTools = agents.reduce((sum, a) => {
+    const accessible = !a.serverAccessRestricted && (!a.allowedServers || a.allowedServers.length === 0)
+      ? tools : tools.filter(t => (a.allowedServers || []).includes(t.server))
+    return sum + accessible.length
+  }, 0)
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-      {/* Header */}
-      <PageHeader title="Agent Permissions" icon={<Bot size={16} />}>
-        <Button size="sm" onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
+    <div className="p-6 space-y-5">
+      <PageHeader
+        title="Agent Permissions"
+        icon={<Bot className="w-5 h-5 text-primary" />}
+        description="Manage agent identities, authentication, server access, and tool permissions."
+        badge={agents.length}
+      >
+        <Button onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
       </PageHeader>
 
       {/* Token display */}
       {newToken && (
-        <div style={{
-          padding: '12px 20px', borderBottom: '1px solid var(--border)',
+        <div className="rounded-lg border border-border p-4" style={{
           background: 'color-mix(in srgb, var(--green) 8%, var(--bg))',
         }}>
           <div style={{ fontSize: '11px', color: 'var(--green)', fontWeight: 600, marginBottom: '4px' }}>
@@ -232,14 +242,10 @@ export function AgentsList() {
             }}>
               {newToken}
             </div>
-            <button onClick={() => { navigator.clipboard.writeText(newToken); setCopied(true); setTimeout(() => setCopied(false), 2000) }} style={{
-              padding: '6px 14px', fontSize: '12px', fontWeight: 500, cursor: 'pointer',
-              border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-              background: copied ? 'var(--green)' : 'var(--surface)', color: copied ? 'white' : 'var(--text)',
-              whiteSpace: 'nowrap', transition: 'all 0.15s',
-            }}>
+            <Button variant="outline" size="sm" onClick={() => { navigator.clipboard.writeText(newToken); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
+              style={{ background: copied ? 'var(--green)' : undefined, color: copied ? 'white' : undefined }}>
               {copied ? 'Copied!' : 'Copy'}
-            </button>
+            </Button>
           </div>
           <button onClick={() => setNewToken(null)} style={{
             marginTop: '6px', fontSize: '11px', color: 'var(--muted)', background: 'transparent',
@@ -250,11 +256,34 @@ export function AgentsList() {
         </div>
       )}
 
+      {/* Stats toolbar */}
+      {agents.length > 0 && (
+        <div className="rounded-lg bg-card shadow-[0_0_8px_rgba(0,0,0,0.05)] px-5 py-3.5">
+          <div className="flex items-center gap-5 text-sm">
+            <div className="flex items-center gap-1.5">
+              <Bot className="w-4 h-4 text-muted-foreground" />
+              <span className="font-bold text-lg">{agents.length}</span>
+              <span className="text-muted-foreground">agents</span>
+            </div>
+            <div className="h-5 w-px bg-border" />
+            <div className="flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 text-muted-foreground" />
+              <span className="font-semibold">{totalTools}</span>
+              <span className="text-muted-foreground">tool permissions</span>
+            </div>
+            <div className="h-5 w-px bg-border" />
+            <div className="flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5 text-muted-foreground" />
+              <span className="font-semibold">{agents.filter(a => a.hasToken || a.authMethod === 'jwt').length}</span>
+              <span className="text-muted-foreground">authenticated</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Create form */}
       {showCreate && (
-        <div style={{
-          padding: '16px 20px', borderBottom: '1px solid var(--border)',
-        }}>
+        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] border border-border p-5">
           {/* Row 1: ID, Archetype, Product */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
             <div>
@@ -310,49 +339,47 @@ export function AgentsList() {
           {error && <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{error}</div>}
 
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={handleCreate} disabled={loading} style={{
-              padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-              cursor: 'pointer', border: 'none', background: 'var(--accent)', color: '#fff',
-            }}>
-              Create
-            </button>
-            <button onClick={() => { setShowCreate(false); setError(null) }} style={{
-              padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-              cursor: 'pointer', border: '1px solid var(--border)', background: 'transparent', color: 'var(--text)',
-            }}>
-              Cancel
-            </button>
+            <Button onClick={handleCreate} disabled={loading}>Create</Button>
+            <Button variant="outline" onClick={() => { setShowCreate(false); setError(null) }}>Cancel</Button>
           </div>
         </div>
       )}
 
-      {/* Empty state */}
-      {agents.length === 0 && (
-        <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--muted)', fontSize: '13px' }}>
+      {/* Agent list */}
+      {agents.length === 0 ? (
+        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] py-10 text-center text-sm text-muted-foreground">
           No agents registered yet.
         </div>
-      )}
+      ) : (
+        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
+          {/* Table header */}
+          <div className="flex items-center justify-between px-5 py-3 text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider">
+            <span>Agent</span>
+            <span>Permissions</span>
+          </div>
 
-      {/* Agent rows */}
-      {agents.map(agent => (
-        <AgentRow
-          key={agent.id}
-          agent={agent}
-          isExpanded={expanded.has(agent.id)}
-          onToggle={() => toggleExpand(agent.id)}
-          onDelete={() => handleDelete(agent.id)}
-          onRotateToken={() => handleRotateToken(agent.id)}
-          onServerToggle={(server, enabled) => handleServerToggle(agent, server, enabled)}
-          servers={servers.map(s => s.name)}
-          tools={tools}
-          rules={rules}
-          callCount={agentCounts[agent.id] || 0}
-          entries={entries}
-          onUpdate={loadData}
-          hasAS={hasAS}
-          authIssuer={authIssuer}
-        />
-      ))}
+          {/* Agent rows */}
+          {agents.map(agent => (
+            <AgentRow
+              key={agent.id}
+              agent={agent}
+              isExpanded={expanded.has(agent.id)}
+              onToggle={() => toggleExpand(agent.id)}
+              onDelete={() => handleDelete(agent.id)}
+              onRotateToken={() => handleRotateToken(agent.id)}
+              onServerToggle={(server, enabled) => handleServerToggle(agent, server, enabled)}
+              servers={servers.map(s => s.name)}
+              tools={tools}
+              rules={rules}
+              callCount={agentCounts[agent.id] || 0}
+              entries={entries}
+              onUpdate={loadData}
+              hasAS={hasAS}
+              authIssuer={authIssuer}
+            />
+          ))}
+        </div>
+      )}
       {confirmModal}
     </div>
   )
@@ -455,19 +482,12 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
 
   return (
     <div
-      style={{
-        borderBottom: '1px solid var(--border)',
-        background: hovered ? 'var(--surface-hover)' : 'transparent',
-        transition: 'background 0.1s',
-      }}
+      className="border-t border-border hover:bg-muted/30 transition-colors"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
       {/* Header */}
-      <div onClick={onToggle} style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '10px 20px', cursor: 'pointer', gap: '8px',
-      }}>
+      <div onClick={onToggle} className="flex items-center justify-between px-5 py-3.5 cursor-pointer gap-2">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           <span style={{
             fontSize: '13px', fontWeight: 400, color: 'var(--text)', fontFamily: MONO,
@@ -543,7 +563,7 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
 
       {/* Expanded */}
       {isExpanded && (
-        <div style={{ padding: '0 20px 14px 20px' }}>
+        <div className="px-5 pb-4">
           {/* Archetype+Product & Auth — two columns */}
           <div style={{
             display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '8px',

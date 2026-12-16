@@ -34,12 +34,7 @@ export function ActivityPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Sub-tab bar */}
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: '0',
-        borderBottom: '1px solid var(--border)',
-        padding: '0 16px', flexShrink: 0,
-        background: 'var(--bg)',
-      }}>
+      <div className="flex items-center border-b border-border px-5 shrink-0 bg-card">
         <SubTabButton active={subTab === 'live'} onClick={() => setSubTab('live')}>
           <Activity size={14} />
           Live{totalCount > 0 && <span style={{
@@ -59,26 +54,17 @@ export function ActivityPage() {
           }}>({visibleSeqs.length})</span>}
         </SubTabButton>
 
-        <div style={{ flex: 1 }} />
+        <div className="flex-1" />
 
         {/* Drawer toggle (only on Live) */}
         {subTab === 'live' && (
           <button
             onClick={toggleDrawer}
             title="Toggle context drawer (])"
-            style={{
-              fontSize: '11px', padding: '3px 8px', borderRadius: '4px',
-              border: '1px solid var(--border)', background: 'transparent',
-              color: 'var(--muted)', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: '4px',
-            }}
+            className="text-[11px] px-2 py-1 rounded-md border border-border bg-transparent text-muted-foreground cursor-pointer flex items-center gap-1 hover:text-foreground transition-colors"
           >
             {drawerCollapsed ? 'Show' : 'Hide'} panel
-            <kbd style={{
-              fontSize: '10px', padding: '0 3px', borderRadius: '2px',
-              border: '1px solid var(--border)', color: 'var(--muted)',
-              fontFamily: "'JetBrains Mono', monospace",
-            }}>]</kbd>
+            <kbd className="text-[10px] px-1 rounded border border-border text-muted-foreground font-mono">]</kbd>
           </button>
         )}
       </div>
@@ -243,15 +229,11 @@ function SubTabButton({
   return (
     <button
       onClick={onClick}
-      style={{
-        fontSize: '15px', fontWeight: active ? 600 : 500,
-        color: active ? 'var(--text)' : 'var(--muted)',
-        background: 'transparent', border: 'none',
-        borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
-        padding: '10px 16px', cursor: 'pointer',
-        transition: 'color 0.15s, border-color 0.15s',
-        display: 'inline-flex', alignItems: 'center', gap: '5px',
-      }}
+      className={`inline-flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 cursor-pointer transition-colors bg-transparent border-0 ${
+        active
+          ? 'text-foreground border-b-primary font-semibold'
+          : 'text-muted-foreground border-b-transparent hover:text-foreground'
+      }`}
     >
       {children}
     </button>

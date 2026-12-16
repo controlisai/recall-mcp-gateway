@@ -1,38 +1,26 @@
 import { Cpu, Sparkles } from 'lucide-react'
+import { PageHeader } from '@/components/ui/page-header'
 
 export function ModelsPlaceholder() {
   return (
-    <div style={{
-      height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      padding: '40px',
-    }}>
-      <div style={{ maxWidth: '480px', textAlign: 'center' }}>
-        <div style={{
-          width: '64px', height: '64px', borderRadius: '16px',
-          background: 'hsl(var(--c-primary) / 0.1)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          margin: '0 auto 24px',
-        }}>
-          <Cpu size={32} style={{ color: 'hsl(var(--c-primary))' }} />
+    <div className="p-6 space-y-5">
+      <PageHeader
+        title="Models"
+        icon={<Cpu className="w-5 h-5 text-primary" />}
+        description="Connect LLM providers to govern AI model calls alongside tool calls."
+      />
+
+      <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] py-16 text-center">
+        <div className="inline-flex p-4 rounded-2xl bg-muted/60 mb-4">
+          <Cpu className="w-8 h-8 text-muted-foreground" />
         </div>
-
-        <h2 style={{
-          fontSize: '20px', fontWeight: 700,
-          color: 'var(--text)', marginBottom: '8px',
-        }}>
-          Models
-        </h2>
-
-        <p style={{
-          fontSize: '14px', color: 'var(--muted)', lineHeight: 1.6,
-          marginBottom: '24px',
-        }}>
-          Connect LLM providers to govern AI model calls alongside tool calls.
-          Model proxy is coming soon.
+        <h3 className="text-base font-semibold mb-1">Model Proxy Coming Soon</h3>
+        <p className="text-sm text-muted-foreground max-w-md mx-auto mb-6">
+          Model proxy is under development. It will add governance for LLM calls alongside your tool calls.
         </p>
 
         <div style={{
-          textAlign: 'left', padding: '16px 20px',
+          textAlign: 'left', padding: '16px 20px', maxWidth: '480px', margin: '0 auto',
           borderRadius: '8px', border: '1px solid var(--border)',
           background: 'var(--bg)',
         }}>

@@ -112,10 +112,7 @@ export function InsightsPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Stats strip */}
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: '24px', padding: '8px 24px',
-        borderBottom: '1px solid var(--border)', flexShrink: 0, fontSize: '12px',
-      }}>
+      <div className="flex items-center gap-6 px-6 py-2.5 border-b border-border shrink-0 text-xs bg-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ color: 'var(--muted)', textTransform: 'uppercase', fontSize: '10px', fontWeight: 600, letterSpacing: '0.05em' }}>Score</span>
           <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: '14px', color: score > 800 ? 'var(--green)' : score > 500 ? 'var(--amber)' : 'var(--red)' }}>{score}</span>

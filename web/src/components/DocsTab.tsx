@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
+import { BookOpen } from 'lucide-react'
+import { PageHeader } from '@/components/ui/page-header'
 import { docs } from '@/lib/docs-content'
 
 const sections = [
@@ -44,38 +46,46 @@ export function DocsTab() {
   const content = docs[active] || '<p style="color:var(--muted)">Section not found</p>'
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* Left nav */}
-      <div style={{
-        width: '200px', flexShrink: 0, overflow: 'auto',
-        borderRight: '1px solid var(--border)', padding: '16px 0',
-      }}>
-        <div style={{
-          fontSize: '11px', fontWeight: 600, color: 'var(--muted)',
-          textTransform: 'uppercase', letterSpacing: '0.05em',
-          padding: '0 16px 12px',
-        }}>
-          Documentation
-        </div>
-        {sections.map(s => (
-          <button key={s.key} onClick={() => setActive(s.key)} style={{
-            display: 'block', width: '100%', textAlign: 'left',
-            padding: '6px 16px', fontSize: '13px', cursor: 'pointer',
-            background: 'transparent', border: 'none', outline: 'none',
-            color: active === s.key ? 'var(--accent)' : 'var(--text)',
-            fontWeight: active === s.key ? 600 : 400,
-            borderLeft: active === s.key ? '2px solid var(--accent)' : '2px solid transparent',
-            transition: 'color 0.15s',
-          }}>
-            {s.label}
-          </button>
-        ))}
-      </div>
+    <div className="p-6 space-y-5">
+      <PageHeader
+        title="Documentation"
+        icon={<BookOpen className="w-5 h-5 text-primary" />}
+        description="Gateway configuration, API reference, and integration guides."
+      />
 
-      {/* Right content */}
-      <div ref={contentRef} style={{ flex: 1, overflow: 'auto', padding: '24px 32px' }}>
-        <style>{docsStyles}</style>
-        <div dangerouslySetInnerHTML={{ __html: content }} style={{ maxWidth: '800px' }} />
+      <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] overflow-hidden" style={{ display: 'flex', minHeight: '600px' }}>
+        {/* Left nav */}
+        <div style={{
+          width: '200px', flexShrink: 0, overflow: 'auto',
+          borderRight: '1px solid var(--border)', padding: '16px 0',
+        }}>
+          <div style={{
+            fontSize: '11px', fontWeight: 600, color: 'var(--muted)',
+            textTransform: 'uppercase', letterSpacing: '0.05em',
+            padding: '0 16px 12px',
+          }}>
+            Sections
+          </div>
+          {sections.map(s => (
+            <button key={s.key} onClick={() => setActive(s.key)} style={{
+              display: 'block', width: '100%', textAlign: 'left',
+              padding: '6px 16px', fontSize: '13px', cursor: 'pointer',
+              background: 'transparent', border: 'none', outline: 'none',
+              color: active === s.key ? 'var(--accent)' : 'var(--text)',
+              fontWeight: active === s.key ? 600 : 400,
+              borderLeft: active === s.key ? '2px solid var(--accent)' : '2px solid transparent',
+              transition: 'color 0.15s',
+            }}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Right content */}
+        <div ref={contentRef} style={{ flex: 1, overflow: 'auto', padding: '24px 32px' }}>
+          <style>{docsStyles}</style>
+          <div dangerouslySetInnerHTML={{ __html: content }} style={{ maxWidth: '800px' }} />
+        </div>
       </div>
     </div>
   )
