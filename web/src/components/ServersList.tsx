@@ -380,14 +380,16 @@ export function ServersList() {
         </PageHeader>
         {/* ── Add/Edit form ───────────────────────────────── */}
         {showForm && (
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] border border-border">
+          <div className="rounded-lg border border-border bg-card">
             {/* Quick Add templates — only show for new servers */}
             {!editingServer && (
               <>
-                <div className="gw-section-header flex items-center gap-1.5">
-                  <Wrench className="w-3.5 h-3.5" /> Quick Add
+                <div className="px-4 pt-4 pb-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                    <Wrench className="w-3.5 h-3.5" /> Quick Add
+                  </div>
                 </div>
-                <div className="px-5 pb-5">
+                <div className="px-4 pb-4">
                   <div className="grid grid-cols-5 gap-3">
                     {SERVER_TEMPLATES.map(t => (
                       <button key={t.name} type="button"
@@ -414,8 +416,10 @@ export function ServersList() {
             )}
 
             {/* Connection section */}
-            <div className="gw-section-header">Connection</div>
-            <div className="px-5 pb-5 space-y-4">
+            <div className="px-4 pt-4 pb-2">
+              <div className="text-xs font-semibold text-muted-foreground">Connection</div>
+            </div>
+            <div className="px-4 pb-4 space-y-4">
               <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label className="text-xs font-medium">Server Name</Label>
@@ -495,8 +499,10 @@ export function ServersList() {
             <div className="border-t border-border" />
 
             {/* Authentication section */}
-            <div className="gw-section-header">Authentication</div>
-            <div className="px-5 pb-5 space-y-4">
+            <div className="px-4 pt-4 pb-2">
+              <div className="text-xs font-semibold text-muted-foreground">Authentication</div>
+            </div>
+            <div className="px-4 pb-4 space-y-4">
               <div className="max-w-xs space-y-2">
                 <Label className="text-xs font-medium">Auth Type</Label>
                 <StyledSelect value={form.authType}
@@ -597,7 +603,7 @@ export function ServersList() {
             </div>
 
             {/* Footer */}
-            <div className="border-t border-border px-5 py-4 flex items-center gap-3">
+            <div className="border-t border-border px-4 py-3.5 flex items-center gap-3">
               {error && (
                 <p className="text-xs text-destructive mr-auto">{error}</p>
               )}
@@ -629,7 +635,7 @@ export function ServersList() {
 
         {/* ── Stats toolbar ───────────────────────────────── */}
         {servers.length > 0 && (
-          <div className="rounded-lg bg-card shadow-[0_0_8px_rgba(0,0,0,0.05)] px-5 py-3.5">
+          <div className="rounded-lg border border-border bg-card px-5 py-3.5">
             <div className="flex items-center gap-5 text-sm">
               <div className="flex items-center gap-1.5">
                 <ServerIcon className="w-4 h-4 text-muted-foreground" />
@@ -663,7 +669,7 @@ export function ServersList() {
 
         {/* ── Server list ─────────────────────────────────── */}
         {servers.length > 0 && (
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
+          <div className="rounded-lg border border-border bg-card">
             {/* Table header */}
             <div className="grid grid-cols-[1fr_auto] gap-3 px-5 py-3 text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider">
               <span>Server</span>

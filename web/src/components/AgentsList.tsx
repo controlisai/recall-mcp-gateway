@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { Bot, Shield, Eye } from 'lucide-react'
+// SectionCard available for future use
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
@@ -563,10 +564,10 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
 
       {/* Expanded */}
       {isExpanded && (
-        <div className="px-5 pb-4">
+        <div className="px-5 pb-5 space-y-3">
           {/* Archetype+Product & Auth — two columns */}
           <div style={{
-            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '8px',
+            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px',
             alignItems: 'start',
           }}>
             <div>

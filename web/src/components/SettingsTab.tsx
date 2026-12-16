@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Settings } from 'lucide-react'
+import { Settings, Server, Shield, Clock, Bell, Activity } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
+import { SectionCard, SectionRow } from '@/components/ui/section-card'
 import {
   saveRuntimeConfig,
   saveWebhookConfig,
@@ -167,9 +168,6 @@ export function SettingsTab() {
     textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px', display: 'block',
   }
 
-  const readOnly: React.CSSProperties = {
-    fontSize: '13px', color: 'var(--text)', padding: '6px 0',
-  }
 
   return (
     <div className="p-6 space-y-5">
@@ -184,176 +182,119 @@ export function SettingsTab() {
         <div className="space-y-5">
 
           {/* Gateway Mode */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Gateway Mode</h3>
-            </div>
-            <div className="px-5 pb-5">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                {badge(gw.clusterMode ? 'Cluster (Redis)' : 'Standalone', gw.clusterMode ? 'var(--accent)' : 'var(--muted)')}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                <div>
-                  <label style={fieldLabel}>Default Action</label>
-                  <div style={readOnly}>
-                    {badge(gw.defaultAction || 'allow', gw.defaultAction === 'block' ? 'var(--red)' : 'var(--green)')}
-                    <span style={{ fontSize: '11px', color: 'var(--muted)', marginLeft: '6px' }}>via Control → Rules</span>
-                  </div>
-                </div>
-                <div>
-                  <label style={fieldLabel}>MCP Param Headers</label>
-                  <div style={readOnly}>
-                    <span style={{ fontSize: '12px', color: 'var(--text)' }}>Auto-generated</span>
-                    <span style={{ fontSize: '11px', color: 'var(--muted)', marginLeft: '6px' }}>from x-mcp-header annotations</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <SectionCard title="Gateway Mode" icon={<Server className="w-4 h-4" />}
+            trailing={badge(gw.clusterMode ? 'Cluster (Redis)' : 'Standalone', gw.clusterMode ? 'var(--accent)' : 'var(--muted)')}>
+            <SectionRow label="Default Action" description="via Control → Rules" isFirst>
+              {badge(gw.defaultAction || 'allow', gw.defaultAction === 'block' ? 'var(--red)' : 'var(--green)')}
+            </SectionRow>
+            <SectionRow label="MCP Param Headers" description="from x-mcp-header annotations">
+              <span style={{ fontSize: '12px', color: 'var(--text)' }}>Auto-generated</span>
+            </SectionRow>
+          </SectionCard>
 
           {/* Authentication */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Authentication</h3>
-            </div>
-            <div className="px-5 pb-5">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '6px' }}>
-                <div>
-                  <label style={fieldLabel}>Auth Mode</label>
-                  <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--text)' }} />
-                    {gw.authMode || 'built-in'}
-                  </div>
+          <SectionCard title="Authentication" icon={<Shield className="w-4 h-4" />}>
+            <SectionRow label="Auth Mode" isFirst>
+              <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--text)' }} />
+                {gw.authMode || 'built-in'}
+              </div>
+            </SectionRow>
+            <SectionRow label="Approval Secret">
+              {gw.approvalSecretConfigured ? badge('configured', 'var(--green)') : <span style={{ fontSize: '12px', color: 'var(--amber)' }}>not set</span>}
+            </SectionRow>
+            <SectionRow label="Slack Secret">
+              {gw.slackSecretConfigured ? badge('configured', 'var(--green)') : <span style={{ fontSize: '12px', color: 'var(--muted)' }}>not set</span>}
+            </SectionRow>
+            {gw.allowedOrigins.length > 0 && (
+              <SectionRow label="Allowed Origins">
+                <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                  {gw.allowedOrigins.map(o => <span key={o} style={{ fontFamily: MONO, marginRight: '6px' }}>{o}</span>)}
                 </div>
-                <div>
-                  <label style={fieldLabel}>Secrets</label>
-                  <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-                    Approval secret: {gw.approvalSecretConfigured ? badge('configured', 'var(--green)') : <span style={{ color: 'var(--amber)' }}>not set</span>}
+              </SectionRow>
+            )}
+            {gw.authIssuer && (
+              <div className="border-t border-border pt-3 mt-1">
+                <div style={{
+                  padding: '10px 12px', borderRadius: 'var(--radius)',
+                  background: 'var(--bg)', border: '1px solid var(--border)', fontSize: '12px',
+                }}>
+                  <div style={{ fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>Authorization Server</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '4px 12px', color: 'var(--muted)' }}>
+                    <span>Issuer:</span><span style={{ fontFamily: MONO, color: 'var(--text)' }}>{gw.authIssuer}</span>
+                    {gw.authAudience && <><span>Audience:</span><span style={{ fontFamily: MONO, color: 'var(--text)' }}>{gw.authAudience}</span></>}
+                    {gw.authJwksUrl && <><span>JWKS URL:</span><span style={{ fontFamily: MONO, color: 'var(--text)', wordBreak: 'break-all' }}>{gw.authJwksUrl}</span></>}
+                    {gw.maxDelegationDepth > 0 && <><span>Max delegation:</span><span style={{ color: 'var(--text)' }}>{gw.maxDelegationDepth}</span></>}
                   </div>
-                  <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-                    Slack secret: {gw.slackSecretConfigured ? badge('configured', 'var(--green)') : 'not set'}
+                  <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '6px' }}>
+                    Configured via <code style={{ fontFamily: MONO }}>auth_server</code> in config file. Requires restart to change.
                   </div>
                 </div>
               </div>
-              <div>
-                {gw.allowedOrigins.length > 0 && (
-                  <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-                    Allowed origins: {gw.allowedOrigins.map(o => <span key={o} style={{ fontFamily: MONO, marginRight: '6px' }}>{o}</span>)}
-                  </div>
-                )}
-                {gw.authIssuer && (
-                  <div style={{
-                    marginTop: '10px', padding: '10px 12px', borderRadius: 'var(--radius)',
-                    background: 'var(--bg)', border: '1px solid var(--border)', fontSize: '12px',
-                  }}>
-                    <div style={{ fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>Authorization Server</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '4px 12px', color: 'var(--muted)' }}>
-                      <span>Issuer:</span><span style={{ fontFamily: MONO, color: 'var(--text)' }}>{gw.authIssuer}</span>
-                      {gw.authAudience && <><span>Audience:</span><span style={{ fontFamily: MONO, color: 'var(--text)' }}>{gw.authAudience}</span></>}
-                      {gw.authJwksUrl && <><span>JWKS URL:</span><span style={{ fontFamily: MONO, color: 'var(--text)', wordBreak: 'break-all' }}>{gw.authJwksUrl}</span></>}
-                      {gw.maxDelegationDepth > 0 && <><span>Max delegation:</span><span style={{ color: 'var(--text)' }}>{gw.maxDelegationDepth}</span></>}
-                    </div>
-                    <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '6px' }}>
-                      Configured via <code style={{ fontFamily: MONO }}>auth_server</code> in config file. Requires restart to change.
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+            )}
+          </SectionCard>
 
           {/* Approval Settings */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Approval Settings</h3>
-            </div>
-            <div className="px-5 pb-5">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                <div>
-                  <label style={fieldLabel}>
-                    Approval TTL{' '}
-                    {savedField === 'approvalTtl' && <span style={{ color: 'var(--green)', fontWeight: 400 }}>Saved</span>}
-                  </label>
-                  <select style={selectStyle} value={gw.approvalTtl || '10m'}
-                    onChange={e => handleRuntimeSave('approvalTtl', e.target.value)}>
-                    {['1m', '5m', '10m', '30m', '1h', '4h', '24h'].map(v => (
-                      <option key={v} value={v}>{v}</option>
-                    ))}
-                  </select>
-                  <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>Time before unanswered approvals expire</div>
-                </div>
-                <div>
-                  <label style={fieldLabel}>Approval Storage</label>
-                  <div style={readOnly}>{badge(gw.approvalStorage || 'memory', 'var(--muted)')}</div>
-                  <div style={{ fontSize: '10px', color: 'var(--muted)' }}>memory or sqlite. Set via <code style={{ fontFamily: MONO }}>approval_storage</code> in config.</div>
-                </div>
+          <SectionCard title="Approval Settings" icon={<Clock className="w-4 h-4" />}>
+            <SectionRow label="Approval TTL" description="Time before unanswered approvals expire" isFirst>
+              <div className="flex items-center gap-2">
+                <select style={selectStyle} value={gw.approvalTtl || '10m'}
+                  onChange={e => handleRuntimeSave('approvalTtl', e.target.value)}>
+                  {['1m', '5m', '10m', '30m', '1h', '4h', '24h'].map(v => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+                {savedField === 'approvalTtl' && <span style={{ fontSize: '11px', color: 'var(--green)' }}>Saved</span>}
               </div>
-            </div>
-          </div>
+            </SectionRow>
+            <SectionRow label="Approval Storage" description="memory or sqlite. Set via approval_storage in config.">
+              {badge(gw.approvalStorage || 'memory', 'var(--muted)')}
+            </SectionRow>
+          </SectionCard>
 
           {/* Notifications */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Notifications</h3>
-            </div>
-            <div className="px-5 pb-5 space-y-4">
-              <div>
-                <label style={fieldLabel}>Approval Webhook</label>
-                <div style={{ fontSize: '11px', color: 'var(--muted)', marginBottom: '6px' }}>Notified via Slack, Teams, or any webhook when a tool call needs human approval.</div>
-                <div className="flex gap-1.5">
-                  <input style={{ ...inputStyle, flex: 1 }} value={approvalWebhook} placeholder="https://hooks.slack.com/..."
-                    onChange={e => setApprovalWebhook(e.target.value)} />
-                  <Button size="sm" onClick={handleSaveApprovalWebhook}>Save</Button>
-                  <Button size="sm" variant="outline" onClick={handleTestWebhook}>Test</Button>
-                </div>
-                {webhookStatus && <div style={{ fontSize: '11px', color: webhookStatus.startsWith('✕') ? 'var(--red)' : 'var(--green)', marginTop: '4px' }}>{webhookStatus}</div>}
+          <SectionCard title="Notifications" icon={<Bell className="w-4 h-4" />}>
+            <div className="py-3">
+              <label style={fieldLabel}>Approval Webhook</label>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginBottom: '6px' }}>Notified via Slack, Teams, or any webhook when a tool call needs human approval.</div>
+              <div className="flex gap-1.5">
+                <input style={{ ...inputStyle, flex: 1 }} value={approvalWebhook} placeholder="https://hooks.slack.com/..."
+                  onChange={e => setApprovalWebhook(e.target.value)} />
+                <Button size="sm" onClick={handleSaveApprovalWebhook}>Save</Button>
+                <Button size="sm" variant="outline" onClick={handleTestWebhook}>Test</Button>
               </div>
-              <div>
-                <label style={fieldLabel}>Alert Webhook</label>
-                <div style={{ fontSize: '11px', color: 'var(--muted)', marginBottom: '6px' }}>Notified when anomalies are detected (PII exposure, rate spikes, off-hours activity).</div>
-                <div className="flex gap-1.5">
-                  <input style={{ ...inputStyle, flex: 1 }} value={alertWebhook} placeholder="https://hooks.slack.com/..."
-                    onChange={e => setAlertWebhook(e.target.value)} />
-                  <Button size="sm" onClick={handleSaveAlertWebhook}>Save</Button>
-                </div>
-                {alertWebhookStatus && <div style={{ fontSize: '11px', color: 'var(--green)', marginTop: '4px' }}>{alertWebhookStatus}</div>}
-              </div>
+              {webhookStatus && <div style={{ fontSize: '11px', color: webhookStatus.startsWith('✕') ? 'var(--red)' : 'var(--green)', marginTop: '4px' }}>{webhookStatus}</div>}
             </div>
-          </div>
+            <div className="border-t border-border py-3">
+              <label style={fieldLabel}>Alert Webhook</label>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginBottom: '6px' }}>Notified when anomalies are detected (PII exposure, rate spikes, off-hours activity).</div>
+              <div className="flex gap-1.5">
+                <input style={{ ...inputStyle, flex: 1 }} value={alertWebhook} placeholder="https://hooks.slack.com/..."
+                  onChange={e => setAlertWebhook(e.target.value)} />
+                <Button size="sm" onClick={handleSaveAlertWebhook}>Save</Button>
+              </div>
+              {alertWebhookStatus && <div style={{ fontSize: '11px', color: 'var(--green)', marginTop: '4px' }}>{alertWebhookStatus}</div>}
+            </div>
+          </SectionCard>
 
           {/* Observability */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Observability</h3>
-            </div>
-            <div className="px-5 pb-5">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                <div>
-                  <label style={fieldLabel}>OTel Tracing</label>
-                  <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: gw.tracingEnabled ? 'var(--green)' : 'var(--muted)' }} />
-                    {gw.tracingEnabled ? 'enabled' : 'disabled'}
-                    {gw.tracingEnabled && gw.tracingEndpoint && (
-                      <span style={{ fontSize: '12px', color: 'var(--muted)', fontFamily: MONO }}>({gw.tracingEndpoint})</span>
-                    )}
-                  </div>
-                  <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
-                    W3C traceparent from MCP <code style={{ fontFamily: MONO }}>_meta</code>. <a href="#docs" style={{ color: 'var(--accent)' }}>Docs →</a>
-                  </div>
-                </div>
-                <div>
-                  <label style={fieldLabel}>Prometheus Metrics</label>
-                  <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: gw.metricsEnabled ? 'var(--green)' : 'var(--muted)' }} />
-                    {gw.metricsEnabled ? 'enabled' : 'disabled'}
-                  </div>
-                  <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
-                    Exposed at <code style={{ fontFamily: MONO }}>/metrics</code>. Disable with <code style={{ fontFamily: MONO }}>metrics_enabled: false</code>.
-                  </div>
-                </div>
+          <SectionCard title="Observability" icon={<Activity className="w-4 h-4" />}>
+            <SectionRow label="OTel Tracing" description="W3C traceparent from MCP _meta." isFirst>
+              <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: gw.tracingEnabled ? 'var(--green)' : 'var(--muted)' }} />
+                {gw.tracingEnabled ? 'enabled' : 'disabled'}
+                {gw.tracingEnabled && gw.tracingEndpoint && (
+                  <span style={{ fontSize: '12px', color: 'var(--muted)', fontFamily: MONO }}>({gw.tracingEndpoint})</span>
+                )}
               </div>
-            </div>
-          </div>
+            </SectionRow>
+            <SectionRow label="Prometheus Metrics" description="Exposed at /metrics. Disable with metrics_enabled: false.">
+              <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: gw.metricsEnabled ? 'var(--green)' : 'var(--muted)' }} />
+                {gw.metricsEnabled ? 'enabled' : 'disabled'}
+              </div>
+            </SectionRow>
+          </SectionCard>
 
           {/* Audit Storage */}
           <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
