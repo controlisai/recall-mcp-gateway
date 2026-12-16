@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Sidebar } from './Sidebar'
+import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar'
 import { StatsStrip } from '@/components/StatsStrip'
 import { ActivityPage } from '@/components/ActivityPage'
 import { InsightsPage } from '@/components/InsightsPage'
@@ -10,6 +11,11 @@ import { SettingsTab } from '@/components/SettingsTab'
 import { DocsTab } from '@/components/DocsTab'
 import { ModelsPlaceholder } from '@/components/ModelsPlaceholder'
 import type { PageId } from '@/lib/types'
+
+const sidebarStyle = {
+  "--sidebar-width": "16rem",
+  "--sidebar-width-icon": "3rem",
+} as React.CSSProperties
 
 function getHashPage(): PageId {
   const hash = window.location.hash.slice(1)
@@ -68,20 +74,16 @@ export function Layout() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Sidebar */}
-      <Sidebar page={page} onPageChange={onPageChange} />
-
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Stats strip */}
-        <StatsStrip />
-
-        {/* Page content */}
-        <div className="flex-1 min-h-0 overflow-hidden" style={{ background: 'var(--surface)' }}>
-          <PageContent page={page} />
-        </div>
+    <SidebarProvider style={sidebarStyle}>
+      <div className="flex h-screen w-full">
+        <Sidebar page={page} onPageChange={onPageChange} />
+        <SidebarInset className="flex flex-col flex-1 overflow-hidden">
+          <StatsStrip />
+          <main className="flex-1 overflow-auto p-0 bg-background">
+            <PageContent page={page} />
+          </main>
+        </SidebarInset>
       </div>
-    </div>
+    </SidebarProvider>
   )
 }

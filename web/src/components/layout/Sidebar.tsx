@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import {
   Activity, Lightbulb, Server, Cpu, Bot, ShieldCheck,
   Settings, BookOpen, Moon, Sun, CheckSquare, AlertTriangle,
-  LogOut, PanelLeftClose, PanelLeft,
+  LogOut, ChevronRight, ChevronDown,
 } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -10,6 +10,19 @@ import { useTheme } from '@/hooks/use-theme'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchApprovals, fetchAgentConfigs, type AgentConfig } from '@/lib/api'
 import { LOGO_SRC } from '@/lib/logo'
+import {
+  Sidebar as ShadcnSidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from '@/components/ui/sidebar'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { PageId } from '@/lib/types'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
@@ -36,14 +49,14 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    label: 'OBSERVE',
+    label: 'Observe',
     items: [
       { id: 'activity', label: 'Activity', icon: Activity },
       { id: 'insights', label: 'Insights', icon: Lightbulb },
     ],
   },
   {
-    label: 'GOVERN',
+    label: 'Govern',
     items: [
       { id: 'servers', label: 'Servers', icon: Server },
       { id: 'models', label: 'Models', icon: Cpu },
@@ -52,7 +65,7 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: 'CONFIGURE',
+    label: 'Configure',
     items: [
       { id: 'settings', label: 'Settings', icon: Settings },
       { id: 'docs', label: 'Docs', icon: BookOpen },
@@ -75,9 +88,6 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
   const user = useGatewayStore((s) => s.user)
   const version = useGatewayStore((s) => s.version)
 
-  const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem('recall-sidebar-collapsed') === 'true' } catch { return false }
-  })
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [alerts, setAlerts] = useState<Alert[]>([])
   const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set())
@@ -88,12 +98,6 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
 
   const activeAlerts = alerts.filter((_, i) => !dismissedAlerts.has(`${i}-${alerts[i]?.message}`))
   const alertCount = activeAlerts.length
-
-  const toggleCollapsed = () => {
-    const next = !collapsed
-    setCollapsed(next)
-    try { localStorage.setItem('recall-sidebar-collapsed', String(next)) } catch { /* noop */ }
-  }
 
   const versionShort = version
     ? 'v' + version.replace(/-dirty$/, '').replace(/-\d+-g[0-9a-f]+$/, '')
@@ -150,118 +154,72 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
   }
 
   return (
-    <div
-      className={cn(
-        "flex flex-col h-full border-r border-border bg-sidebar text-sidebar-foreground transition-[width] duration-200",
-        collapsed ? "w-[52px]" : "w-[220px]"
-      )}
-    >
-      {/* Header: Logo + collapse toggle */}
-      <div className="flex items-center gap-2 px-3 h-[52px] border-b border-sidebar-border shrink-0">
-        <img src={LOGO_SRC} alt="Recall" width="22" height="22" className="shrink-0" />
-        {!collapsed && (
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <span className="text-sm font-bold text-sidebar-foreground truncate">Recall</span>
+    <ShadcnSidebar>
+      <SidebarHeader className="p-4">
+        <div className="flex items-center gap-3">
+          <img src={LOGO_SRC} alt="Recall" className="w-7 h-7 object-contain shrink-0" />
+          <div>
+            <h1 className="font-semibold text-lg leading-tight">Recall</h1>
             {versionShort && (
-              <span className="text-[11px] text-muted-foreground" style={{ fontFamily: MONO }}>{versionShort}</span>
+              <p className="text-xs text-muted-foreground" style={{ fontFamily: MONO }}>{versionShort}</p>
             )}
           </div>
-        )}
-        <button
-          onClick={toggleCollapsed}
-          className="shrink-0 w-7 h-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {collapsed ? <PanelLeft size={16} /> : <PanelLeftClose size={16} />}
-        </button>
-      </div>
+        </div>
+        <div className="mt-3 h-[2px] rounded-full bg-gradient-to-r from-primary/30 via-primary/10 to-transparent" />
+      </SidebarHeader>
 
-      {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto py-2 px-2">
+      <SidebarContent>
         {NAV_GROUPS.map((group) => (
-          <div key={group.label} className="mb-3">
-            {!collapsed && (
-              <div className="px-2 py-1.5 text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-                {group.label}
-              </div>
-            )}
-            {collapsed && <div className="h-px bg-sidebar-border mx-1 my-1.5" />}
-            {group.items.map((item) => {
-              const Icon = item.icon
-              const active = page === item.id
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => onPageChange(item.id)}
-                  title={collapsed ? item.label : undefined}
-                  className={cn(
-                    "w-full flex items-center gap-2.5 rounded-md text-[13px] font-medium transition-colors cursor-pointer",
-                    collapsed ? "justify-center px-0 py-2 my-0.5" : "px-2.5 py-[7px] my-px",
-                    active
-                      ? "bg-sidebar-accent text-sidebar-primary"
-                      : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                  )}
-                >
-                  <Icon size={16} className={cn(active ? "text-sidebar-primary" : "text-muted-foreground")} />
-                  {!collapsed && <span>{item.label}</span>}
-                </button>
-              )
-            })}
-          </div>
+          <CollapsibleNavGroup
+            key={group.label}
+            group={group}
+            page={page}
+            onPageChange={onPageChange}
+          />
         ))}
-      </nav>
+      </SidebarContent>
 
-      {/* Footer: controls */}
-      <div className="border-t border-sidebar-border px-2 py-2 space-y-1 shrink-0">
+      <SidebarFooter className="p-3 border-t border-sidebar-border">
         {/* Connection status */}
-        <div className={cn(
-          "flex items-center gap-2 px-2 py-1",
-          collapsed && "justify-center"
-        )}>
+        <div className="flex items-center gap-2 px-2 py-1">
           <span
             className={cn("w-2 h-2 rounded-full shrink-0", connected ? "bg-success" : "bg-danger")}
-            title={connected ? 'Connected' : 'Disconnected'}
           />
-          {!collapsed && (
-            <span className="text-[11px] text-muted-foreground">
-              {connected ? 'Connected' : 'Disconnected'}
-            </span>
-          )}
+          <span className="text-[11px] text-muted-foreground">
+            {connected ? 'Connected' : 'Disconnected'}
+          </span>
         </div>
 
         {/* Approvals */}
         <div className="relative">
-          <button
-            onClick={() => { setShowApprovals(!showApprovals); setShowAlerts(false) }}
-            title={collapsed ? `Approvals (${approvals.length})` : undefined}
-            className={cn(
-              "w-full flex items-center gap-2 rounded-md text-[13px] font-medium transition-colors cursor-pointer",
-              collapsed ? "justify-center px-0 py-2" : "px-2.5 py-[7px]",
-              showApprovals ? "bg-sidebar-accent" : "hover:bg-sidebar-accent",
-              "text-muted-foreground hover:text-sidebar-foreground"
-            )}
-          >
-            <CheckSquare size={16} style={{ color: 'var(--purple)' }} />
-            {!collapsed && <span className="flex-1 text-left">Approvals</span>}
-            <span
-              className="text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
-              style={{
-                fontFamily: MONO,
-                background: approvals.length > 0 ? 'var(--purple)' : 'hsla(268,65%,60%,0.15)',
-                color: approvals.length > 0 ? '#fff' : 'var(--purple)',
-              }}
-            >
-              {approvals.length}
-            </span>
-          </button>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                onClick={() => { setShowApprovals(!showApprovals); setShowAlerts(false) }}
+                isActive={showApprovals}
+              >
+                <CheckSquare size={16} style={{ color: 'var(--purple)' }} />
+                <span className="flex-1">Approvals</span>
+                <span
+                  className="text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+                  style={{
+                    fontFamily: MONO,
+                    background: approvals.length > 0 ? 'var(--purple)' : 'hsla(268,65%,60%,0.15)',
+                    color: approvals.length > 0 ? '#fff' : 'var(--purple)',
+                  }}
+                >
+                  {approvals.length}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
 
           {/* Approvals panel */}
           {showApprovals && (
             <>
               <div onClick={() => setShowApprovals(false)} className="fixed inset-0 z-[998]" />
               <div
-                className="absolute bottom-full left-full ml-2 mb-0 z-[1000] w-[400px] max-h-[480px] overflow-auto rounded-lg border border-border shadow-lg"
-                style={{ background: 'var(--surface)' }}
+                className="absolute bottom-full left-full ml-2 mb-0 z-[1000] w-[400px] max-h-[480px] overflow-auto gw-card"
               >
                 <div className="p-3 flex items-center justify-between border-b border-border">
                   <span className="text-sm font-bold" style={{ color: 'var(--purple)' }}>Pending Approvals</span>
@@ -303,37 +261,34 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
 
         {/* Alerts */}
         <div className="relative">
-          <button
-            onClick={() => { setShowAlerts(!showAlerts); setShowApprovals(false) }}
-            title={collapsed ? `Alerts (${alertCount})` : undefined}
-            className={cn(
-              "w-full flex items-center gap-2 rounded-md text-[13px] font-medium transition-colors cursor-pointer",
-              collapsed ? "justify-center px-0 py-2" : "px-2.5 py-[7px]",
-              showAlerts ? "bg-sidebar-accent" : "hover:bg-sidebar-accent",
-              "text-muted-foreground hover:text-sidebar-foreground"
-            )}
-          >
-            <AlertTriangle size={16} style={{ color: 'var(--amber)' }} />
-            {!collapsed && <span className="flex-1 text-left">Alerts</span>}
-            <span
-              className="text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
-              style={{
-                fontFamily: MONO,
-                background: alertCount > 0 ? 'var(--amber)' : 'hsla(40,95%,52%,0.15)',
-                color: alertCount > 0 ? 'hsl(var(--c-background))' : 'var(--amber)',
-              }}
-            >
-              {alertCount}
-            </span>
-          </button>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                onClick={() => { setShowAlerts(!showAlerts); setShowApprovals(false) }}
+                isActive={showAlerts}
+              >
+                <AlertTriangle size={16} style={{ color: 'var(--amber)' }} />
+                <span className="flex-1">Alerts</span>
+                <span
+                  className="text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+                  style={{
+                    fontFamily: MONO,
+                    background: alertCount > 0 ? 'var(--amber)' : 'hsla(40,95%,52%,0.15)',
+                    color: alertCount > 0 ? 'hsl(var(--c-background))' : 'var(--amber)',
+                  }}
+                >
+                  {alertCount}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
 
           {/* Alerts panel */}
           {showAlerts && (
             <>
               <div onClick={() => setShowAlerts(false)} className="fixed inset-0 z-[998]" />
               <div
-                className="absolute bottom-full left-full ml-2 mb-0 z-[1000] w-[380px] max-h-[400px] overflow-auto rounded-lg border border-border shadow-lg"
-                style={{ background: 'var(--surface)' }}
+                className="absolute bottom-full left-full ml-2 mb-0 z-[1000] w-[380px] max-h-[400px] overflow-auto gw-card"
               >
                 <div className="p-3 flex items-center justify-between border-b border-border">
                   <span className="text-sm font-bold" style={{ color: 'var(--amber)' }}>Alerts & Signals</span>
@@ -363,52 +318,45 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
         </div>
 
         {/* Theme toggle */}
-        <button
-          onClick={toggleTheme}
-          title={collapsed ? "Toggle theme" : undefined}
-          className={cn(
-            "w-full flex items-center gap-2 rounded-md text-[13px] font-medium text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors cursor-pointer",
-            collapsed ? "justify-center px-0 py-2" : "px-2.5 py-[7px]"
-          )}
-        >
-          {theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
-          {!collapsed && <span>{theme === 'dark' ? 'Dark mode' : 'Light mode'}</span>}
-        </button>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={toggleTheme}>
+              {theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
+              <span>{theme === 'dark' ? 'Dark mode' : 'Light mode'}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
 
         {/* User */}
         {user && (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
-                className={cn(
-                  "w-full flex items-center gap-2 rounded-md text-[13px] font-medium text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors cursor-pointer",
-                  collapsed ? "justify-center px-0 py-2" : "px-2.5 py-[7px]"
-                )}
+                className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-sm hover:bg-sidebar-accent/50 transition-colors cursor-pointer"
               >
                 <div
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
                   style={{ background: 'hsl(var(--c-primary))' }}
                 >
                   {(user || 'A')[0].toUpperCase()}
                 </div>
-                {!collapsed && <span className="truncate">{user}</span>}
+                <span className="flex-1 text-left truncate text-sm font-medium">{user}</span>
+                <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
-                className="min-w-[160px] rounded-lg p-1 border border-border shadow-lg z-[1000]"
-                style={{ background: 'var(--surface)' }}
+                className="min-w-[160px] rounded-lg p-1 border border-border shadow-lg z-[1000] bg-popover"
                 sideOffset={8}
                 side="right"
                 align="end"
               >
                 <div className="px-3 py-2 text-xs text-muted-foreground">
-                  Signed in as <strong style={{ color: 'var(--text)' }}>{user}</strong>
+                  Signed in as <strong className="text-foreground">{user}</strong>
                 </div>
                 <div className="h-px bg-border my-1" />
                 <DropdownMenu.Item
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer rounded-md hover:bg-sidebar-accent outline-none"
-                  style={{ color: 'var(--text)' }}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer rounded-md hover:bg-sidebar-accent outline-none text-foreground"
                   onSelect={() => { window.location.href = '/dashboard/logout' }}
                 >
                   <LogOut size={14} /> Sign out
@@ -417,7 +365,52 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         )}
-      </div>
-    </div>
+      </SidebarFooter>
+    </ShadcnSidebar>
+  )
+}
+
+function CollapsibleNavGroup({ group, page, onPageChange }: {
+  group: NavGroup; page: PageId; onPageChange: (p: PageId) => void
+}) {
+  const [isOpen, setIsOpen] = useState(true)
+
+  return (
+    <Collapsible open={isOpen} onOpenChange={setIsOpen}>
+      <SidebarGroup>
+        <CollapsibleTrigger asChild>
+          <SidebarGroupLabel className="cursor-pointer hover:bg-sidebar-accent/50 rounded-md transition-colors flex items-center justify-between gap-2">
+            <span>{group.label}</span>
+            <ChevronRight
+              className={cn(
+                "w-3.5 h-3.5 text-primary/60 transition-transform",
+                isOpen && "rotate-90"
+              )}
+            />
+          </SidebarGroupLabel>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {group.items.map((item) => {
+                const Icon = item.icon
+                const active = page === item.id
+                return (
+                  <SidebarMenuItem key={item.id}>
+                    <SidebarMenuButton
+                      isActive={active}
+                      onClick={() => onPageChange(item.id)}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span>{item.label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </CollapsibleContent>
+      </SidebarGroup>
+    </Collapsible>
   )
 }

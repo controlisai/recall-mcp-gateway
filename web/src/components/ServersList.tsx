@@ -1,10 +1,14 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, TriangleAlert, Info, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, TriangleAlert, Info, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, ChevronDown, Plus, Wrench, Shield } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/utils'
 import type { Server, ToolProfile, ToolAnnotation, ConnectionEvent } from '@/lib/types'
 import {
   addServer,
@@ -22,7 +26,7 @@ import {
   type BaselineEntry,
 } from '@/lib/api'
 
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
+const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
 
 function statusColor(status: string): string {
   if (status === 'connected') return 'var(--green)'
@@ -36,8 +40,6 @@ function statusLabel(status: string): string {
   return status
 }
 
-// Strip server prefix from tool name for display under server group
-// e.g., "test-http__echo" → "echo" when displayed under test-http
 function displayToolName(toolName: string, serverName: string): string {
   const prefix = serverName + '__'
   return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : toolName
@@ -58,13 +60,11 @@ function riskColor(risk: string): string {
   }
 }
 
-// Map classification to display label (matching vanilla)
 const classLabels: Record<string, string> = {
   READ_ONLY: 'READ', WRITE: 'WRITE', DESTRUCTIVE: 'DELETE',
   EXTERNAL_COMM: 'EXTERNAL', CODE_EXECUTION: 'EXEC', DATA_TRANSFER: 'TRANSFER',
 }
 
-// Map classification to CSS class color
 function classificationColor(cls: string): string {
   switch (cls) {
     case 'DESTRUCTIVE': case 'CODE_EXECUTION': return 'var(--red)'
@@ -74,7 +74,6 @@ function classificationColor(cls: string): string {
   }
 }
 
-// Check if a tool is governed for all agents with server access
 function toolIsGoverned(
   toolName: string, toolServer: string,
   agents: AgentConfig[], rules: RuleEntry[],
@@ -139,7 +138,6 @@ interface ServerTemplate {
 const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const
 
 const SERVER_TEMPLATES: ServerTemplate[] = [
-  // stdio servers (npm packages)
   { name: 'filesystem', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem /tmp', url: '', envHint: '', description: 'Read/write local files', icon: <FolderOpen {...ICON_PROPS} /> },
   { name: 'github-npm', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-github', url: '', envHint: 'GITHUB_TOKEN=ghp_...', description: 'Repos, issues, PRs (npm)', icon: <Github {...ICON_PROPS} /> },
   { name: 'sqlite', transport: 'stdio', command: 'npx', args: '-y @modelcontextprotocol/server-sqlite /path/to/db.sqlite', url: '', envHint: '', description: 'Query SQLite databases', icon: <Database {...ICON_PROPS} /> },
@@ -156,6 +154,29 @@ const emptyForm: AddServerFormState = {
   serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '', mcpHeaderMode: '',
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
+}
+
+/* ───────── Native select styled to match shadcn Input ───────── */
+function StyledSelect({ value, onChange, disabled, children, className }: {
+  value: string
+  onChange: (v: string) => void
+  disabled?: boolean
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <select
+      value={value}
+      disabled={disabled}
+      onChange={e => onChange(e.target.value)}
+      className={cn(
+        "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+        className
+      )}
+    >
+      {children}
+    </select>
+  )
 }
 
 export function ServersList() {
@@ -254,7 +275,6 @@ export function ServersList() {
   const doRemove = async () => {
     if (!confirmRemove) return
     try {
-      // Delete orphaned rules first (by index, highest first to avoid shifting)
       if (deleteOrphanedRules && confirmRemove.ruleCount > 0) {
         const orphanedIndices = rules
           .map((r, i) => r.server === confirmRemove.name ? i : -1)
@@ -266,7 +286,6 @@ export function ServersList() {
       }
       await removeServer(confirmRemove.name)
       setTimeout(() => reconnectSSE(), 500)
-      // Refresh rules list
       fetchRulesConfig().then(d => setRules(d.rules || [])).catch(() => {})
     } catch (e) {
       setError(String(e))
@@ -330,7 +349,6 @@ export function ServersList() {
         await addServer(cfg)
       }
       resetForm()
-      // Reconnect SSE to refresh server list with new state
       setTimeout(() => reconnectSSE(), 500)
     } catch (e) {
       setError(String(e))
@@ -339,346 +357,382 @@ export function ServersList() {
     }
   }
 
-  const inputStyle: React.CSSProperties = {
-    background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-    color: 'var(--text)', padding: '6px 10px', fontSize: '13px', width: '100%',
-    outline: 'none', fontFamily: MONO,
-  }
-
-  const labelStyle: React.CSSProperties = {
-    fontSize: '11px', color: 'var(--muted)', marginBottom: '4px', display: 'block',
-    textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
-  }
-
-  const btnStyle = (variant: 'primary' | 'ghost' | 'danger'): React.CSSProperties => ({
-    padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-    cursor: 'pointer', border: 'none', transition: 'opacity 0.15s',
-    background: variant === 'primary' ? 'var(--accent)'
-      : variant === 'danger' ? 'color-mix(in srgb, var(--red) 15%, transparent)'
-      : 'transparent',
-    color: variant === 'primary' ? '#fff'
-      : variant === 'danger' ? 'var(--red)'
-      : 'var(--muted)',
-  })
+  // Aggregate stats
+  const totalTools = tools.length
+  const connectedCount = servers.filter(s => s.status === 'connected').length
+  const highRiskCount = tools.filter(t => t.riskLevel === 'HIGH' || t.riskLevel === 'CRITICAL').length
+  const governedCount = tools.filter(t => {
+    const isHigh = t.riskLevel === 'HIGH' || t.riskLevel === 'CRITICAL'
+    return isHigh && toolIsGoverned(t.name, t.server, agents, rules)
+  }).length
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-      {/* Header */}
-      <PageHeader title="Servers & Tools" icon={<ServerIcon size={16} />}>
-        <Button size="sm" onClick={() => { resetForm(); setShowForm(true) }}>+ Add</Button>
-      </PageHeader>
+    <div className="flex flex-col">
+      <div className="p-6 space-y-6">
+        <PageHeader
+          title="Servers & Tools"
+          icon={<ServerIcon className="w-5 h-5 text-primary" />}
+          description="Upstream MCP servers and their discovered tools. Add servers, review risk profiles, and govern tool access."
+        >
+          <Button size="sm" onClick={() => { resetForm(); setShowForm(true) }}>
+            <Plus className="w-3.5 h-3.5 mr-1" /> Add Server
+          </Button>
+        </PageHeader>
+        {/* ── Add/Edit form ───────────────────────────────── */}
+        {showForm && (
+          <div className="gw-card">
+            {/* Quick Add templates — only show for new servers */}
+            {!editingServer && (
+              <>
+                <div className="gw-section-header flex items-center gap-1.5">
+                  <Wrench className="w-3.5 h-3.5" /> Quick Add
+                </div>
+                <div className="px-6 pb-6">
+                  <div className="grid grid-cols-5 gap-3">
+                    {SERVER_TEMPLATES.map(t => (
+                      <button key={t.name} type="button"
+                        onClick={() => setForm({
+                          ...emptyForm,
+                          name: t.name,
+                          transport: t.transport,
+                          command: t.command,
+                          args: t.args,
+                          url: t.url,
+                          envVars: t.envHint,
+                        })}
+                        className="flex flex-col items-center gap-2 py-4 px-3 rounded-lg border border-border bg-background text-center transition-all hover:border-primary/40 hover:shadow-sm cursor-pointer"
+                      >
+                        <span className="text-muted-foreground">{t.icon}</span>
+                        <span className="text-[13px] font-semibold text-foreground">{t.name}</span>
+                        <span className="text-[10px] text-muted-foreground leading-tight">{t.description}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="border-t border-border" />
+              </>
+            )}
 
-      {/* Add/Edit form */}
-      {showForm && (
-        <div style={{
-          padding: '16px 20px', borderBottom: '1px solid var(--border)',
-        }}>
-          {/* Quick Add templates — only show for new servers */}
-          {!editingServer && (
-            <div style={{ marginBottom: '14px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Quick Add</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
-                {SERVER_TEMPLATES.map(t => (
-                  <button key={t.name} type="button"
-                    onClick={() => setForm({
-                      ...emptyForm,
-                      name: t.name,
-                      transport: t.transport,
-                      command: t.command,
-                      args: t.args,
-                      url: t.url,
-                      envVars: t.envHint,
-                    })}
-                    style={{
-                      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '6px',
-                      padding: '8px 6px', cursor: 'pointer', textAlign: 'center', fontSize: '11px',
-                      color: 'var(--text)', transition: 'border-color 0.15s',
-                    }}
-                    onMouseOver={e => (e.currentTarget.style.borderColor = 'var(--accent)')}
-                    onMouseOut={e => (e.currentTarget.style.borderColor = 'var(--border)')}
-                  >
-                    <div style={{ marginBottom: '4px', color: 'var(--muted)' }}>{t.icon}</div>
-                    <div style={{ fontWeight: 600, fontSize: '15px' }}>{t.name}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>{t.description}</div>
-                  </button>
-                ))}
+            {/* Connection section */}
+            <div className="gw-section-header">Connection</div>
+            <div className="px-6 pb-6 space-y-5">
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Server Name</Label>
+                  <Input
+                    value={form.name} readOnly={!!editingServer}
+                    className={cn("font-mono text-xs h-9", editingServer && "opacity-50")}
+                    onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                    placeholder="e.g., github-mcp"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Transport</Label>
+                  <StyledSelect value={form.transport} disabled={!!editingServer}
+                    onChange={v => setForm(f => ({ ...f, transport: v as 'http' | 'sse' | 'stdio' }))}>
+                    <option value="http">http (URL)</option>
+                    <option value="sse">sse (legacy URL)</option>
+                    <option value="stdio">stdio (command)</option>
+                  </StyledSelect>
+                  <p className="text-[10px] text-muted-foreground leading-snug mt-1">
+                    {form.transport === 'stdio' ? 'Gateway spawns and manages the process'
+                      : form.transport === 'sse' ? 'Legacy SSE transport (e.g. GitHub MCP)'
+                      : 'Streamable HTTP, auto-fallback to SSE'}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Server Type</Label>
+                  <StyledSelect value={form.serverType}
+                    onChange={v => setForm(f => ({ ...f, serverType: v }))}>
+                    <option value="">Auto-detect</option>
+                    <option value="filesystem">Filesystem</option>
+                    <option value="github">GitHub</option>
+                    <option value="database">Database</option>
+                    <option value="slack">Slack</option>
+                    <option value="web-search">Web Search</option>
+                    <option value="generic">Generic</option>
+                  </StyledSelect>
+                </div>
               </div>
-            </div>
-          )}
 
-          {/* Row 1: Name, Transport, Server Type */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-            <div>
-              <label style={labelStyle}>Server Name</label>
-              <input style={{ ...inputStyle, ...(editingServer ? { opacity: 0.5 } : {}) }}
-                value={form.name} readOnly={!!editingServer}
-                onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                placeholder="e.g., github-mcp"
-              />
+              {form.transport !== 'stdio' ? (
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">URL</Label>
+                  <Input value={form.url} placeholder="https://mcp.example.com/sse"
+                    autoComplete="off" className="font-mono text-xs h-9"
+                    onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label className="text-xs font-medium">Command</Label>
+                      <Input value={form.command} placeholder="e.g., npx"
+                        className="font-mono text-xs h-9"
+                        onChange={e => setForm(f => ({ ...f, command: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-xs font-medium">Args</Label>
+                      <Input value={form.args} placeholder="e.g., -y @modelcontextprotocol/server-github"
+                        className="font-mono text-xs h-9"
+                        onChange={e => setForm(f => ({ ...f, args: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Env Vars <span className="font-normal text-muted-foreground">(optional, KEY=VALUE per line)</span></Label>
+                    <Input value={form.envVars} className="font-mono text-xs h-9"
+                      placeholder="KEY=value (one per line)"
+                      onChange={e => setForm(f => ({ ...f, envVars: e.target.value }))}
+                    />
+                  </div>
+                </>
+              )}
             </div>
-            <div>
-              <label style={labelStyle}>Transport</label>
-              <select style={inputStyle} value={form.transport} disabled={!!editingServer}
-                onChange={e => setForm(f => ({ ...f, transport: e.target.value as 'http' | 'sse' | 'stdio' }))}>
-                <option value="http">http (URL)</option>
-                <option value="sse">sse (legacy URL)</option>
-                <option value="stdio">stdio (command)</option>
-              </select>
-              <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
-                {form.transport === 'stdio' ? 'Gateway spawns and manages the process'
-                  : form.transport === 'sse' ? 'Legacy SSE transport (e.g. GitHub MCP)'
-                  : 'Streamable HTTP, auto-fallback to SSE'}
+
+            <div className="border-t border-border" />
+
+            {/* Authentication section */}
+            <div className="gw-section-header">Authentication</div>
+            <div className="px-6 pb-6 space-y-5">
+              <div className="max-w-xs space-y-2">
+                <Label className="text-xs font-medium">Auth Type</Label>
+                <StyledSelect value={form.authType}
+                  onChange={v => setForm(f => ({ ...f, authType: v }))}>
+                  <option value="none">None</option>
+                  <option value="bearer">Bearer Token</option>
+                  <option value="basic">Basic Auth</option>
+                  <option value="headers">Custom Headers</option>
+                  <option value="oauth_client_credentials">OAuth Client Credentials</option>
+                  <option value="mtls">mTLS (Client Certificate)</option>
+                </StyledSelect>
               </div>
+
+              {form.authType === 'bearer' && (
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Token</Label>
+                  <Input type="password" value={form.authToken} placeholder="${API_TOKEN}"
+                    autoComplete="new-password" data-1p-ignore className="font-mono text-xs h-9"
+                    onChange={e => setForm(f => ({ ...f, authToken: e.target.value }))}
+                  />
+                </div>
+              )}
+              {form.authType === 'basic' && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Username</Label>
+                    <Input value={form.authUser} autoComplete="off" data-1p-ignore className="h-9"
+                      onChange={e => setForm(f => ({ ...f, authUser: e.target.value }))} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Password</Label>
+                    <Input type="password" value={form.authPass} className="h-9"
+                      autoComplete="new-password" data-1p-ignore
+                      onChange={e => setForm(f => ({ ...f, authPass: e.target.value }))} />
+                  </div>
+                </div>
+              )}
+              {form.authType === 'oauth_client_credentials' && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Token URL</Label>
+                    <Input value={form.oauthTokenUrl} autoComplete="off" className="h-9"
+                      onChange={e => setForm(f => ({ ...f, oauthTokenUrl: e.target.value }))} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Client ID</Label>
+                    <Input value={form.oauthClientId} autoComplete="off" data-1p-ignore className="h-9"
+                      onChange={e => setForm(f => ({ ...f, oauthClientId: e.target.value }))} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Client Secret</Label>
+                    <Input type="password" value={form.oauthClientSecret} className="h-9"
+                      autoComplete="new-password" data-1p-ignore
+                      onChange={e => setForm(f => ({ ...f, oauthClientSecret: e.target.value }))} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Scopes</Label>
+                    <Input value={form.oauthScopes} placeholder="read, write" className="h-9"
+                      onChange={e => setForm(f => ({ ...f, oauthScopes: e.target.value }))} />
+                  </div>
+                </div>
+              )}
+              {form.authType === 'headers' && (
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Headers (one per line, Key: Value)</Label>
+                  <textarea
+                    className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring font-mono min-h-[80px] resize-y"
+                    value={form.authHeaders}
+                    onChange={e => setForm(f => ({ ...f, authHeaders: e.target.value }))}
+                    placeholder="X-API-Key: my-key"
+                  />
+                </div>
+              )}
+              {form.authType === 'mtls' && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label className="text-xs font-medium">Client Cert Path</Label>
+                      <Input value={form.mtlsCert} placeholder="/etc/certs/client.pem"
+                        className="font-mono text-xs h-9"
+                        onChange={e => setForm(f => ({ ...f, mtlsCert: e.target.value }))} />
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-xs font-medium">Client Key Path</Label>
+                      <Input value={form.mtlsKey} placeholder="/etc/certs/client-key.pem"
+                        className="font-mono text-xs h-9"
+                        onChange={e => setForm(f => ({ ...f, mtlsKey: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">CA Cert Path <span className="font-normal text-muted-foreground">(optional, for self-signed servers)</span></Label>
+                    <Input value={form.mtlsCa} placeholder="/etc/certs/ca.pem"
+                      className="font-mono text-xs h-9"
+                      onChange={e => setForm(f => ({ ...f, mtlsCa: e.target.value }))} />
+                  </div>
+                </>
+              )}
             </div>
-            <div>
-              <label style={labelStyle}>Server Type</label>
-              <select style={inputStyle} value={form.serverType}
-                onChange={e => setForm(f => ({ ...f, serverType: e.target.value }))}>
-                <option value="">Auto-detect</option>
-                <option value="filesystem">Filesystem</option>
-                <option value="github">GitHub</option>
-                <option value="database">Database</option>
-                <option value="slack">Slack</option>
-                <option value="web-search">Web Search</option>
-                <option value="generic">Generic</option>
-              </select>
+
+            {/* Footer */}
+            <div className="border-t border-border px-6 py-4 flex items-center gap-3">
+              {error && (
+                <p className="text-xs text-destructive mr-auto">{error}</p>
+              )}
+              <div className="flex gap-3 ml-auto">
+                <Button variant="outline" size="sm" onClick={resetForm}>Cancel</Button>
+                <Button size="sm" onClick={handleSubmit} disabled={loading}>
+                  {editingServer ? 'Save & Reconnect' : 'Connect & Save'}
+                </Button>
+              </div>
             </div>
           </div>
+        )}
 
-          {/* Transport-specific fields */}
-          {form.transport !== 'stdio' ? (
-            <div style={{ marginBottom: '12px' }}>
-              <label style={labelStyle}>URL</label>
-              <input style={inputStyle} value={form.url} placeholder="https://mcp.example.com/sse"
-                autoComplete="off"
-                onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
-              />
+        {/* ── Empty state ─────────────────────────────────── */}
+        {servers.length === 0 && !showForm && (
+          <div className="gw-card py-16 text-center">
+            <div className="inline-flex p-4 rounded-2xl bg-muted/60 mb-4">
+              <ServerIcon className="h-8 w-8 text-muted-foreground" />
             </div>
-          ) : (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-                <div>
-                  <label style={labelStyle}>Command</label>
-                  <input style={inputStyle} value={form.command} placeholder="e.g., npx"
-                    onChange={e => setForm(f => ({ ...f, command: e.target.value }))}
-                  />
-                </div>
-                <div>
-                  <label style={labelStyle}>Args</label>
-                  <input style={inputStyle} value={form.args} placeholder="e.g., -y @modelcontextprotocol/server-github"
-                    onChange={e => setForm(f => ({ ...f, args: e.target.value }))}
-                  />
-                </div>
+            <h3 className="font-semibold text-lg mb-1">No MCP servers connected</h3>
+            <p className="text-sm text-muted-foreground mb-6 max-w-sm mx-auto">
+              Connect an upstream MCP server to start discovering and governing AI tools.
+            </p>
+            <Button onClick={() => setShowForm(true)}>
+              <Plus className="w-4 h-4 mr-1.5" /> Add Server
+            </Button>
+          </div>
+        )}
+
+        {/* ── Stats toolbar ───────────────────────────────── */}
+        {servers.length > 0 && (
+          <div className="gw-card px-6 py-4">
+            <div className="flex items-center gap-5 text-sm">
+              <div className="flex items-center gap-1.5">
+                <ServerIcon className="w-4 h-4 text-muted-foreground" />
+                <span className="font-bold text-lg">{servers.length}</span>
+                <span className="text-muted-foreground">servers</span>
               </div>
-              <div style={{ marginBottom: '12px' }}>
-                <label style={labelStyle}>Env Vars <span style={{ fontWeight: 400, textTransform: 'none' }}>(optional, KEY=VALUE per line)</span></label>
-                <input style={inputStyle} value={form.envVars}
-                  placeholder="KEY=value (one per line)"
-                  onChange={e => setForm(f => ({ ...f, envVars: e.target.value }))}
+              <div className="h-5 w-px bg-border" />
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-success">{connectedCount}</span>
+                <span className="text-muted-foreground">connected</span>
+              </div>
+              <div className="h-5 w-px bg-border" />
+              <div className="flex items-center gap-1.5">
+                <Wrench className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="font-semibold">{totalTools}</span>
+                <span className="text-muted-foreground">tools</span>
+              </div>
+              {highRiskCount > 0 && (
+                <>
+                  <div className="h-5 w-px bg-border" />
+                  <div className="flex items-center gap-1.5">
+                    <Shield className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span className="font-semibold">{governedCount}/{highRiskCount}</span>
+                    <span className="text-muted-foreground">high-risk governed</span>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── Server list ─────────────────────────────────── */}
+        {servers.length > 0 && (
+          <div className="gw-card overflow-hidden">
+            {/* Table header */}
+            <div className="grid grid-cols-[1fr_auto] gap-3 px-6 py-3 bg-primary/[0.08] text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+              <span>Server</span>
+              <span>Tools</span>
+            </div>
+
+            {/* Server rows */}
+            <div>
+              {servers.map((server, i) => (
+                <ServerRow
+                  key={server.name}
+                  server={server}
+                  tools={toolsByServer(server.name)}
+                  toolsByRisk={toolsByRisk(toolsByServer(server.name))}
+                  annotations={toolAnnotations}
+                  baselines={serverBaselines(server.name)}
+                  agents={agents}
+                  rules={rules}
+                  isExpanded={expanded.has(server.name)}
+                  isFirst={i === 0}
+                  onToggle={() => toggleExpand(server.name)}
+                  onEdit={() => handleEdit(server.name)}
+                  onRemove={() => handleRemove(server.name)}
+                  onBlockAll={() => {
+                    showConfirm({
+                      title: 'Block all tools',
+                      message: `Block all tools on "${server.name}"? This will create a block rule for each tool.`,
+                      confirmLabel: 'Block all',
+                      variant: 'danger',
+                      onConfirm: async () => {
+                        const serverTools = toolsByServer(server.name)
+                        for (const t of serverTools) {
+                          try { await createRule({ tool: t.name, action: 'block', server: server.name } as Parameters<typeof createRule>[0]) } catch { /* ignore */ }
+                        }
+                      },
+                    })
+                  }}
                 />
-              </div>
-            </>
-          )}
-
-          {/* Auth Type */}
-          <div style={{ marginBottom: '12px', maxWidth: '340px' }}>
-            <label style={labelStyle}>Auth Type</label>
-            <select style={inputStyle} value={form.authType}
-              onChange={e => setForm(f => ({ ...f, authType: e.target.value }))}>
-              <option value="none">None</option>
-              <option value="bearer">Bearer Token</option>
-              <option value="basic">Basic Auth</option>
-              <option value="headers">Custom Headers</option>
-              <option value="oauth_client_credentials">OAuth Client Credentials</option>
-              <option value="mtls">mTLS (Client Certificate)</option>
-            </select>
+              ))}
+            </div>
           </div>
-
-          {/* Auth-specific fields */}
-          {form.authType === 'bearer' && (
-            <div style={{ marginBottom: '12px' }}>
-              <label style={labelStyle}>Token</label>
-              <input style={inputStyle} type="password" value={form.authToken} placeholder="${API_TOKEN}"
-                autoComplete="new-password" data-1p-ignore
-                onChange={e => setForm(f => ({ ...f, authToken: e.target.value }))}
-              />
-            </div>
-          )}
-          {form.authType === 'basic' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-              <div>
-                <label style={labelStyle}>Username</label>
-                <input style={inputStyle} value={form.authUser}
-                  autoComplete="off" data-1p-ignore
-                  onChange={e => setForm(f => ({ ...f, authUser: e.target.value }))} />
-              </div>
-              <div>
-                <label style={labelStyle}>Password</label>
-                <input style={inputStyle} type="password" value={form.authPass}
-                  autoComplete="new-password" data-1p-ignore
-                  onChange={e => setForm(f => ({ ...f, authPass: e.target.value }))} />
-              </div>
-            </div>
-          )}
-          {form.authType === 'oauth_client_credentials' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-              <div>
-                <label style={labelStyle}>Token URL</label>
-                <input style={inputStyle} value={form.oauthTokenUrl}
-                  autoComplete="off"
-                  onChange={e => setForm(f => ({ ...f, oauthTokenUrl: e.target.value }))} />
-              </div>
-              <div>
-                <label style={labelStyle}>Client ID</label>
-                <input style={inputStyle} value={form.oauthClientId}
-                  autoComplete="off" data-1p-ignore
-                  onChange={e => setForm(f => ({ ...f, oauthClientId: e.target.value }))} />
-              </div>
-              <div>
-                <label style={labelStyle}>Client Secret</label>
-                <input style={inputStyle} type="password" value={form.oauthClientSecret}
-                  autoComplete="new-password" data-1p-ignore
-                  onChange={e => setForm(f => ({ ...f, oauthClientSecret: e.target.value }))} />
-              </div>
-              <div>
-                <label style={labelStyle}>Scopes</label>
-                <input style={inputStyle} value={form.oauthScopes} placeholder="read, write"
-                  onChange={e => setForm(f => ({ ...f, oauthScopes: e.target.value }))} />
-              </div>
-            </div>
-          )}
-          {form.authType === 'headers' && (
-            <div style={{ marginBottom: '12px' }}>
-              <label style={labelStyle}>Headers (one per line, Key: Value)</label>
-              <textarea style={{ ...inputStyle, minHeight: '60px', resize: 'vertical' }} value={form.authHeaders}
-                onChange={e => setForm(f => ({ ...f, authHeaders: e.target.value }))}
-                placeholder="X-API-Key: my-key" />
-            </div>
-          )}
-          {form.authType === 'mtls' && (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-                <div>
-                  <label style={labelStyle}>Client Cert Path</label>
-                  <input style={inputStyle} value={form.mtlsCert} placeholder="/etc/certs/client.pem"
-                    onChange={e => setForm(f => ({ ...f, mtlsCert: e.target.value }))} />
-                </div>
-                <div>
-                  <label style={labelStyle}>Client Key Path</label>
-                  <input style={inputStyle} value={form.mtlsKey} placeholder="/etc/certs/client-key.pem"
-                    onChange={e => setForm(f => ({ ...f, mtlsKey: e.target.value }))} />
-                </div>
-              </div>
-              <div style={{ marginBottom: '12px' }}>
-                <label style={labelStyle}>CA Cert Path <span style={{ fontWeight: 400, textTransform: 'none' }}>(optional, for self-signed servers)</span></label>
-                <input style={inputStyle} value={form.mtlsCa} placeholder="/etc/certs/ca.pem"
-                  onChange={e => setForm(f => ({ ...f, mtlsCa: e.target.value }))} />
-              </div>
-            </>
-          )}
-
-          {error && (
-            <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{error}</div>
-          )}
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={handleSubmit} disabled={loading} style={btnStyle('primary')}>
-              {editingServer ? 'Save & Reconnect' : 'Connect & Save'}
-            </button>
-            <button onClick={resetForm} style={{
-              padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-              cursor: 'pointer', border: '1px solid var(--border)', background: 'transparent',
-              color: 'var(--text)',
-            }}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* Empty state */}
-      {servers.length === 0 && !showForm && (
-        <div style={{
-          padding: '40px 20px', textAlign: 'center', color: 'var(--muted)', fontSize: '13px',
-        }}>
-          No MCP servers connected.
-          <button onClick={() => setShowForm(true)} style={{
-            ...btnStyle('primary'), marginLeft: '8px', fontSize: '12px', padding: '4px 10px',
-          }}>
-            + Add server
-          </button>
-        </div>
-      )}
-
-      {/* Server cards */}
-      {servers.map(server => (
-        <ServerCard
-          key={server.name}
-          server={server}
-          tools={toolsByServer(server.name)}
-          toolsByRisk={toolsByRisk(toolsByServer(server.name))}
-          annotations={toolAnnotations}
-          baselines={serverBaselines(server.name)}
-          agents={agents}
-          rules={rules}
-          isExpanded={expanded.has(server.name)}
-          onToggle={() => toggleExpand(server.name)}
-          onEdit={() => handleEdit(server.name)}
-          onRemove={() => handleRemove(server.name)}
-          onBlockAll={() => {
-            showConfirm({
-              title: 'Block all tools',
-              message: `Block all tools on "${server.name}"? This will create a block rule for each tool.`,
-              confirmLabel: 'Block all',
-              variant: 'danger',
-              onConfirm: async () => {
-                const serverTools = toolsByServer(server.name)
-                for (const t of serverTools) {
-                  try { await createRule({ tool: t.name, action: 'block', server: server.name } as Parameters<typeof createRule>[0]) } catch { /* ignore */ }
-                }
-              },
-            })
-          }}
-        />
-      ))}
+        )}
+      </div>
 
       {confirmModal}
 
       {/* Confirm remove modal */}
       {confirmRemove && (
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-        }} onClick={() => setConfirmRemove(null)}>
-          <div onClick={e => e.stopPropagation()} style={{
-            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px',
-            padding: '24px', maxWidth: '420px', width: '90%',
-          }}>
-            <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text)', marginBottom: '12px' }}>
-              Remove server
-            </div>
-            <div style={{ fontSize: '13px', color: 'var(--muted)', marginBottom: '8px' }}>
-              Remove <strong style={{ color: 'var(--text)' }}>{confirmRemove.name}</strong>? This will disconnect and remove all its tools.
-            </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: 'rgba(0,0,0,0.5)' }}
+          onClick={() => setConfirmRemove(null)}>
+          <div className="gw-card max-w-[420px] w-[90%] p-6"
+            onClick={e => e.stopPropagation()}>
+            <h3 className="text-base font-semibold mb-3">Remove server</h3>
+            <p className="text-sm text-muted-foreground mb-4">
+              Remove <strong className="text-foreground">{confirmRemove.name}</strong>? This will disconnect and remove all its tools.
+            </p>
             {confirmRemove.ruleCount > 0 && (
-              <div style={{
-                fontSize: '12px', color: 'var(--amber)', padding: '8px 12px', marginBottom: '8px',
-                background: 'color-mix(in srgb, var(--amber) 8%, transparent)', borderRadius: '4px',
-              }}>
+              <div className="text-xs rounded-md px-3 py-2.5 mb-4 border border-warning/20 bg-warning/5 text-warning">
                 {confirmRemove.ruleCount} rule{confirmRemove.ruleCount !== 1 ? 's' : ''} reference this server.
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', cursor: 'pointer', color: 'var(--text)', fontSize: '12px' }}>
+                <label className="flex items-center gap-1.5 mt-2 cursor-pointer text-xs text-foreground">
                   <input type="checkbox" checked={deleteOrphanedRules} onChange={e => setDeleteOrphanedRules(e.target.checked)} />
                   Also delete orphaned rules
                 </label>
               </div>
             )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
-              <button onClick={() => setConfirmRemove(null)} style={{
-                padding: '6px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500,
-                background: 'transparent', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer',
-              }}>Cancel</button>
-              <button onClick={doRemove} style={{
-                padding: '6px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500,
-                background: 'var(--red)', border: 'none', color: '#fff', cursor: 'pointer',
-              }}>Remove</button>
+            <div className="flex justify-end gap-3 pt-1">
+              <Button variant="outline" size="sm" onClick={() => setConfirmRemove(null)}>Cancel</Button>
+              <Button variant="destructive" size="sm" onClick={doRemove}>Remove</Button>
             </div>
           </div>
         </div>
@@ -686,6 +740,10 @@ export function ServersList() {
     </div>
   )
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Server Row
+   ═══════════════════════════════════════════════════════════════ */
 
 function eventDot(evt: ConnectionEvent): { symbol: string; color: string } {
   switch (evt.type) {
@@ -710,7 +768,7 @@ function timeAgo(ts: string): string {
   return `${Math.floor(hrs / 24)}d ago`
 }
 
-function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents, rules, isExpanded, onToggle, onEdit, onRemove, onBlockAll }: {
+function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents, rules, isExpanded, isFirst, onToggle, onEdit, onRemove, onBlockAll }: {
   server: Server
   tools: ToolProfile[]
   toolsByRisk: Record<string, ToolProfile[]>
@@ -719,6 +777,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
   agents: AgentConfig[]
   rules: RuleEntry[]
   isExpanded: boolean
+  isFirst: boolean
   onToggle: () => void
   onEdit: () => void
   onRemove: () => void
@@ -729,7 +788,6 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
   const [popupPos, setPopupPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
-  // Baseline badge
   const learned = baselines.filter(b => b.baseline?.baselineSource === 'learned').length
   const totalBl = baselines.length
   const blLabel = totalBl > 0
@@ -742,143 +800,90 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
 
   return (
     <div
-      style={{
-        borderBottom: '1px solid var(--border)',
-        background: hovered ? 'var(--surface-hover)' : 'transparent',
-        transition: 'background 0.1s',
-      }}
+      className={cn(
+        "transition-colors hover:bg-muted/30",
+        !isFirst && "border-t border-border"
+      )}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
       {/* Header row */}
       <div
         onClick={onToggle}
-        style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '10px 20px', cursor: 'pointer', gap: '8px',
-        }}
+        className="flex items-center justify-between px-6 py-4 cursor-pointer gap-3"
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexWrap: 'wrap' }}>
-          {/* Status badge */}
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          {/* Status badge — inline for dynamic color-mix */}
           <span title={sTooltip || undefined} style={{
-            fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
+            fontSize: '11px', padding: '2px 8px', borderRadius: '4px',
             background: `color-mix(in srgb, ${sColor} 12%, transparent)`, color: sColor,
             fontWeight: 500, cursor: sTooltip ? 'help' : undefined,
           }}>
             {sLabel}
           </span>
-          {/* Name */}
-          <span style={{
-            fontSize: '13px', fontWeight: 400, color: 'var(--text)', fontFamily: MONO,
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          }}>
-            {server.name}
-          </span>
-          {/* Era badge */}
+          <span className="text-sm font-mono text-foreground truncate">{server.name}</span>
           {server.server_era && (
-            <span style={{
-              fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
-              background: server.server_era === 'modern' ? 'rgba(34,197,94,0.1)' : 'rgba(245,158,11,0.1)',
-              color: server.server_era === 'modern' ? 'var(--green)' : 'var(--amber)',
-            }}>
+            <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-[10px] px-1.5 py-0 font-normal">
               {server.server_era}
-            </span>
+            </Badge>
           )}
-          {/* Auth type badge */}
           {server.auth_type && (
-            <span style={{
-              fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
-              background: 'rgba(139,92,246,0.08)', color: 'var(--purple)',
-            }}>
+            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal">
               {server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}
-            </span>
+            </Badge>
           )}
-          {/* Baseline badge */}
           {blLabel && (
-            <span style={{
-              fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
-              background: 'rgba(139,92,246,0.08)', color: 'var(--purple)',
-            }}>
+            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal">
               {blLabel}
-            </span>
+            </Badge>
           )}
-          {/* Health metrics */}
           {server.meanLatencyMs != null && server.meanLatencyMs > 0 && (
-            <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+            <span className="text-xs text-muted-foreground">
               {Math.round(server.meanLatencyMs)}ms avg
               {server.errorRate != null && server.errorRate > 0.01 && ` · ${(server.errorRate * 100).toFixed(0)}% err`}
             </span>
           )}
-          {/* Circuit state */}
           {server.circuit_state && server.circuit_state !== 'closed' && (
-            <span style={{
-              fontSize: '12px',
-              color: server.circuit_state === 'open' ? 'var(--red)' : 'var(--amber)',
-            }}>
+            <Badge variant={server.circuit_state === 'open' ? 'danger' : 'warning'} className="text-[10px] px-1.5 py-0 font-normal">
               circuit {server.circuit_state.replace('_', '-')}
-            </span>
+            </Badge>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-          {/* Action buttons shown on hover */}
+        <div className="flex items-center gap-2 shrink-0">
           {hovered && (
             <>
-              <button onClick={e => { e.stopPropagation(); onBlockAll() }} style={{
-                padding: '3px 10px', borderRadius: 'var(--radius)', fontSize: '11px',
-                background: 'color-mix(in srgb, var(--red) 10%, transparent)',
-                color: 'var(--red)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
-                cursor: 'pointer', fontWeight: 500,
-              }}>
-                block all
-              </button>
-              <button onClick={e => { e.stopPropagation(); onEdit() }} style={{
-                padding: '3px 10px', borderRadius: 'var(--radius)', fontSize: '11px',
-                background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-                cursor: 'pointer', fontWeight: 500,
-              }}>
-                edit
-              </button>
-              <button onClick={e => { e.stopPropagation(); onRemove() }} style={{
-                padding: '3px 10px', borderRadius: 'var(--radius)', fontSize: '11px',
-                background: 'color-mix(in srgb, var(--red) 10%, transparent)',
-                color: 'var(--red)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
-                cursor: 'pointer', fontWeight: 500,
-              }}>
-                remove
-              </button>
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px] text-destructive hover:text-destructive hover:bg-destructive/10"
+                onClick={e => { e.stopPropagation(); onBlockAll() }}>block all</Button>
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]"
+                onClick={e => { e.stopPropagation(); onEdit() }}>edit</Button>
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px] text-destructive hover:text-destructive hover:bg-destructive/10"
+                onClick={e => { e.stopPropagation(); onRemove() }}>remove</Button>
             </>
           )}
-          {/* Tool count + expand */}
-          <span style={{ fontSize: '12px', color: 'var(--muted)', fontFamily: MONO }}>
+          <span className="text-xs text-muted-foreground font-mono">
             {server.tool_count} {server.tool_count === 1 ? 'tool' : 'tools'}
           </span>
-          <span style={{
-            fontSize: '10px', color: 'var(--muted)',
-            transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-            transition: 'transform 0.15s', display: 'inline-block',
-          }}>
-            ▼
-          </span>
+          <ChevronDown size={14} className={cn(
+            "text-muted-foreground transition-transform",
+            isExpanded && "rotate-180"
+          )} />
         </div>
       </div>
 
       {/* Expanded content */}
       {isExpanded && (
-        <div style={{ padding: '0 20px 14px 20px' }}>
+        <div className="px-6 pb-6">
           {/* Tools grouped by risk */}
           {riskOrder.map(risk => {
             const riskTools = toolsByRisk[risk]
             if (!riskTools?.length) return null
             return (
-              <div key={risk} style={{ marginBottom: '10px' }}>
-                <div style={{
-                  fontSize: '11px', fontWeight: 700, color: riskColor(risk),
-                  textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px',
-                }}>
+              <div key={risk} className="mb-5">
+                <div className="text-[10px] font-bold uppercase tracking-wider mb-2.5" style={{ color: riskColor(risk) }}>
                   {risk} ({riskTools.length})
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                <div className="flex flex-wrap gap-2.5">
                   {riskTools.map(tool => {
                     const ann = annotations[tool.name]
                     const isHighRisk = risk === 'CRITICAL' || risk === 'HIGH'
@@ -902,18 +907,15 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                           transition: 'border-color 0.15s',
                         }}>
                         {displayToolName(tool.name, tool.server)}
-                        {/* Annotation badges */}
                         {ann?.readOnlyHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)' }}>RO</span>}
                         {ann?.destructiveHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>⚠D</span>}
                         {ann?.idempotentHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6' }}>IK</span>}
                         {ann?.openWorldHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)' }}>OW</span>}
-                        {/* Governance badge for HIGH/CRITICAL */}
                         {governed !== null && (
                           governed
                             ? <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500 }}>✓ governed</span>
                             : <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500 }}>⚠ ungoverned</span>
                         )}
-                        {/* Classification chip */}
                         <span style={{
                           fontSize: '9px', fontWeight: 700, padding: '1px 5px',
                           borderRadius: '2px',
@@ -931,7 +933,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
           })}
 
           {tools.length === 0 && (
-            <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '4px 0' }}>No tools discovered</div>
+            <p className="text-xs text-muted-foreground py-2">No tools discovered</p>
           )}
 
           {/* Tool popup */}
@@ -949,7 +951,6 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                   tool: popupTool, server: t?.server || server.name, action,
                 }))
                 setPopupTool(null)
-                // Navigate to rules page
                 window.location.hash = 'rules'
               }}
             />
@@ -957,44 +958,32 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
 
           {/* Connection events timeline */}
           {server.events && server.events.length > 0 && (
-            <div style={{ marginTop: '10px', borderTop: '1px solid var(--border)', paddingTop: '8px' }}>
-              <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                marginBottom: '6px',
-              }}>
-                <span style={{
-                  fontSize: '10px', fontWeight: 600, color: 'var(--muted)',
-                  textTransform: 'uppercase', letterSpacing: '0.05em',
-                }}>
-                  Connection History
-                </span>
+            <div className="mt-5 pt-5 border-t border-border">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Connection History</span>
                 <button
                   onClick={e => { e.stopPropagation(); window.location.hash = 'activity' }}
-                  style={{
-                    fontSize: '11px', color: 'var(--muted)', background: 'transparent',
-                    border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                    padding: '2px 8px', cursor: 'pointer',
-                  }}
+                  className="text-[11px] text-primary hover:underline"
                 >
                   View full history →
                 </button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <div className="flex flex-col gap-1.5">
                 {server.events.slice(-10).reverse().map((evt: ConnectionEvent, i: number) => {
                   const dot = eventDot(evt)
                   return (
-                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px' }}>
-                      <span style={{ color: dot.color, fontFamily: MONO, fontSize: '12px', width: '14px', textAlign: 'center' }}>
+                    <div key={i} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-3.5 text-center font-mono text-xs" style={{ color: dot.color }}>
                         {dot.symbol}
                       </span>
-                      <span style={{ color: 'var(--muted)', fontFamily: MONO, fontSize: '11px', minWidth: '50px' }}>
+                      <span className="text-muted-foreground font-mono text-[11px] min-w-[50px]">
                         {timeAgo(evt.timestamp)}
                       </span>
-                      <span style={{ color: dot.color, fontSize: '12px', fontWeight: 400 }}>
+                      <span className="text-xs" style={{ color: dot.color }}>
                         {evt.type.replace(/_/g, ' ')}
                       </span>
                       {evt.details && (
-                        <span style={{ color: 'var(--muted)', fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span className="text-[11px] text-muted-foreground truncate">
                           {evt.details}
                         </span>
                       )}
@@ -1003,9 +992,9 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                 })}
               </div>
               {server.reconnect_count > 0 && (
-                <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '4px' }}>
+                <p className="text-[10px] text-muted-foreground mt-1.5">
                   {server.reconnect_count} reconnect{server.reconnect_count !== 1 ? 's' : ''} total
-                </div>
+                </p>
               )}
             </div>
           )}
@@ -1014,6 +1003,10 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
     </div>
   )
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Tool Popup
+   ═══════════════════════════════════════════════════════════════ */
 
 function ToolPopup({ toolName, tool, agents, rules, position, onClose, onNavigateRules }: {
   toolName: string
@@ -1070,62 +1063,57 @@ function ToolPopup({ toolName, tool, agents, rules, position, onClose, onNavigat
 
   return (
     <>
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />
-      <div style={{
-        position: 'fixed',
+      <div onClick={onClose} className="fixed inset-0 z-[999]" />
+      <div className="gw-card fixed z-[1000] w-[340px]" style={{
         left: Math.min(position.x, window.innerWidth - 360),
         top: Math.min(position.y, window.innerHeight - 400),
-        zIndex: 1000, width: '340px',
-        background: 'var(--surface)', border: '1px solid var(--border)',
-        borderRadius: 'var(--radius)', boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
+        boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
       }}>
         {/* Header */}
-        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '14px', fontWeight: 600, fontFamily: MONO, color: 'var(--text)' }}>{toolName}</span>
+        <div className="px-4 py-3.5 border-b border-border">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-semibold font-mono text-foreground">{toolName}</span>
             {governed
-              ? <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '3px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 600 }}>✓ governed</span>
-              : <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '3px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 600 }}>⚠ ungoverned</span>
+              ? <Badge variant="success" className="text-[10px] px-1.5 py-0">✓ governed</Badge>
+              : <Badge variant="warning" className="text-[10px] px-1.5 py-0">⚠ ungoverned</Badge>
             }
-            <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '2px', background: 'var(--bg)', color: 'var(--muted)', fontWeight: 600 }}>{clsLabel}</span>
-            <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '2px', background: 'var(--bg)', color: riskColor(risk), fontWeight: 600 }}>{risk}</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-semibold">{clsLabel}</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted font-semibold" style={{ color: riskColor(risk) }}>{risk}</span>
           </div>
         </div>
 
         {/* Agent coverage */}
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-            <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Agent Coverage</span>
-            <span style={{ fontSize: '11px', fontWeight: 600, color: coveredAgents.length === relevantAgents.length ? 'var(--green)' : 'var(--amber)' }}>
+        <div className="px-4 py-3.5 border-b border-border">
+          <div className="flex justify-between items-center mb-1.5">
+            <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Agent Coverage</span>
+            <span className={cn("text-[11px] font-semibold", coveredAgents.length === relevantAgents.length ? "text-success" : "text-warning")}>
               {coveredAgents.length}/{relevantAgents.length} covered
             </span>
           </div>
-          <div style={{ fontSize: '12px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <div className="text-xs text-foreground flex items-center gap-1">
             <span style={{ color: governed ? 'var(--green)' : 'var(--amber)' }}>{governed ? '✓' : '⚠'}</span>
             {coverageDetail}
           </div>
         </div>
 
         {/* Actions */}
-        <div style={{ padding: '4px 16px', borderBottom: '1px solid var(--border)' }}>
+        <div className="border-b border-border py-1.5">
           {([
             { label: 'Add rule...', icon: <ClipboardList size={18} strokeWidth={1.5} />, action: 'block' },
             { label: 'Rate limit...', icon: <Clock size={18} strokeWidth={1.5} />, action: 'rate_limit' },
             { label: 'Hide from agents', icon: <EyeOff size={18} strokeWidth={1.5} />, action: 'hide' },
           ]).map(({ label, icon, action }) => (
             <div key={label} onClick={e => { e.stopPropagation(); onNavigateRules(action) }}
-              style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 0', cursor: 'pointer', fontSize: '13px', color: 'var(--text)' }}
-              onMouseEnter={e => (e.currentTarget.style.color = 'var(--accent)')}
-              onMouseLeave={e => (e.currentTarget.style.color = 'var(--text)')}>
-              <span style={{ width: '20px', display: 'flex', justifyContent: 'center', opacity: 0.5 }}>{icon}</span>
+              className="flex items-center gap-3 px-4 py-2.5 cursor-pointer text-sm text-foreground hover:text-primary hover:bg-muted/30 transition-colors">
+              <span className="w-5 flex justify-center opacity-50">{icon}</span>
               {label}
             </div>
           ))}
         </div>
 
         {/* Risk level */}
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <TriangleAlert size={16} strokeWidth={1.5} style={{ color: 'var(--muted)', flexShrink: 0 }} />
+        <div className="px-4 py-3 border-b border-border flex items-center gap-3">
+          <TriangleAlert size={16} strokeWidth={1.5} className="text-muted-foreground shrink-0" />
           {riskLevels.map(level => (
             <span key={level} onClick={async e => {
               e.stopPropagation()
@@ -1136,7 +1124,6 @@ function ToolPopup({ toolName, tool, agents, rules, position, onClose, onNavigat
                   body: JSON.stringify({ tool: toolName, riskLevel: level }),
                 })
                 if (resp.ok) {
-                  // Update Zustand store immediately so UI re-renders with new risk level
                   const currentTools = useGatewayStore.getState().tools
                   useGatewayStore.setState({
                     tools: currentTools.map(t => t.name === toolName ? { ...t, riskLevel: level } : t),
@@ -1144,17 +1131,18 @@ function ToolPopup({ toolName, tool, agents, rules, position, onClose, onNavigat
                 }
                 onClose()
               } catch { /* ignore */ }
-            }} style={{
-              fontSize: '11px', fontWeight: level === risk ? 700 : 400,
-              color: level === risk ? riskColor(level) : 'var(--muted)',
-              textDecoration: level === risk ? 'underline' : 'none', cursor: 'pointer',
-            }}>{level}</span>
+            }} className={cn(
+              "text-[11px] cursor-pointer",
+              level === risk ? "font-bold underline" : "text-muted-foreground"
+            )} style={{ color: level === risk ? riskColor(level) : undefined }}>
+              {level}
+            </span>
           ))}
         </div>
 
         {/* View details */}
         <div onClick={e => { e.stopPropagation(); onClose() }}
-          style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--accent)', cursor: 'pointer' }}>
+          className="px-4 py-2.5 flex items-center gap-1.5 text-xs text-primary cursor-pointer hover:bg-muted/30 rounded-b-lg transition-colors">
           <Info size={14} strokeWidth={1.5} /> View details...
         </div>
       </div>

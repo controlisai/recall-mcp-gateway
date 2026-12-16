@@ -17,6 +17,7 @@
 
 /* ── Tailwind v4 theme integration ───────────────────────────── */
 @theme inline {
+  --spacing: 0.25rem;
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace;
   --radius-sm: calc(var(--radius) - 4px);
@@ -72,7 +73,7 @@
   --radius: 0.5rem;
 
   /* Raw HSL triplets for Tailwind/shadcn */
-  --c-background: 225 25% 97.5%;
+  --c-background: 225 20% 96%;
   --c-foreground: 220 14% 9%;
   --c-card: 0 0% 100%;
   --c-card-foreground: 220 14% 9%;
@@ -194,7 +195,9 @@
 }
 
 /* ── Base reset & typography ─────────────────────────────────── */
-* { margin: 0; padding: 0; box-sizing: border-box; }
+@layer base {
+  *, *::before, *::after { margin: 0; box-sizing: border-box; }
+}
 
 body {
   font-family: var(--font-sans);
@@ -219,6 +222,26 @@ a:hover { text-decoration: underline; }
 
 /* Reset button font inheritance */
 button { font-family: inherit; }
+
+/* ── Card containment (matching tenant visual weight) ───────── */
+.gw-card {
+  background: hsl(var(--c-card));
+  border: 1px solid hsl(var(--c-border));
+  border-radius: var(--radius);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 0 10px rgba(0,0,0,0.05);
+}
+[data-theme="dark"] .gw-card {
+  box-shadow: 0 1px 3px rgba(0,0,0,0.2), 0 0 8px rgba(0,0,0,0.1);
+}
+
+.gw-section-header {
+  font-size: 11px;
+  font-weight: 600;
+  color: hsl(var(--c-muted-foreground));
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 20px 24px 12px 24px;
+}
 
 /* ── Gateway-specific utility classes ────────────────────────── */
 

@@ -359,7 +359,7 @@ web/
 - Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
 - Light + dark themes via `data-theme` attribute
 
-**Migration note:** Page content (ServersList, AgentsList, etc.) still uses inline styles with legacy vars. Visual redesign to shadcn/platform styling is in progress — do NOT do blind inline-to-Tailwind conversion (it destroys the visual design). Only swap structural elements (buttons, modals, page headers) to shadcn.
+**Migration status:** ServersList is fully redesigned with shadcn Card/Input/Label/Button/Badge components, sectioned forms (SectionHeader pattern from tenant platform), and Tailwind classes for structural layout. Tool chips and status badges keep inline styles for dynamic `color-mix()` backgrounds. AgentsList and other page content still uses inline styles with legacy CSS vars — apply the same redesign pattern: Card + CardContent for containment, shadcn Input/Label for forms, keep inline styles only for dynamic color calculations.
 
 ## UI Components
 
