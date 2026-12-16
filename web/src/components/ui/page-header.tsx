@@ -21,13 +21,13 @@ export function PageHeader({ title, icon, description, badge, children, classNam
     <div className={cn("flex items-start justify-between", className)}>
       <div className="flex items-start gap-2.5">
         {icon && (
-          <div className="p-1.5 rounded-lg bg-primary/[0.08] shrink-0 mt-0.5">
+          <div className="p-2 rounded-xl bg-primary/[0.08] shrink-0 mt-0.5">
             {icon}
           </div>
         )}
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
             {badge !== undefined && <Badge variant="secondary">{badge}</Badge>}
           </div>
           {description && <p className="text-sm text-muted-foreground mt-0.5">{description}</p>}

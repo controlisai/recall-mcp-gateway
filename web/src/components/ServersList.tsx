@@ -368,26 +368,26 @@ export function ServersList() {
 
   return (
     <div className="flex flex-col">
-      <div className="p-6 space-y-6">
+      <div className="p-6 space-y-5">
         <PageHeader
           title="Servers & Tools"
           icon={<ServerIcon className="w-5 h-5 text-primary" />}
           description="Upstream MCP servers and their discovered tools. Add servers, review risk profiles, and govern tool access."
         >
-          <Button size="sm" onClick={() => { resetForm(); setShowForm(true) }}>
-            <Plus className="w-3.5 h-3.5 mr-1" /> Add Server
+          <Button onClick={() => { resetForm(); setShowForm(true) }}>
+            <Plus className="w-4 h-4 mr-1.5" /> Add Server
           </Button>
         </PageHeader>
         {/* ── Add/Edit form ───────────────────────────────── */}
         {showForm && (
-          <div className="gw-card">
+          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] border border-border">
             {/* Quick Add templates — only show for new servers */}
             {!editingServer && (
               <>
                 <div className="gw-section-header flex items-center gap-1.5">
                   <Wrench className="w-3.5 h-3.5" /> Quick Add
                 </div>
-                <div className="px-6 pb-6">
+                <div className="px-5 pb-5">
                   <div className="grid grid-cols-5 gap-3">
                     {SERVER_TEMPLATES.map(t => (
                       <button key={t.name} type="button"
@@ -415,7 +415,7 @@ export function ServersList() {
 
             {/* Connection section */}
             <div className="gw-section-header">Connection</div>
-            <div className="px-6 pb-6 space-y-5">
+            <div className="px-5 pb-5 space-y-4">
               <div className="grid grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label className="text-xs font-medium">Server Name</Label>
@@ -496,7 +496,7 @@ export function ServersList() {
 
             {/* Authentication section */}
             <div className="gw-section-header">Authentication</div>
-            <div className="px-6 pb-6 space-y-5">
+            <div className="px-5 pb-5 space-y-4">
               <div className="max-w-xs space-y-2">
                 <Label className="text-xs font-medium">Auth Type</Label>
                 <StyledSelect value={form.authType}
@@ -597,7 +597,7 @@ export function ServersList() {
             </div>
 
             {/* Footer */}
-            <div className="border-t border-border px-6 py-4 flex items-center gap-3">
+            <div className="border-t border-border px-5 py-4 flex items-center gap-3">
               {error && (
                 <p className="text-xs text-destructive mr-auto">{error}</p>
               )}
@@ -629,7 +629,7 @@ export function ServersList() {
 
         {/* ── Stats toolbar ───────────────────────────────── */}
         {servers.length > 0 && (
-          <div className="gw-card px-6 py-4">
+          <div className="rounded-lg bg-card shadow-[0_0_8px_rgba(0,0,0,0.05)] px-5 py-3.5">
             <div className="flex items-center gap-5 text-sm">
               <div className="flex items-center gap-1.5">
                 <ServerIcon className="w-4 h-4 text-muted-foreground" />
@@ -663,9 +663,9 @@ export function ServersList() {
 
         {/* ── Server list ─────────────────────────────────── */}
         {servers.length > 0 && (
-          <div className="gw-card overflow-hidden">
+          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
             {/* Table header */}
-            <div className="grid grid-cols-[1fr_auto] gap-3 px-6 py-3 bg-primary/[0.08] text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+            <div className="grid grid-cols-[1fr_auto] gap-3 px-5 py-3 text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider">
               <span>Server</span>
               <span>Tools</span>
             </div>
@@ -810,18 +810,19 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
       {/* Header row */}
       <div
         onClick={onToggle}
-        className="flex items-center justify-between px-6 py-4 cursor-pointer gap-3"
+        className="flex items-center justify-between px-5 py-3.5 cursor-pointer gap-3"
       >
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
           {/* Status badge — inline for dynamic color-mix */}
           <span title={sTooltip || undefined} style={{
-            fontSize: '11px', padding: '2px 8px', borderRadius: '4px',
-            background: `color-mix(in srgb, ${sColor} 12%, transparent)`, color: sColor,
-            fontWeight: 500, cursor: sTooltip ? 'help' : undefined,
+            fontSize: '11px', padding: '3px 8px', borderRadius: '6px',
+            background: `color-mix(in srgb, ${sColor} 10%, transparent)`, color: sColor,
+            fontWeight: 600, cursor: sTooltip ? 'help' : undefined,
+            letterSpacing: '0.01em',
           }}>
             {sLabel}
           </span>
-          <span className="text-sm font-mono text-foreground truncate">{server.name}</span>
+          <span className="text-sm font-medium text-foreground truncate">{server.name}</span>
           {server.server_era && (
             <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-[10px] px-1.5 py-0 font-normal">
               {server.server_era}
@@ -861,7 +862,7 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
                 onClick={e => { e.stopPropagation(); onRemove() }}>remove</Button>
             </>
           )}
-          <span className="text-xs text-muted-foreground font-mono">
+          <span className="text-xs text-muted-foreground">
             {server.tool_count} {server.tool_count === 1 ? 'tool' : 'tools'}
           </span>
           <ChevronDown size={14} className={cn(
@@ -873,14 +874,14 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
 
       {/* Expanded content */}
       {isExpanded && (
-        <div className="px-6 pb-6">
+        <div className="px-5 pb-5">
           {/* Tools grouped by risk */}
           {riskOrder.map(risk => {
             const riskTools = toolsByRisk[risk]
             if (!riskTools?.length) return null
             return (
-              <div key={risk} className="mb-5">
-                <div className="text-[10px] font-bold uppercase tracking-wider mb-2.5" style={{ color: riskColor(risk) }}>
+              <div key={risk} className="mb-4">
+                <div className="text-[10px] font-semibold uppercase tracking-wider mb-2" style={{ color: riskColor(risk) }}>
                   {risk} ({riskTools.length})
                 </div>
                 <div className="flex flex-wrap gap-2.5">
@@ -899,8 +900,8 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
                           setPopupTool(popupTool === tool.name ? null : tool.name)
                         }}
                         style={{
-                          display: 'inline-flex', alignItems: 'center', gap: '4px',
-                          padding: '4px 8px', borderRadius: '4px', fontSize: '12px',
+                          display: 'inline-flex', alignItems: 'center', gap: '5px',
+                          padding: '5px 10px', borderRadius: '6px', fontSize: '12px',
                           background: popupTool === tool.name ? 'color-mix(in srgb, var(--accent) 10%, var(--bg))' : 'var(--bg)',
                           border: `1px solid ${popupTool === tool.name ? 'var(--accent)' : 'var(--border)'}`,
                           fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
@@ -958,9 +959,9 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
 
           {/* Connection events timeline */}
           {server.events && server.events.length > 0 && (
-            <div className="mt-5 pt-5 border-t border-border">
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Connection History</span>
+            <div className="mt-4 pt-4 border-t border-border">
+              <div className="flex items-center justify-between mb-2.5">
+                <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Connection History</span>
                 <button
                   onClick={e => { e.stopPropagation(); window.location.hash = 'activity' }}
                   className="text-[11px] text-primary hover:underline"

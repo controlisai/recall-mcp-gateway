@@ -73,7 +73,7 @@
   --radius: 0.5rem;
 
   /* Raw HSL triplets for Tailwind/shadcn */
-  --c-background: 225 20% 96%;
+  --c-background: 225 25% 97.5%;
   --c-foreground: 220 14% 9%;
   --c-card: 0 0% 100%;
   --c-card-foreground: 220 14% 9%;
@@ -226,12 +226,13 @@ button { font-family: inherit; }
 /* ── Card containment (matching tenant visual weight) ───────── */
 .gw-card {
   background: hsl(var(--c-card));
-  border: 1px solid hsl(var(--c-border));
-  border-radius: var(--radius);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 0 10px rgba(0,0,0,0.05);
+  border: 1px solid hsl(var(--c-border) / 0.6);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 8px rgba(0,0,0,0.05);
 }
 [data-theme="dark"] .gw-card {
-  box-shadow: 0 1px 3px rgba(0,0,0,0.2), 0 0 8px rgba(0,0,0,0.1);
+  border-color: hsl(var(--c-border));
+  box-shadow: 0 0 8px rgba(0,0,0,0.15);
 }
 
 .gw-section-header {
