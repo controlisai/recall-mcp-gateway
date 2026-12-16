@@ -678,7 +678,7 @@ export function ServersList() {
 
             {/* Server rows */}
             <div>
-              {servers.map((server, i) => (
+              {servers.map((server) => (
                 <ServerRow
                   key={server.name}
                   server={server}
@@ -689,7 +689,7 @@ export function ServersList() {
                   agents={agents}
                   rules={rules}
                   isExpanded={expanded.has(server.name)}
-                  isFirst={i === 0}
+
                   onToggle={() => toggleExpand(server.name)}
                   onEdit={() => handleEdit(server.name)}
                   onRemove={() => handleRemove(server.name)}
@@ -774,7 +774,7 @@ function timeAgo(ts: string): string {
   return `${Math.floor(hrs / 24)}d ago`
 }
 
-function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents, rules, isExpanded, isFirst, onToggle, onEdit, onRemove, onBlockAll }: {
+function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents, rules, isExpanded, onToggle, onEdit, onRemove, onBlockAll }: {
   server: Server
   tools: ToolProfile[]
   toolsByRisk: Record<string, ToolProfile[]>
@@ -783,7 +783,6 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
   agents: AgentConfig[]
   rules: RuleEntry[]
   isExpanded: boolean
-  isFirst: boolean
   onToggle: () => void
   onEdit: () => void
   onRemove: () => void
@@ -807,8 +806,7 @@ function ServerRow({ server, tools, toolsByRisk, annotations, baselines, agents,
   return (
     <div
       className={cn(
-        "transition-colors hover:bg-muted/30",
-        !isFirst && "border-t border-border"
+        "transition-colors hover:bg-muted/30 border-t border-border"
       )}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

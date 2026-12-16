@@ -3,6 +3,7 @@ import { Activity, ClockArrowDown, Link2 } from 'lucide-react'
 import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchSequences, assertWorkflow, type SequenceAlert } from '@/lib/api'
+import { StatsStrip } from './StatsStrip'
 import { FeedList } from './FeedList'
 import { ContextDrawer } from './ContextDrawer'
 import { AuditHistory } from './AuditHistory'
@@ -33,6 +34,7 @@ export function ActivityPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <StatsStrip />
       {/* Sub-tab bar */}
       <div className="flex items-center border-b border-border px-5 shrink-0 bg-card">
         <SubTabButton active={subTab === 'live'} onClick={() => setSubTab('live')}>

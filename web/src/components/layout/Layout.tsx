@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Sidebar } from './Sidebar'
+import { TopBar } from './TopBar'
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar'
-import { StatsStrip } from '@/components/StatsStrip'
 import { ActivityPage } from '@/components/ActivityPage'
 import { InsightsPage } from '@/components/InsightsPage'
 import { ServersList } from '@/components/ServersList'
@@ -21,7 +21,6 @@ function getHashPage(): PageId {
   const hash = window.location.hash.slice(1)
   const valid: PageId[] = ['activity', 'insights', 'servers', 'models', 'agents', 'rules', 'settings', 'docs']
   if (valid.includes(hash as PageId)) return hash as PageId
-  // Legacy hash migration
   if (hash === 'discover') return 'activity'
   if (hash === 'understand') return 'insights'
   if (hash === 'control') return 'servers'
@@ -77,8 +76,8 @@ export function Layout() {
     <SidebarProvider style={sidebarStyle}>
       <div className="flex h-screen w-full">
         <Sidebar page={page} onPageChange={onPageChange} />
-        <SidebarInset className="flex flex-col flex-1 overflow-hidden">
-          <StatsStrip />
+        <SidebarInset className="flex flex-col flex-1 overflow-hidden border-l border-border">
+          <TopBar />
           <main className="flex-1 overflow-auto p-0 bg-background">
             <PageContent page={page} />
           </main>
