@@ -12,7 +12,7 @@ const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospa
 
 type SubTab = 'live' | 'audit' | 'sequences'
 
-export function DiscoverTab() {
+export function ActivityPage() {
   const [subTab, setSubTab] = useState<SubTab>('live')
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null)

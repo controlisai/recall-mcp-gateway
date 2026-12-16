@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
+import { Button } from '@/components/ui/button'
 import {
   fetchRulesConfig,
   fetchAgentConfigs,
@@ -254,12 +255,7 @@ export function RulesEditor() {
             Default: {defaultAction || 'allow'}
           </span>
         </div>
-        <button onClick={() => { resetForm(); setShowForm(true) }} style={{
-          padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-          cursor: 'pointer', border: 'none', background: 'var(--accent)', color: '#fff',
-        }}>
-          + Add Rule
-        </button>
+        <Button size="sm" onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
       </div>
 
       {/* Add rule form */}

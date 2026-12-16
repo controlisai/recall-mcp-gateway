@@ -1,8 +1,10 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, TriangleAlert, Info, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, TriangleAlert, Info, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
+import { PageHeader } from '@/components/ui/page-header'
+import { Button } from '@/components/ui/button'
 import type { Server, ToolProfile, ToolAnnotation, ConnectionEvent } from '@/lib/types'
 import {
   addServer,
@@ -362,18 +364,9 @@ export function ServersList() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
       {/* Header */}
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '12px 20px', borderBottom: '1px solid var(--border)',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontSize: '14px' }}>⬡</span>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>Servers & Tools</span>
-        </div>
-        <button onClick={() => { resetForm(); setShowForm(true) }} style={btnStyle('primary')}>
-          + Add
-        </button>
-      </div>
+      <PageHeader title="Servers & Tools" icon={<ServerIcon size={16} />}>
+        <Button size="sm" onClick={() => { resetForm(); setShowForm(true) }}>+ Add</Button>
+      </PageHeader>
 
       {/* Add/Edit form */}
       {showForm && (
@@ -956,8 +949,8 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                   tool: popupTool, server: t?.server || server.name, action,
                 }))
                 setPopupTool(null)
-                // Dispatch a custom event so ControlTab switches to Rules sub-tab
-                window.dispatchEvent(new CustomEvent('switchToRules'))
+                // Navigate to rules page
+                window.location.hash = 'rules'
               }}
             />
           )}
@@ -976,7 +969,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                   Connection History
                 </span>
                 <button
-                  onClick={e => { e.stopPropagation(); window.location.hash = `discover` }}
+                  onClick={e => { e.stopPropagation(); window.location.hash = 'activity' }}
                   style={{
                     fontSize: '11px', color: 'var(--muted)', background: 'transparent',
                     border: '1px solid var(--border)', borderRadius: 'var(--radius)',
@@ -987,7 +980,7 @@ function ServerCard({ server, tools, toolsByRisk, annotations, baselines, agents
                 </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                {server.events.slice(-10).reverse().map((evt, i) => {
+                {server.events.slice(-10).reverse().map((evt: ConnectionEvent, i: number) => {
                   const dot = eventDot(evt)
                   return (
                     <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px' }}>

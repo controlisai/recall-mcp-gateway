@@ -156,21 +156,21 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
       {/* Action buttons */}
       {entry.agentId !== 'system' && (
         <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-          <button onClick={() => { sessionStorage.setItem('prefillRule', JSON.stringify({ tool: entry.tool, server: entry.server, action: 'block', agent: entry.agentId })); window.location.hash = 'control' }} style={{
+          <button onClick={() => { sessionStorage.setItem('prefillRule', JSON.stringify({ tool: entry.tool, server: entry.server, action: 'block', agent: entry.agentId })); window.location.hash = 'rules' }} style={{
             ...actionBtnBase,
             color: 'var(--red)', borderColor: 'var(--red)',
             background: 'transparent',
           }}>
             Add block rule
           </button>
-          <button onClick={() => { sessionStorage.setItem('prefillRule', JSON.stringify({ tool: entry.tool, server: entry.server, action: 'require_approval', agent: entry.agentId })); window.location.hash = 'control' }} style={{
+          <button onClick={() => { sessionStorage.setItem('prefillRule', JSON.stringify({ tool: entry.tool, server: entry.server, action: 'require_approval', agent: entry.agentId })); window.location.hash = 'rules' }} style={{
             ...actionBtnBase,
             color: 'var(--text)', borderColor: 'var(--border)',
             background: 'transparent',
           }}>
             Add approval rule
           </button>
-          <button onClick={() => { sessionStorage.setItem('prefillRule', JSON.stringify({ tool: entry.tool, server: entry.server, action: 'rate_limit', agent: entry.agentId })); window.location.hash = 'control' }} style={{
+          <button onClick={() => { sessionStorage.setItem('prefillRule', JSON.stringify({ tool: entry.tool, server: entry.server, action: 'rate_limit', agent: entry.agentId })); window.location.hash = 'rules' }} style={{
             ...actionBtnBase,
             color: 'var(--text)', borderColor: 'var(--border)',
             background: 'transparent',

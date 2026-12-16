@@ -18,7 +18,7 @@ brew install controlisai/tap/recall-mcp-gateway</code></pre>
 <p><b>Default login:</b> <code>admin</code> / <code>admin</code>. Change the password hash in your config file (see Configuration below).</p>
 
 <h3>4. Add your first rule</h3>
-<p>Go to the <b>Control</b> tab → <b>Rules</b> → <b>+ Add Rule</b>. Select a tool from the dropdown and choose an action:</p>
+<p>Go to the <b>Rules</b> → <b>+ Add Rule</b>. Select a tool from the dropdown and choose an action:</p>
 <pre><code>Tool: write_file (auto-fills server)
 Agent: All agents
 Action: Block
@@ -260,7 +260,7 @@ Reason: File writes need review</code></pre>
     archetype: delegated</code></pre>
 
 <h3>Creating Agents</h3>
-<p><b>Via Dashboard:</b> Control tab → Agents → + Create Agent. Check "Generate token" to get a Bearer token.</p>
+<p><b>Via Dashboard:</b> Agents → + Create Agent. Check "Generate token" to get a Bearer token.</p>
 <p><b>Via API:</b></p>
 <pre><code>POST /admin/v1/agents
 {
@@ -320,7 +320,7 @@ Reason: File writes need review</code></pre>
 </table>
 
 <h3>Creating Rules</h3>
-<p><b>Via Dashboard:</b> Control tab → Rules → + Add Rule. Select tool, agent, and action. The default <code>*</code> rule is managed via the Allow/Block toggle in the rules header.</p>
+<p><b>Via Dashboard:</b> Rules → + Add Rule. Select tool, agent, and action. The default <code>*</code> rule is managed via the Allow/Block toggle in the rules header.</p>
 <p><b>Via API:</b></p>
 <pre><code>POST /admin/v1/rules
 {
@@ -352,7 +352,7 @@ Reason: File writes need review</code></pre>
 <p>MCP servers are the upstream tool providers. The proxy connects to them and exposes their tools to agents.</p>
 
 <h3>Add via Dashboard</h3>
-<p>Control tab → Servers → + Add. Supports both transport types:</p>
+<p>Servers → + Add. Supports both transport types:</p>
 <ul>
 <li><b>stdio:</b> Local process (command + args)</li>
 <li><b>HTTP:</b> Remote server (URL)</li>

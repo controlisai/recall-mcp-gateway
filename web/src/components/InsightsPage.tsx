@@ -31,7 +31,7 @@ const bandColor: Record<string, string> = {
   HEALTHY: 'var(--green)', DEGRADED: 'var(--amber)', AT_RISK: 'var(--red)', CRITICAL: 'var(--red)',
 }
 
-export function UnderstandTab() {
+export function InsightsPage() {
   const tools = useGatewayStore(s => s.tools)
   const [recs, setRecs] = useState<Recommendation[]>([])
   const [dismissedCount, setDismissedCount] = useState(0)
@@ -93,7 +93,7 @@ export function UnderstandTab() {
         reason: rule.reason || rec.title,
       }))
     }
-    window.location.hash = 'control'
+    window.location.hash = 'rules'
   }
 
   const activeRecs = recs
@@ -250,7 +250,7 @@ function RecommendationCard({ rec, agents, rules, tools, onDismiss, onApply }: {
     sessionStorage.setItem('prefillRule', JSON.stringify({
       tool, server: toolProfile?.server || '', action: 'block', agent: agentId,
     }))
-    window.location.hash = 'control'
+    window.location.hash = 'rules'
   }
 
   const handleAcknowledge = async (agentId: string) => {
@@ -502,7 +502,7 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
           })()}
           toolDetails={details?.toolDetails}
           platformRows={[{ label: 'Risk-aware classification', desc: 'PII + blast radius scoring' }]}
-          fixAction={comp.toolGovernance < 400 ? () => { window.location.hash = 'control' } : undefined}
+          fixAction={comp.toolGovernance < 400 ? () => { window.location.hash = 'rules' } : undefined}
         />
         <PillarCard title="Signal Safety" score={comp.signalSafety} max={300} color="var(--green)"
           icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
@@ -514,7 +514,7 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
             { label: 'Content detection', desc: 'PII, credentials, destructive SQL patterns', met: true },
           ]}
           platformRows={[{ label: 'PII tokenization', desc: 'Vault-based data sensitivity policies' }]}
-          fixAction={comp.signalSafety < 300 ? () => { window.location.hash = 'discover' } : undefined}
+          fixAction={comp.signalSafety < 300 ? () => { window.location.hash = 'activity' } : undefined}
         />
         <PillarCard title="Ops Readiness" score={comp.operationalReadiness} max={300} color="var(--amber)"
           icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><line x1="6" y1="6" x2="6.01" y2="6" /><line x1="6" y1="18" x2="6.01" y2="18" /></svg>}

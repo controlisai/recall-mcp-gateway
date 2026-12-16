@@ -1,5 +1,8 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
+import { Bot } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
+import { PageHeader } from '@/components/ui/page-header'
+import { Button } from '@/components/ui/button'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import {
@@ -208,23 +211,9 @@ export function AgentsList() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
       {/* Header */}
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '12px 20px', borderBottom: '1px solid var(--border)',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" /><circle cx="12" cy="7" r="4" />
-          </svg>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>Agent Permissions</span>
-        </div>
-        <button onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }} style={{
-          padding: '6px 14px', borderRadius: 'var(--radius)', fontSize: '13px', fontWeight: 500,
-          cursor: 'pointer', border: 'none', background: 'var(--accent)', color: '#fff',
-        }}>
-          + Create Agent
-        </button>
-      </div>
+      <PageHeader title="Agent Permissions" icon={<Bot size={16} />}>
+        <Button size="sm" onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
+      </PageHeader>
 
       {/* Token display */}
       {newToken && (
