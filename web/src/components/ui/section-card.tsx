@@ -59,7 +59,7 @@ export function SectionCard({ title, icon, trailing, accentColor, accentProgress
  */
 export function SectionRow({ label, description, children, isFirst }: {
   label: string
-  description?: string
+  description?: ReactNode
   children?: ReactNode
   isFirst?: boolean
 }) {

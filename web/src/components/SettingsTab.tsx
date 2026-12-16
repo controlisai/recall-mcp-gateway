@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Settings, Server, Shield, Clock, Bell, Activity } from 'lucide-react'
+import { Settings, Server, Shield, Clock, Bell, Activity, Database, Plug, Cloud } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { PageHeader } from '@/components/ui/page-header'
@@ -168,7 +168,6 @@ export function SettingsTab() {
     textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px', display: 'block',
   }
 
-
   return (
     <div className="p-6 space-y-5">
       <PageHeader
@@ -247,7 +246,7 @@ export function SettingsTab() {
                 {savedField === 'approvalTtl' && <span style={{ fontSize: '11px', color: 'var(--green)' }}>Saved</span>}
               </div>
             </SectionRow>
-            <SectionRow label="Approval Storage" description="memory or sqlite. Set via approval_storage in config.">
+            <SectionRow label="Approval Storage" description={<>memory or sqlite. Set via <code style={{ fontFamily: MONO }}>approval_storage</code> in config.</>}>
               {badge(gw.approvalStorage || 'memory', 'var(--muted)')}
             </SectionRow>
           </SectionCard>
@@ -279,7 +278,7 @@ export function SettingsTab() {
 
           {/* Observability */}
           <SectionCard title="Observability" icon={<Activity className="w-4 h-4" />}>
-            <SectionRow label="OTel Tracing" description="W3C traceparent from MCP _meta." isFirst>
+            <SectionRow label="OTel Tracing" description={<>W3C traceparent from MCP <code style={{ fontFamily: MONO }}>_meta</code>. <a href="#docs" style={{ color: 'var(--accent)' }}>Docs →</a></>} isFirst>
               <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: gw.tracingEnabled ? 'var(--green)' : 'var(--muted)' }} />
                 {gw.tracingEnabled ? 'enabled' : 'disabled'}
@@ -288,7 +287,7 @@ export function SettingsTab() {
                 )}
               </div>
             </SectionRow>
-            <SectionRow label="Prometheus Metrics" description="Exposed at /metrics. Disable with metrics_enabled: false.">
+            <SectionRow label="Prometheus Metrics" description={<>Exposed at <code style={{ fontFamily: MONO }}>/metrics</code>. Disable with <code style={{ fontFamily: MONO }}>metrics_enabled: false</code>.</>}>
               <div style={{ fontSize: '13px', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: gw.metricsEnabled ? 'var(--green)' : 'var(--muted)' }} />
                 {gw.metricsEnabled ? 'enabled' : 'disabled'}
@@ -297,24 +296,36 @@ export function SettingsTab() {
           </SectionCard>
 
           {/* Audit Storage */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Audit Storage</h3>
-            </div>
-            <div className="px-5 pb-5">
-              {auditInfo && (
-                <div style={{
-                  display: 'grid', gridTemplateColumns: '80px 1fr', gap: '4px 12px',
-                  fontSize: '13px', color: 'var(--muted)', marginBottom: '12px',
-                }}>
-                  <span>Storage:</span><span style={{ fontFamily: MONO, color: 'var(--text)' }}>{auditInfo.storage}</span>
-                  {auditInfo.path && <><span>Path:</span><span style={{ fontFamily: MONO, color: 'var(--text)' }}>{auditInfo.path}</span></>}
-                  <span>Entries:</span><span style={{ color: 'var(--text)' }}>{auditInfo.entryCount}</span>
-                  <span>Size:</span><span style={{ color: 'var(--text)' }}>{auditInfo.sizeBytes != null ? `${(auditInfo.sizeBytes / 1024).toFixed(0)} KB` : 'unknown'}</span>
-                  {auditInfo.oldestEntry && <><span>Oldest:</span><span style={{ color: 'var(--text)' }}>{new Date(auditInfo.oldestEntry).toLocaleString()}</span></>}
-                  {auditInfo.retention && <><span>Retention:</span><span style={{ color: 'var(--text)' }}>{auditInfo.retention}</span></>}
-                </div>
-              )}
+          <SectionCard title="Audit Storage" icon={<Database className="w-4 h-4" />}>
+            {auditInfo && (
+              <>
+                <SectionRow label="Storage" isFirst>
+                  <span style={{ fontFamily: MONO, fontSize: '13px', color: 'var(--text)' }}>{auditInfo.storage}</span>
+                </SectionRow>
+                {auditInfo.path && (
+                  <SectionRow label="Path">
+                    <span style={{ fontFamily: MONO, fontSize: '13px', color: 'var(--text)' }}>{auditInfo.path}</span>
+                  </SectionRow>
+                )}
+                <SectionRow label="Entries">
+                  <span style={{ fontSize: '13px', color: 'var(--text)' }}>{auditInfo.entryCount}</span>
+                </SectionRow>
+                <SectionRow label="Size">
+                  <span style={{ fontSize: '13px', color: 'var(--text)' }}>{auditInfo.sizeBytes != null ? `${(auditInfo.sizeBytes / 1024).toFixed(0)} KB` : 'unknown'}</span>
+                </SectionRow>
+                {auditInfo.oldestEntry && (
+                  <SectionRow label="Oldest">
+                    <span style={{ fontSize: '13px', color: 'var(--text)' }}>{new Date(auditInfo.oldestEntry).toLocaleString()}</span>
+                  </SectionRow>
+                )}
+                {auditInfo.retention && (
+                  <SectionRow label="Retention">
+                    <span style={{ fontSize: '13px', color: 'var(--text)' }}>{auditInfo.retention}</span>
+                  </SectionRow>
+                )}
+              </>
+            )}
+            <div className={`border-t border-border pt-3 ${auditInfo ? 'mt-1' : ''}`}>
               <div style={{ fontSize: '11px', color: 'var(--muted)', marginBottom: '12px' }}>
                 Entries are automatically purged when they exceed the max entries limit or are older than the retention period (checked hourly).
               </div>
@@ -326,166 +337,156 @@ export function SettingsTab() {
                 <Button size="sm" variant="destructive" onClick={handlePurge}>Purge All</Button>
               </div>
             </div>
-          </div>
+          </SectionCard>
         </div>
 
         {/* Right column: Connect Agent + Platform */}
         <div className="space-y-5">
 
           {/* Connect Your Agent */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Connect Your Agent</h3>
-            </div>
-            <div className="px-5 pb-5">
-              <div style={{
-                padding: '12px 16px', borderRadius: 'var(--radius)',
-                border: '1px solid var(--border)', background: 'var(--bg)',
-              }}>
-                <div style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '6px' }}>Proxy Endpoint</div>
-                <div style={{ fontSize: '14px', fontFamily: MONO, color: 'var(--text)', wordBreak: 'break-all' }}>
-                  {proxyEndpoint}
-                </div>
-                <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '6px' }}>
-                  See <a href="#docs" style={{ color: 'var(--accent)' }}>Docs → Framework Guide</a> for connection snippets
-                </div>
+          <SectionCard title="Connect Your Agent" icon={<Plug className="w-4 h-4" />}>
+            <div style={{
+              padding: '12px 16px', borderRadius: 'var(--radius)',
+              border: '1px solid var(--border)', background: 'var(--bg)',
+            }}>
+              <div style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '6px' }}>Proxy Endpoint</div>
+              <div style={{ fontSize: '14px', fontFamily: MONO, color: 'var(--text)', wordBreak: 'break-all' }}>
+                {proxyEndpoint}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '6px' }}>
+                See <a href="#docs" style={{ color: 'var(--accent)' }}>Docs → Framework Guide</a> for connection snippets
               </div>
             </div>
-          </div>
+          </SectionCard>
 
           {/* Platform Connection */}
-          <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-xs font-semibold text-muted-foreground">Platform Connection</h3>
-            </div>
-            <div className="px-5 pb-5">
-              {!platformConnected ? (
+          <SectionCard title="Platform Connection" icon={<Cloud className="w-4 h-4" />}>
+            {!platformConnected ? (
+              <div style={{
+                padding: '16px', borderRadius: 'var(--radius)',
+                border: '1px solid var(--border)',
+              }}>
+                <div style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '12px' }}>Not connected — standalone mode</div>
+                {/* Console API fields */}
+                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '8px' }}>Console API (Recall Cloud)</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                  <div>
+                    <label style={fieldLabel}>Console API URL</label>
+                    <input style={inputStyle} value={connectUrl} placeholder="https://api.controlis.ai"
+                      onChange={e => setConnectUrl(e.target.value)} />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={fieldLabel}>Service Token</label>
+                      <input type="password" style={inputStyle} value={connectToken}
+                        onChange={e => setConnectToken(e.target.value)} />
+                    </div>
+                    <div>
+                      <label style={fieldLabel}>Tenant ID</label>
+                      <input style={inputStyle} value={connectTenantId}
+                        onChange={e => setConnectTenantId(e.target.value)} />
+                    </div>
+                  </div>
+                  <div>
+                    <label style={fieldLabel}>Console UI URL (optional)</label>
+                    <input style={inputStyle} value={connectConsoleUrl} placeholder="http://localhost:8083"
+                      onChange={e => setConnectConsoleUrl(e.target.value)} />
+                  </div>
+                </div>
+
+                {/* Engine fields */}
+                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '8px' }}>Engine (Your Infrastructure)</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                  <div>
+                    <label style={fieldLabel}>Engine URL</label>
+                    <input style={inputStyle} value={connectEngineUrl} placeholder="http://recall-engine:8084"
+                      onChange={e => setConnectEngineUrl(e.target.value)} />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={fieldLabel}>Engine API Key</label>
+                      <input type="password" style={inputStyle} value={connectApiKey}
+                        onChange={e => setConnectApiKey(e.target.value)} />
+                    </div>
+                    <div>
+                      <label style={fieldLabel}>Default Org ID (optional)</label>
+                      <input style={inputStyle} value={connectOrgId}
+                        onChange={e => setConnectOrgId(e.target.value)} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Benefits note */}
                 <div style={{
-                  padding: '16px', borderRadius: 'var(--radius)',
-                  border: '1px solid var(--border)',
+                  fontSize: '12px', color: 'var(--muted)', padding: '10px 12px',
+                  background: 'var(--bg)', borderRadius: 'var(--radius)', marginBottom: '12px',
                 }}>
-                  <div style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '12px' }}>Not connected — standalone mode</div>
-                  {/* Console API fields */}
-                  <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '8px' }}>Console API (Recall Cloud)</div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
-                    <div>
-                      <label style={fieldLabel}>Console API URL</label>
-                      <input style={inputStyle} value={connectUrl} placeholder="https://api.controlis.ai"
-                        onChange={e => setConnectUrl(e.target.value)} />
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                      <div>
-                        <label style={fieldLabel}>Service Token</label>
-                        <input type="password" style={inputStyle} value={connectToken}
-                          onChange={e => setConnectToken(e.target.value)} />
-                      </div>
-                      <div>
-                        <label style={fieldLabel}>Tenant ID</label>
-                        <input style={inputStyle} value={connectTenantId}
-                          onChange={e => setConnectTenantId(e.target.value)} />
-                      </div>
-                    </div>
-                    <div>
-                      <label style={fieldLabel}>Console UI URL (optional)</label>
-                      <input style={inputStyle} value={connectConsoleUrl} placeholder="http://localhost:8083"
-                        onChange={e => setConnectConsoleUrl(e.target.value)} />
-                    </div>
-                  </div>
+                  Your local rules are preserved. Platform adds:
+                  <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
+                    <li>Two-layer evaluation (local rules + engine policies)</li>
+                    <li>Per-org governance profiles</li>
+                    <li>Compliance scoring (0-1000 EWMA)</li>
+                    <li>Audit persistence for regulators</li>
+                  </ul>
+                </div>
 
-                  {/* Engine fields */}
-                  <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '8px' }}>Engine (Your Infrastructure)</div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
-                    <div>
-                      <label style={fieldLabel}>Engine URL</label>
-                      <input style={inputStyle} value={connectEngineUrl} placeholder="http://recall-engine:8084"
-                        onChange={e => setConnectEngineUrl(e.target.value)} />
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                      <div>
-                        <label style={fieldLabel}>Engine API Key</label>
-                        <input type="password" style={inputStyle} value={connectApiKey}
-                          onChange={e => setConnectApiKey(e.target.value)} />
-                      </div>
-                      <div>
-                        <label style={fieldLabel}>Default Org ID (optional)</label>
-                        <input style={inputStyle} value={connectOrgId}
-                          onChange={e => setConnectOrgId(e.target.value)} />
-                      </div>
-                    </div>
-                  </div>
+                {connectError && <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{connectError}</div>}
 
-                  {/* Benefits note */}
-                  <div style={{
-                    fontSize: '12px', color: 'var(--muted)', padding: '10px 12px',
-                    background: 'var(--bg)', borderRadius: 'var(--radius)', marginBottom: '12px',
+                <Button onClick={handleConnect}>Connect</Button>
+              </div>
+            ) : (
+              <div style={{
+                padding: '16px', borderRadius: 'var(--radius)',
+                border: '1px solid color-mix(in srgb, var(--green) 30%, var(--border))',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                  <span style={{ color: 'var(--green)' }}>✓</span>
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text)' }}>Connected to {connectUrl}</span>
+                </div>
+                {connectResult?.engineConnected && (
+                  <div style={{ fontSize: '12px', color: 'var(--green)', marginBottom: '4px' }}>
+                    Engine connected — two-layer evaluation active
+                  </div>
+                )}
+                {connectResult?.engineWarning && (
+                  <div style={{ fontSize: '12px', color: 'var(--amber)', marginBottom: '4px' }}>
+                    ⚠ {connectResult.engineWarning}
+                  </div>
+                )}
+                {/* Sync to Platform */}
+                {connectResult?.products && connectResult.products.length > 0 && (
+                  <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
+                      Sync to Platform
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <select style={{ ...selectStyle, flex: 1 }} value={syncProductId}
+                        onChange={e => setSyncProductId(e.target.value)}>
+                        <option value="">Select a product...</option>
+                        {connectResult.products.map(p => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                      <Button size="sm" onClick={handleSync} disabled={syncing || !syncProductId}>
+                        {syncing ? 'Syncing...' : 'Sync'}
+                      </Button>
+                    </div>
+                    {syncResult && (
+                      <div style={{ fontSize: '12px', color: 'var(--green)', marginTop: '6px' }}>{syncResult}</div>
+                    )}
+                  </div>
+                )}
+
+                {connectResult?.consoleUrl && (
+                  <a href={connectResult.consoleUrl} target="_blank" rel="noopener noreferrer" style={{
+                    fontSize: '12px', color: 'var(--accent)', display: 'inline-block', marginTop: '8px',
                   }}>
-                    Your local rules are preserved. Platform adds:
-                    <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
-                      <li>Two-layer evaluation (local rules + engine policies)</li>
-                      <li>Per-org governance profiles</li>
-                      <li>Compliance scoring (0-1000 EWMA)</li>
-                      <li>Audit persistence for regulators</li>
-                    </ul>
-                  </div>
-
-                  {connectError && <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{connectError}</div>}
-
-                  <Button onClick={handleConnect}>Connect</Button>
-                </div>
-              ) : (
-                <div style={{
-                  padding: '16px', borderRadius: 'var(--radius)',
-                  border: '1px solid color-mix(in srgb, var(--green) 30%, var(--border))',
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <span style={{ color: 'var(--green)' }}>✓</span>
-                    <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text)' }}>Connected to {connectUrl}</span>
-                  </div>
-                  {connectResult?.engineConnected && (
-                    <div style={{ fontSize: '12px', color: 'var(--green)', marginBottom: '4px' }}>
-                      Engine connected — two-layer evaluation active
-                    </div>
-                  )}
-                  {connectResult?.engineWarning && (
-                    <div style={{ fontSize: '12px', color: 'var(--amber)', marginBottom: '4px' }}>
-                      ⚠ {connectResult.engineWarning}
-                    </div>
-                  )}
-                  {/* Sync to Platform */}
-                  {connectResult?.products && connectResult.products.length > 0 && (
-                    <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
-                      <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
-                        Sync to Platform
-                      </div>
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                        <select style={{ ...selectStyle, flex: 1 }} value={syncProductId}
-                          onChange={e => setSyncProductId(e.target.value)}>
-                          <option value="">Select a product...</option>
-                          {connectResult.products.map(p => (
-                            <option key={p.id} value={p.id}>{p.name}</option>
-                          ))}
-                        </select>
-                        <Button size="sm" onClick={handleSync} disabled={syncing || !syncProductId}>
-                          {syncing ? 'Syncing...' : 'Sync'}
-                        </Button>
-                      </div>
-                      {syncResult && (
-                        <div style={{ fontSize: '12px', color: 'var(--green)', marginTop: '6px' }}>{syncResult}</div>
-                      )}
-                    </div>
-                  )}
-
-                  {connectResult?.consoleUrl && (
-                    <a href={connectResult.consoleUrl} target="_blank" rel="noopener noreferrer" style={{
-                      fontSize: '12px', color: 'var(--accent)', display: 'inline-block', marginTop: '8px',
-                    }}>
-                      Open Console →
-                    </a>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+                    Open Console →
+                  </a>
+                )}
+              </div>
+            )}
+          </SectionCard>
         </div>
       </div>
       {confirmModal}
