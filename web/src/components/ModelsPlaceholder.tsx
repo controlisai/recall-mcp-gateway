@@ -3,7 +3,7 @@ import { PageHeader } from '@/components/ui/page-header'
 
 export function ModelsPlaceholder() {
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-4 space-y-4">
       <PageHeader
         title="Models"
         icon={<Cpu className="w-5 h-5 text-primary" />}

@@ -1,9 +1,13 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Scale, ShieldCheck, Ban, Clock } from 'lucide-react'
+import { Scale } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   fetchRulesConfig,
   fetchAgentConfigs,
@@ -215,24 +219,8 @@ export function RulesEditor() {
     }
   }
 
-  const inputStyle: React.CSSProperties = {
-    background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-    color: 'var(--text)', padding: '6px 10px', fontSize: '13px', width: '100%',
-    outline: 'none', fontFamily: MONO,
-  }
-
-  const labelStyle: React.CSSProperties = {
-    fontSize: '11px', color: 'var(--muted)', marginBottom: '4px', display: 'block',
-    textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
-  }
-
-  // Compute stats
-  const blockCount = displayRules.filter(r => r.action === 'block').length
-  const approvalCount = displayRules.filter(r => r.action === 'require_approval' || r.action === 'require_consent').length
-  const rateLimitCount = displayRules.filter(r => r.action === 'rate_limit').length
-
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-4 space-y-4">
       <PageHeader
         title="Rules"
         icon={<Scale className="w-5 h-5 text-primary" />}
@@ -242,178 +230,149 @@ export function RulesEditor() {
         <Button onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
       </PageHeader>
 
-      {/* Stats toolbar */}
-      <div className="rounded-lg bg-card shadow-[0_0_8px_rgba(0,0,0,0.05)] px-5 py-3.5">
-        <div className="flex items-center gap-5 text-sm">
-          <div className="flex items-center gap-1.5">
-            <Scale className="w-4 h-4 text-muted-foreground" />
-            <span className="font-bold text-lg">{displayRules.length}</span>
-            <span className="text-muted-foreground">rules</span>
-          </div>
-          <div className="h-5 w-px bg-border" />
-          {/* Default action toggle */}
-          <div style={{ display: 'flex', gap: '0', borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)' }}>
-            <button onClick={() => handleDefaultToggle('allow')} style={{
-              padding: '3px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', border: 'none',
-              background: defaultAction === 'allow' ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'transparent',
-              color: defaultAction === 'allow' ? 'var(--green)' : 'var(--muted)',
-            }}>
-              Allow
-            </button>
-            <button onClick={() => handleDefaultToggle('block')} style={{
-              padding: '3px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', border: 'none',
-              borderLeft: '1px solid var(--border)',
-              background: defaultAction === 'block' ? 'color-mix(in srgb, var(--red) 20%, transparent)' : 'transparent',
-              color: defaultAction === 'block' ? 'var(--red)' : 'var(--muted)',
-            }}>
-              Block
-            </button>
-          </div>
-          <span className="text-xs text-muted-foreground">Default: {defaultAction || 'allow'}</span>
-          {blockCount > 0 && (
-            <>
-              <div className="h-5 w-px bg-border" />
-              <div className="flex items-center gap-1.5">
-                <Ban className="w-3.5 h-3.5 text-muted-foreground" />
-                <span className="font-semibold" style={{ color: 'var(--red)' }}>{blockCount}</span>
-                <span className="text-muted-foreground">blocked</span>
-              </div>
-            </>
-          )}
-          {approvalCount > 0 && (
-            <>
-              <div className="h-5 w-px bg-border" />
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-muted-foreground" />
-                <span className="font-semibold" style={{ color: 'var(--purple)' }}>{approvalCount}</span>
-                <span className="text-muted-foreground">approval</span>
-              </div>
-            </>
-          )}
-          {rateLimitCount > 0 && (
-            <>
-              <div className="h-5 w-px bg-border" />
-              <div className="flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-muted-foreground" />
-                <span className="font-semibold" style={{ color: 'var(--amber)' }}>{rateLimitCount}</span>
-                <span className="text-muted-foreground">rate limited</span>
-              </div>
-            </>
-          )}
+      {/* Stats moved to PageStatsStrip in Layout */}
+      {/* Default action toggle */}
+      <div className="flex items-center gap-3">
+        <div style={{ display: 'flex', gap: '0', borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)' }}>
+          <button onClick={() => handleDefaultToggle('allow')} style={{
+            padding: '3px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', border: 'none',
+            background: defaultAction === 'allow' ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'transparent',
+            color: defaultAction === 'allow' ? 'var(--green)' : 'var(--muted)',
+          }}>
+            Allow
+          </button>
+          <button onClick={() => handleDefaultToggle('block')} style={{
+            padding: '3px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', border: 'none',
+            borderLeft: '1px solid var(--border)',
+            background: defaultAction === 'block' ? 'color-mix(in srgb, var(--red) 20%, transparent)' : 'transparent',
+            color: defaultAction === 'block' ? 'var(--red)' : 'var(--muted)',
+          }}>
+            Block
+          </button>
         </div>
+        <span className="text-xs text-muted-foreground">Default action for unmatched tools</span>
       </div>
 
-      {/* Add rule form */}
-      {showForm && (
-        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] border border-border p-5">
-          {/* Row 1: Tool, Server, Agent */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-            <div>
-              <label style={labelStyle}>Tool</label>
-              <select style={inputStyle} value={form.tool} onChange={e => onToolChange(e.target.value)}>
-                <option value="">Select tool...</option>
-                {discoveredTools.map(t => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </select>
+      {/* Add/Edit rule sheet */}
+      <Sheet open={showForm} onOpenChange={open => { if (!open) resetForm() }}>
+        <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+          <SheetHeader className="px-6 pt-6 pb-4">
+            <SheetTitle>{editingIndex !== null ? 'Edit Rule' : 'Add Rule'}</SheetTitle>
+            <SheetDescription>
+              {editingIndex !== null ? 'Update this governance rule.' : 'Create a new governance rule for a tool.'}
+            </SheetDescription>
+          </SheetHeader>
+          <div className="px-6 pb-4 space-y-4">
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Tool</Label>
+              <Select value={form.tool || '_none'} onValueChange={v => onToolChange(v === '_none' ? '' : v)}>
+                <SelectTrigger className="h-9 text-sm font-mono"><SelectValue placeholder="Select tool..." /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="_none">Select tool...</SelectItem>
+                  {discoveredTools.map(t => (
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            <div>
-              <label style={labelStyle}>Server</label>
-              <input style={{ ...inputStyle, opacity: 0.7 }} value={form.server} readOnly
-                placeholder="Auto-filled from tool" />
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Server</Label>
+              <Input value={form.server} readOnly className="h-9 text-sm font-mono opacity-70" placeholder="Auto-filled from tool" />
             </div>
-            <div>
-              <label style={labelStyle}>Agent (optional)</label>
-              <select style={inputStyle} value={form.agent}
-                onChange={e => setForm(f => ({ ...f, agent: e.target.value }))}>
-                <option value="">All agents</option>
-                {agents.map(a => (
-                  <option key={a.id} value={a.id}>{a.id}</option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Agent (optional)</Label>
+              <Select value={form.agent || '_all'} onValueChange={v => setForm(f => ({ ...f, agent: v === '_all' ? '' : v }))}>
+                <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="_all">All agents</SelectItem>
+                  {agents.map(a => (
+                    <SelectItem key={a.id} value={a.id}>{a.id}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          </div>
-
-          {/* Row 2: Action + conditional fields */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px', marginBottom: '12px' }}>
-            <div>
-              <label style={labelStyle}>Action</label>
-              <select style={inputStyle} value={form.action}
-                onChange={e => setForm(f => ({ ...f, action: e.target.value }))}>
-                {availableActions.map(a => (
-                  <option key={a} value={a}>{actionLabel(a)}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label style={labelStyle}>Reason (optional)</label>
-              <input style={inputStyle} value={form.reason} placeholder="Why this rule exists"
-                onChange={e => setForm(f => ({ ...f, reason: e.target.value }))} />
-            </div>
-          </div>
-
-          {/* Rate limit fields */}
-          {form.action === 'rate_limit' && (
-            <div style={{ marginBottom: '12px' }}>
-              <label style={labelStyle}>Rate Limit (e.g., 10/m, 100/h, 5/s)</label>
-              <input style={{ ...inputStyle, maxWidth: '200px' }} value={form.rateLimit}
-                placeholder="10/m"
-                onChange={e => setForm(f => ({ ...f, rateLimit: e.target.value }))} />
-            </div>
-          )}
-
-          {/* Approval fields */}
-          {form.action === 'require_approval' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-              <div>
-                <label style={labelStyle}>Notify Webhook</label>
-                <input style={inputStyle} value={form.notify} placeholder="https://..."
-                  onChange={e => setForm(f => ({ ...f, notify: e.target.value }))} />
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">Action</Label>
+                <Select value={form.action} onValueChange={v => setForm(f => ({ ...f, action: v }))}>
+                  <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {availableActions.map(a => (
+                      <SelectItem key={a} value={a}>{actionLabel(a)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <div>
-                <label style={labelStyle}>Retry Method</label>
-                <select style={inputStyle} value={form.retryMethod}
-                  onChange={e => setForm(f => ({ ...f, retryMethod: e.target.value }))}>
-                  <option value="poll">Poll (client polls)</option>
-                  <option value="callback">Callback (status webhook)</option>
-                </select>
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">Reason (optional)</Label>
+                <Input value={form.reason} placeholder="Why this rule exists" className="h-9 text-sm"
+                  onChange={e => setForm(f => ({ ...f, reason: e.target.value }))} />
               </div>
-              {form.retryMethod === 'callback' && (
-                <div>
-                  <label style={labelStyle}>Status Webhook</label>
-                  <input style={inputStyle} value={form.statusWebhook}
-                    onChange={e => setForm(f => ({ ...f, statusWebhook: e.target.value }))} />
+            </div>
+
+            {/* Rate limit fields */}
+            {form.action === 'rate_limit' && (
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">Rate Limit (e.g., 10/m, 100/h, 5/s)</Label>
+                <Input value={form.rateLimit} placeholder="10/m" className="h-9 text-sm font-mono max-w-[200px]"
+                  onChange={e => setForm(f => ({ ...f, rateLimit: e.target.value }))} />
+              </div>
+            )}
+
+            {/* Approval fields */}
+            {form.action === 'require_approval' && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Notify Webhook</Label>
+                  <Input value={form.notify} placeholder="https://..." className="h-9 text-sm"
+                    onChange={e => setForm(f => ({ ...f, notify: e.target.value }))} />
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* Consent fields */}
-          {form.action === 'require_consent' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-              <div>
-                <label style={labelStyle}>Consent Title</label>
-                <input style={inputStyle} value={form.consentTitle} placeholder="Confirm action"
-                  onChange={e => setForm(f => ({ ...f, consentTitle: e.target.value }))} />
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Retry Method</Label>
+                  <Select value={form.retryMethod} onValueChange={v => setForm(f => ({ ...f, retryMethod: v }))}>
+                    <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="poll">Poll (client polls)</SelectItem>
+                      <SelectItem value="callback">Callback (status webhook)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {form.retryMethod === 'callback' && (
+                  <div className="space-y-2">
+                    <Label className="text-xs font-medium">Status Webhook</Label>
+                    <Input value={form.statusWebhook} className="h-9 text-sm"
+                      onChange={e => setForm(f => ({ ...f, statusWebhook: e.target.value }))} />
+                  </div>
+                )}
               </div>
-              <div>
-                <label style={labelStyle}>Consent Description</label>
-                <input style={inputStyle} value={form.consentDescription} placeholder="This action will..."
-                  onChange={e => setForm(f => ({ ...f, consentDescription: e.target.value }))} />
+            )}
+
+            {/* Consent fields */}
+            {form.action === 'require_consent' && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Consent Title</Label>
+                  <Input value={form.consentTitle} placeholder="Confirm action" className="h-9 text-sm"
+                    onChange={e => setForm(f => ({ ...f, consentTitle: e.target.value }))} />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Consent Description</Label>
+                  <Input value={form.consentDescription} placeholder="This action will..." className="h-9 text-sm"
+                    onChange={e => setForm(f => ({ ...f, consentDescription: e.target.value }))} />
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {error && <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{error}</div>}
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <Button onClick={handleSubmit} disabled={loading}>
+            {error && <p className="text-xs text-destructive">{error}</p>}
+          </div>
+          <div className="px-6 py-4 flex gap-3 justify-end sticky bottom-0 bg-background">
+            <Button variant="outline" size="sm" onClick={resetForm}>Cancel</Button>
+            <Button size="sm" onClick={handleSubmit} disabled={loading}>
               {editingIndex !== null ? 'Update Rule' : 'Create Rule'}
             </Button>
-            <Button variant="outline" onClick={resetForm}>Cancel</Button>
           </div>
-        </div>
-      )}
+        </SheetContent>
+      </Sheet>
 
       {/* Rules table */}
       {displayRules.length > 0 ? (

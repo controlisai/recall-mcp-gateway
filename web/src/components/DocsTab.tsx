@@ -46,7 +46,7 @@ export function DocsTab() {
   const content = docs[active] || '<p style="color:var(--muted)">Section not found</p>'
 
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-4 space-y-4">
       <PageHeader
         title="Documentation"
         icon={<BookOpen className="w-5 h-5 text-primary" />}

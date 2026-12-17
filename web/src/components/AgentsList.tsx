@@ -1,9 +1,15 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Bot, Shield, Eye } from 'lucide-react'
-// SectionCard available for future use
+import { Bot, Pencil } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import {
@@ -42,7 +48,6 @@ function classColor(cls: string): string {
   }
 }
 
-// Determine tool status for a specific agent
 function toolStatus(
   toolName: string, agentId: string, agent: AgentConfig, rules: RuleEntry[],
 ): { color: string; icon: string; label: string } {
@@ -50,8 +55,6 @@ function toolStatus(
     return { color: 'var(--red)', icon: '✕', label: 'blocked' }
   if ((agent.hiddenTools || []).includes(toolName))
     return { color: 'var(--muted)', icon: '◌', label: 'hidden' }
-
-  // Check rules
   for (const r of rules) {
     if (r.tool === '*') continue
     let matches = r.tool === toolName
@@ -61,14 +64,12 @@ function toolStatus(
     if (!matches) continue
     const ra = r.agents || []
     if (ra.length > 0 && !ra.includes(agentId)) continue
-    // Matched rule
     if (r.action === 'block') return { color: 'var(--red)', icon: '✕', label: 'blocked' }
     if (r.action === 'require_approval') return { color: 'var(--purple)', icon: '◎', label: 'approval' }
     if (r.action === 'require_consent') return { color: 'var(--purple)', icon: '◎', label: 'consent' }
     if (r.action === 'rate_limit') return { color: 'var(--amber)', icon: '◔', label: 'rate limited' }
     if (r.action === 'hide') return { color: 'var(--muted)', icon: '◌', label: 'hidden' }
   }
-
   return { color: 'var(--green)', icon: '✔', label: 'allowed' }
 }
 
@@ -97,7 +98,7 @@ export function AgentsList() {
   const entries = useFeedStore(s => s.entries)
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [rules, setRules] = useState<RuleEntry[]>([])
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [formId, setFormId] = useState('')
   const [formArchetype, setFormArchetype] = useState('autonomous')
@@ -122,14 +123,12 @@ export function AgentsList() {
 
   useEffect(() => { loadData() }, [loadData])
 
-  const toggleExpand = useCallback((id: string) => {
-    setExpanded(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
+  // Auto-select first agent
+  useEffect(() => {
+    if (!selectedAgent && agents.length > 0) {
+      setSelectedAgent(agents[0].id)
+    }
+  }, [agents, selectedAgent])
 
   const handleCreate = async () => {
     if (!formId.trim()) return
@@ -160,6 +159,7 @@ export function AgentsList() {
       onConfirm: async () => {
         try {
           await deleteAgent(id)
+          if (selectedAgent === id) setSelectedAgent(null)
           await loadData()
         } catch (e) {
           setError(String(e))
@@ -198,38 +198,24 @@ export function AgentsList() {
     })
   }
 
-  const inputStyle: React.CSSProperties = {
-    background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-    color: 'var(--text)', padding: '6px 10px', fontSize: '13px', width: '100%',
-    outline: 'none', fontFamily: MONO,
-  }
-
-  const labelStyle: React.CSSProperties = {
-    fontSize: '11px', color: 'var(--muted)', marginBottom: '4px', display: 'block',
-    textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
-  }
-
-  // Compute page-level stats
-  const totalTools = agents.reduce((sum, a) => {
-    const accessible = !a.serverAccessRestricted && (!a.allowedServers || a.allowedServers.length === 0)
-      ? tools : tools.filter(t => (a.allowedServers || []).includes(t.server))
-    return sum + accessible.length
-  }, 0)
+  const selected = agents.find(a => a.id === selectedAgent)
 
   return (
-    <div className="p-6 space-y-5">
-      <PageHeader
-        title="Agent Permissions"
-        icon={<Bot className="w-5 h-5 text-primary" />}
-        description="Manage agent identities, authentication, server access, and tool permissions."
-        badge={agents.length}
-      >
-        <Button onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
-      </PageHeader>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="p-4 pb-3">
+        <PageHeader
+          title="Agent Permissions"
+          icon={<Bot className="w-5 h-5 text-primary" />}
+          description="Manage agent identities, authentication, server access, and tool permissions."
+          badge={agents.length}
+        >
+          <Button onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
+        </PageHeader>
+      </div>
 
       {/* Token display */}
       {newToken && (
-        <div className="rounded-lg border border-border p-4" style={{
+        <div className="mx-4 mb-3 rounded-lg p-4" style={{
           background: 'color-mix(in srgb, var(--green) 8%, var(--bg))',
         }}>
           <div style={{ fontSize: '11px', color: 'var(--green)', fontWeight: 600, marginBottom: '4px' }}>
@@ -257,159 +243,174 @@ export function AgentsList() {
         </div>
       )}
 
-      {/* Stats toolbar */}
-      {agents.length > 0 && (
-        <div className="rounded-lg bg-card shadow-[0_0_8px_rgba(0,0,0,0.05)] px-5 py-3.5">
-          <div className="flex items-center gap-5 text-sm">
-            <div className="flex items-center gap-1.5">
-              <Bot className="w-4 h-4 text-muted-foreground" />
-              <span className="font-bold text-lg">{agents.length}</span>
-              <span className="text-muted-foreground">agents</span>
-            </div>
-            <div className="h-5 w-px bg-border" />
-            <div className="flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-muted-foreground" />
-              <span className="font-semibold">{totalTools}</span>
-              <span className="text-muted-foreground">tool permissions</span>
-            </div>
-            <div className="h-5 w-px bg-border" />
-            <div className="flex items-center gap-1.5">
-              <Eye className="w-3.5 h-3.5 text-muted-foreground" />
-              <span className="font-semibold">{agents.filter(a => a.hasToken || a.authMethod === 'jwt').length}</span>
-              <span className="text-muted-foreground">authenticated</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Create form */}
-      {showCreate && (
-        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] border border-border p-5">
-          {/* Row 1: ID, Archetype, Product */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
-            <div>
-              <label style={labelStyle}>Agent ID</label>
-              <input style={inputStyle} value={formId} placeholder="e.g., pipeline-bot"
+      {/* Create agent sheet */}
+      <Sheet open={showCreate} onOpenChange={open => { if (!open) { setShowCreate(false); setError(null) } }}>
+        <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+          <SheetHeader className="px-6 pt-6 pb-4">
+            <SheetTitle>Create Agent</SheetTitle>
+            <SheetDescription>Register a new agent identity with authentication and archetype.</SheetDescription>
+          </SheetHeader>
+          <div className="px-6 pb-4 space-y-4">
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Agent ID</Label>
+              <Input value={formId} placeholder="e.g., pipeline-bot" className="h-9 text-sm font-mono"
                 onChange={e => setFormId(e.target.value)} />
             </div>
-            <div>
-              <label style={labelStyle}>Archetype</label>
-              <select style={inputStyle} value={formArchetype}
-                onChange={e => setFormArchetype(e.target.value)}>
-                <option value="autonomous">Autonomous — M2M, no user present</option>
-                <option value="user_embedded">User-embedded — interactive</option>
-                <option value="delegated">Delegated — acting for user</option>
-              </select>
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Archetype</Label>
+              <Select value={formArchetype} onValueChange={v => setFormArchetype(v)}>
+                <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="autonomous">Autonomous — M2M, no user present</SelectItem>
+                  <SelectItem value="user_embedded">User-embedded — interactive</SelectItem>
+                  <SelectItem value="delegated">Delegated — acting for user</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-            <div>
-              <label style={labelStyle}>Product (optional)</label>
-              <input style={inputStyle} value={formProduct} placeholder="e.g., ServiceNow"
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Product (optional)</Label>
+              <Input value={formProduct} placeholder="e.g., ServiceNow" className="h-9 text-sm"
                 onChange={e => setFormProduct(e.target.value)} />
             </div>
-          </div>
-
-          {/* Auth method */}
-          <div style={{ marginBottom: '12px' }}>
-            <label style={labelStyle}>Auth Method</label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '13px', color: 'var(--text)' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
-                <input type="radio" name="auth-method" checked={formAuthMethod === 'bearer'}
-                  onChange={() => { setFormAuthMethod('bearer'); setFormGenToken(true) }} />
-                Bearer token
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: hasAS ? 'pointer' : 'default', color: hasAS ? 'var(--text)' : 'var(--muted)' }}>
-                <input type="radio" name="auth-method" checked={formAuthMethod === 'jwt'}
-                  disabled={!hasAS} onChange={() => { setFormAuthMethod('jwt'); setFormGenToken(false) }} />
-                JWT (external AS){!hasAS && ' — not configured'}
-              </label>
+            <div className="pt-4">
+              <Label className="text-xs font-medium mb-3 block">Auth Method</Label>
+              <div className="flex items-center gap-4 text-sm">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="sheet-auth-method" checked={formAuthMethod === 'bearer'}
+                    onChange={() => { setFormAuthMethod('bearer'); setFormGenToken(true) }} />
+                  Bearer token
+                </label>
+                <label className={`flex items-center gap-2 ${hasAS ? 'cursor-pointer' : 'opacity-50 cursor-default'}`}>
+                  <input type="radio" name="sheet-auth-method" checked={formAuthMethod === 'jwt'}
+                    disabled={!hasAS} onChange={() => { setFormAuthMethod('jwt'); setFormGenToken(false) }} />
+                  JWT (external AS){!hasAS && ' — not configured'}
+                </label>
+              </div>
             </div>
+            {formAuthMethod === 'bearer' && (
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={formGenToken} onChange={e => setFormGenToken(e.target.checked)} />
+                Generate API key
+              </label>
+            )}
+            {formAuthMethod === 'jwt' && (
+              <div className="text-xs text-muted-foreground p-3 rounded-md bg-muted/50 border border-border">
+                Agent will authenticate via JWT from the external Authorization Server. No bearer token needed — identity comes from the JWT <code className="font-mono">sub</code> claim.
+              </div>
+            )}
+            {error && <p className="text-xs text-destructive">{error}</p>}
           </div>
+          <div className="px-6 py-4 flex gap-3 justify-end sticky bottom-0 bg-background">
+            <Button variant="outline" size="sm" onClick={() => { setShowCreate(false); setError(null) }}>Cancel</Button>
+            <Button size="sm" onClick={handleCreate} disabled={loading}>Create Agent</Button>
+          </div>
+        </SheetContent>
+      </Sheet>
 
-          {formAuthMethod === 'bearer' && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--text)', marginBottom: '12px', cursor: 'pointer' }}>
-              <input type="checkbox" checked={formGenToken} onChange={e => setFormGenToken(e.target.checked)} />
-              Generate API key
-            </label>
-          )}
-          {formAuthMethod === 'jwt' && (
-            <div style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '12px', padding: '8px 12px', background: 'var(--bg)', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}>
-              Agent will authenticate via JWT from the external Authorization Server. No bearer token needed — identity comes from the JWT <code style={{ fontFamily: "'JetBrains Mono', monospace" }}>sub</code> claim.
+      {/* Empty state */}
+      {agents.length === 0 && (
+        <div className="px-4">
+          <div className="gw-card py-16 text-center">
+            <div className="inline-flex p-4 rounded-2xl bg-muted/60 mb-4">
+              <Bot className="h-8 w-8 text-muted-foreground" />
             </div>
-          )}
-
-          {error && <div style={{ fontSize: '12px', color: 'var(--red)', marginBottom: '8px' }}>{error}</div>}
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <Button onClick={handleCreate} disabled={loading}>Create</Button>
-            <Button variant="outline" onClick={() => { setShowCreate(false); setError(null) }}>Cancel</Button>
+            <h3 className="font-semibold text-lg mb-1">No agents registered</h3>
+            <p className="text-sm text-muted-foreground mb-6 max-w-sm mx-auto">
+              Agents auto-register on first tool call, or create one manually.
+            </p>
+            <Button onClick={() => setShowCreate(true)}>+ Create Agent</Button>
           </div>
         </div>
       )}
 
-      {/* Agent list */}
-      {agents.length === 0 ? (
-        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] py-10 text-center text-sm text-muted-foreground">
-          No agents registered yet.
-        </div>
-      ) : (
-        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
-          {/* Table header */}
-          <div className="flex items-center justify-between px-5 py-3 text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider">
-            <span>Agent</span>
-            <span>Permissions</span>
+      {/* Master-detail split */}
+      {agents.length > 0 && (
+        <div style={{ display: 'flex', flex: 1, overflow: 'hidden', margin: '0 16px 16px' }} className="rounded-lg bg-card shadow-[0_1px_6px_rgba(0,0,0,0.06)]">
+          {/* Left: Agent list */}
+          <div style={{ width: '260px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
+            {agents.map(agent => {
+              const isSelected = agent.id === selectedAgent
+              const calls = agentCounts[agent.id] || 0
+              return (
+                <div
+                  key={agent.id}
+                  onClick={() => setSelectedAgent(agent.id)}
+                  className={cn(
+                    "px-4 py-3 cursor-pointer transition-colors border-b border-border",
+                    isSelected ? "bg-muted/50" : "hover:bg-muted/30"
+                  )}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={cn("text-sm truncate font-mono", isSelected ? "font-semibold text-foreground" : "text-foreground")}>
+                      {agent.id}
+                    </span>
+                    {sourceBadge(agent.source)}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <span>{archetypeLabels[agent.archetype || 'autonomous']?.split(' —')[0] || 'Autonomous'}</span>
+                    {calls > 0 && <span>· {calls} calls</span>}
+                  </div>
+                </div>
+              )
+            })}
           </div>
 
-          {/* Agent rows */}
-          {agents.map(agent => (
-            <AgentRow
-              key={agent.id}
-              agent={agent}
-              isExpanded={expanded.has(agent.id)}
-              onToggle={() => toggleExpand(agent.id)}
-              onDelete={() => handleDelete(agent.id)}
-              onRotateToken={() => handleRotateToken(agent.id)}
-              onServerToggle={(server, enabled) => handleServerToggle(agent, server, enabled)}
-              servers={servers.map(s => s.name)}
-              tools={tools}
-              rules={rules}
-              callCount={agentCounts[agent.id] || 0}
-              entries={entries}
-              onUpdate={loadData}
-              hasAS={hasAS}
-              authIssuer={authIssuer}
-            />
-          ))}
+          {/* Right: Detail panel */}
+          <div style={{ flex: 1, overflow: 'auto' }}>
+            {selected ? (
+              <AgentDetail
+                agent={selected}
+                rules={rules}
+                servers={servers.map(s => s.name)}
+                tools={tools}
+                entries={entries}
+                callCount={agentCounts[selected.id] || 0}
+                hasAS={hasAS}
+                authIssuer={authIssuer}
+                onDelete={() => handleDelete(selected.id)}
+                onRotateToken={() => handleRotateToken(selected.id)}
+                onServerToggle={(server, enabled) => handleServerToggle(selected, server, enabled)}
+                onUpdate={loadData}
+              />
+            ) : (
+              <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
+                Select an agent to view details
+              </div>
+            )}
+          </div>
         </div>
       )}
+
       {confirmModal}
     </div>
   )
 }
 
-function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServerToggle, onUpdate, servers, tools, rules, callCount, entries, hasAS, authIssuer }: {
+/* ═══════════════════════════════════════════════════════════════
+   Agent Detail Panel (right side)
+   ═══════════════════════════════════════════════════════════════ */
+
+function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, authIssuer, onDelete, onRotateToken, onServerToggle, onUpdate }: {
   agent: AgentConfig
-  isExpanded: boolean
-  onToggle: () => void
+  rules: RuleEntry[]
+  servers: string[]
+  tools: ToolProfile[]
+  entries: import('@/lib/types').Entry[]
+  callCount: number
+  hasAS: boolean
+  authIssuer: string
   onDelete: () => void
   onRotateToken: () => void
   onServerToggle: (server: string, enabled: boolean) => void
   onUpdate: () => void
-  servers: string[]
-  tools: ToolProfile[]
-  rules: RuleEntry[]
-  callCount: number
-  entries: import('@/lib/types').Entry[]
-  hasAS: boolean
-  authIssuer: string
 }) {
-  const [hovered, setHovered] = useState(false)
   const [toolPopup, setToolPopup] = useState<{ name: string; pos: { x: number; y: number } } | null>(null)
   const [editing, setEditing] = useState(false)
   const [editArchetype, setEditArchetype] = useState(agent.archetype || 'autonomous')
   const [editSaving, setEditSaving] = useState(false)
   const archetype = agent.archetype || 'autonomous'
+  const canDelete = agent.source !== 'config' && agent.source !== 'config.yaml'
 
-  // Compute last-seen per tool for stale indicator (7 days)
   const STALE_MS = 7 * 24 * 60 * 60 * 1000
   const toolLastSeen = useMemo(() => {
     const map: Record<string, number> = {}
@@ -420,19 +421,16 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
     }
     return map
   }, [entries, agent.id])
-  const canDelete = agent.source !== 'config' && agent.source !== 'config.yaml'
 
-  // Compute accessible servers
   const accessibleServers = useMemo(() => {
     if (!agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)) {
-      return servers // unrestricted = all
+      return servers
     }
     return servers.filter(s => (agent.allowedServers || []).includes(s))
   }, [agent, servers])
 
   const isUnrestricted = !agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)
 
-  // Effective permissions: tools grouped by server
   const effectivePerms = useMemo(() => {
     const result: { server: string; tools: { tool: ToolProfile; status: { color: string; icon: string; label: string } }[] }[] = []
     for (const serverName of accessibleServers) {
@@ -441,7 +439,6 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
         tool: t,
         status: toolStatus(t.name, agent.id, agent, rules),
       }))
-      // Sort: allowed first, then others
       const statusOrder: Record<string, number> = { allowed: 0, approval: 1, consent: 1, 'rate limited': 2, blocked: 3, hidden: 4 }
       perms.sort((a, b) => (statusOrder[a.status.label] ?? 5) - (statusOrder[b.status.label] ?? 5))
       if (perms.length > 0) result.push({ server: serverName, tools: perms })
@@ -449,21 +446,6 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
     return result
   }, [accessibleServers, tools, agent, rules])
 
-  // Stats: count by status
-  const stats = useMemo(() => {
-    let allowed = 0, blocked = 0, approval = 0, rateLimited = 0
-    for (const sp of effectivePerms) {
-      for (const t of sp.tools) {
-        if (t.status.label === 'allowed') allowed++
-        else if (t.status.label === 'blocked') blocked++
-        else if (t.status.label === 'approval' || t.status.label === 'consent') approval++
-        else if (t.status.label === 'rate limited') rateLimited++
-      }
-    }
-    return { allowed, blocked, approval, rateLimited }
-  }, [effectivePerms])
-
-  // Rules affecting this agent
   const affectingRules = useMemo(() => {
     return rules.filter(r => {
       const ra = r.agents || []
@@ -482,430 +464,264 @@ function AgentRow({ agent, isExpanded, onToggle, onDelete, onRotateToken, onServ
   }
 
   return (
-    <div
-      className="border-t border-border hover:bg-muted/30 transition-colors"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {/* Header */}
-      <div onClick={onToggle} className="flex items-center justify-between px-5 py-3.5 cursor-pointer gap-2">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <span style={{
-            fontSize: '13px', fontWeight: 400, color: 'var(--text)', fontFamily: MONO,
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          }}>
-            {agent.id}
-          </span>
-          {sourceBadge(agent.source)}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          {/* Stats chips */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-            {stats.allowed > 0 && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--green)', display: 'inline-block' }} />
-                <span style={{ color: 'var(--green)', fontFamily: MONO }}>{stats.allowed}</span>
-                <span>tools</span>
-              </span>
-            )}
-            {stats.blocked > 0 && (
-              <>
-                <span style={{ color: 'var(--border)' }}>·</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--red)', display: 'inline-block' }} />
-                  <span style={{ color: 'var(--red)', fontFamily: MONO }}>{stats.blocked}</span>
-                  <span>blocked</span>
-                </span>
-              </>
-            )}
-            {stats.approval > 0 && (
-              <>
-                <span style={{ color: 'var(--border)' }}>·</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--purple)', display: 'inline-block' }} />
-                  <span style={{ color: 'var(--purple)', fontFamily: MONO }}>{stats.approval}</span>
-                  <span>approval</span>
-                </span>
-              </>
-            )}
-            {stats.rateLimited > 0 && (
-              <>
-                <span style={{ color: 'var(--border)' }}>·</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--amber)', display: 'inline-block' }} />
-                  <span style={{ color: 'var(--amber)', fontFamily: MONO }}>{stats.rateLimited}</span>
-                  <span>rate-limited</span>
-                </span>
-              </>
-            )}
-            <span style={{ color: 'var(--border)' }}>·</span>
-            <span style={{ fontFamily: MONO }}>{callCount} calls</span>
+    <div className="p-5">
+      {/* Agent header */}
+      <div className="flex items-start justify-between mb-5">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <h3 className="text-base font-semibold text-foreground font-mono">{agent.id}</h3>
+            {sourceBadge(agent.source)}
           </div>
-          {hovered && canDelete && (
-            <button onClick={e => { e.stopPropagation(); onDelete() }} style={{
-              padding: '3px 10px', borderRadius: 'var(--radius)', fontSize: '11px',
-              background: 'color-mix(in srgb, var(--red) 10%, transparent)',
-              color: 'var(--red)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
-              cursor: 'pointer', fontWeight: 500,
-            }}>
-              delete
-            </button>
+          <div className="text-xs text-muted-foreground">{callCount} calls</div>
+        </div>
+        <div className="flex items-center gap-2">
+          {canDelete && (
+            <Button variant="destructive" size="sm" onClick={onDelete}>Delete</Button>
           )}
-          <span style={{
-            fontSize: '10px', color: 'var(--muted)',
-            transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-            transition: 'transform 0.15s', display: 'inline-block',
-          }}>
-            ▼
-          </span>
         </div>
       </div>
 
-      {/* Expanded */}
-      {isExpanded && (
-        <div className="px-5 pb-5 space-y-3">
-          {/* Archetype+Product & Auth — two columns */}
-          <div style={{
-            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px',
-            alignItems: 'start',
-          }}>
-            <div>
-              <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
-                Archetype
-              </div>
-              {editing ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <select value={editArchetype} onChange={e => setEditArchetype(e.target.value)}
-                    style={{ fontSize: '12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)', padding: '3px 6px' }}>
-                    <option value="autonomous">Autonomous</option>
-                    <option value="user_embedded">User-embedded</option>
-                    <option value="delegated">Delegated</option>
-                  </select>
-                  <button disabled={editSaving} onClick={async e => {
-                    e.stopPropagation()
-                    setEditSaving(true)
-                    try {
-                      await updateAgent(agent.id, { archetype: editArchetype })
-                      onUpdate()
-                      setEditing(false)
-                    } catch { /* ignore */ }
-                    setEditSaving(false)
-                  }} style={{ fontSize: '11px', padding: '2px 10px', borderRadius: '4px', border: 'none', background: 'var(--accent)', color: '#fff', cursor: 'pointer' }}>
-                    {editSaving ? '...' : 'Save'}
-                  </button>
-                  <button onClick={() => setEditing(false)} style={{ fontSize: '11px', color: 'var(--muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <div style={{ fontSize: '12px', color: 'var(--text)' }}>
-                  {archetypeLabels[archetype] || archetype}
-                  {' '}
-                  <button onClick={e => { e.stopPropagation(); setEditing(true); setEditArchetype(agent.archetype || 'autonomous') }}
-                    style={{ fontSize: '10px', color: 'var(--muted)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
-                    title="Edit archetype">
-                    ✎
-                  </button>
-                </div>
-              )}
-              {/* Product (inline editable) — in left column under Archetype */}
-              <div style={{ marginTop: '10px' }}>
-                <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
-                  Product
-                </div>
-                <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
-              </div>
+      {/* Archetype + Auth — two columns */}
+      <div className="grid grid-cols-2 gap-4 mb-5">
+        <div>
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-1">Archetype</div>
+          {editing ? (
+            <div className="flex items-center gap-2">
+              <Select value={editArchetype} onValueChange={v => setEditArchetype(v)}>
+                <SelectTrigger className="h-7 text-xs w-[160px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="autonomous">Autonomous</SelectItem>
+                  <SelectItem value="user_embedded">User-embedded</SelectItem>
+                  <SelectItem value="delegated">Delegated</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={editSaving} onClick={async () => {
+                setEditSaving(true)
+                try {
+                  await updateAgent(agent.id, { archetype: editArchetype })
+                  onUpdate()
+                  setEditing(false)
+                } catch { /* ignore */ }
+                setEditSaving(false)
+              }}>
+                {editSaving ? '...' : 'Save'}
+              </Button>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditing(false)}>Cancel</Button>
             </div>
-            <div>
-              <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '4px' }}>
-                Authentication
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--text)' }}>
-                {/* State 1: Has bearer token (token auth active) */}
-                {agent.hasToken ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{
-                        fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
-                        background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)',
-                      }}>Token</span>
-                      <span>Bearer token</span>
-                      <span style={{ fontFamily: MONO, color: 'var(--muted)', letterSpacing: '2px' }}>••••••</span>
-                      <span style={{ fontSize: '11px', color: 'var(--muted)' }}>(hashed)</span>
-                      <button onClick={e => { e.stopPropagation(); onRotateToken() }} style={{
-                        fontSize: '11px', color: 'var(--muted)', background: 'transparent',
-                        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                        padding: '2px 8px', cursor: 'pointer',
-                      }}>
-                        ↻ Rotate
-                      </button>
-                    </span>
-                    {hasAS && (
-                      <button onClick={async e => {
+          ) : (
+            <div className="flex items-center gap-1.5 text-sm text-foreground">
+              <span>{archetypeLabels[archetype] || archetype}</span>
+              <button onClick={() => { setEditing(true); setEditArchetype(agent.archetype || 'autonomous') }}
+                className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit archetype">
+                <Pencil size={12} />
+              </button>
+            </div>
+          )}
+          <div className="mt-3">
+            <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-1">Product</div>
+            <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-1">Authentication</div>
+          <AuthSection agent={agent} hasAS={hasAS} authIssuer={authIssuer} onRotateToken={onRotateToken} onUpdate={onUpdate} />
+        </div>
+      </div>
+
+      {/* Server Access */}
+      <div className="mb-5">
+        <div className="flex items-center gap-2 mb-2">
+          <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Server Access</span>
+          {isUnrestricted && <span className="text-[11px] font-semibold text-success">(ALL)</span>}
+        </div>
+        <div className="flex flex-col gap-1.5">
+          {servers.map(serverName => {
+            const allowed = isUnrestricted || (agent.allowedServers || []).includes(serverName)
+            const serverToolCount = tools.filter(t => t.server === serverName).length
+            return (
+              <label key={serverName} className="flex items-center gap-2.5 text-sm cursor-pointer py-0.5">
+                <Switch
+                  checked={allowed}
+                  onCheckedChange={v => onServerToggle(serverName, v)}
+                />
+                <span className="font-mono text-sm">{serverName}</span>
+                <span className="text-xs text-muted-foreground">{serverToolCount} tools</span>
+              </label>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Effective Permissions */}
+      {effectivePerms.length > 0 && (
+        <div className="mb-5">
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+            Effective Permissions ({effectivePerms.reduce((n, g) => n + g.tools.length, 0)} tools)
+          </div>
+          {effectivePerms.map(group => (
+            <div key={group.server} className="mb-3">
+              <div className="text-xs text-primary font-medium mb-1.5">{group.server}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {group.tools.map(({ tool, status }) => {
+                  const clsLabel = classLabels[tool.classification] || tool.classification || 'READ'
+                  const clsClr = classColor(tool.classification)
+                  const chipBg = status.label === 'allowed' ? 'var(--bg)' : `color-mix(in srgb, ${status.color} 8%, var(--bg))`
+                  const lastSeen = toolLastSeen[tool.name]
+                  const isStale = status.label === 'allowed' && (!lastSeen || (Date.now() - lastSeen) > STALE_MS)
+                  return (
+                    <span key={tool.name}
+                      onClick={e => {
                         e.stopPropagation()
-                        try {
-                          await updateAgent(agent.id, { authMethod: 'jwt' } as any)
-                          onUpdate()
-                        } catch { /* ignore */ }
-                      }} style={{
-                        fontSize: '11px', color: 'var(--accent)', background: 'transparent',
-                        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                        padding: '2px 8px', cursor: 'pointer', alignSelf: 'flex-start',
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                        setToolPopup({ name: tool.name, pos: { x: rect.left, y: rect.bottom + 4 } })
+                      }}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: '4px',
+                        padding: '3px 7px', borderRadius: '4px', fontSize: '12px',
+                        background: chipBg, border: '1px solid var(--border)',
+                        fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
+                        position: 'relative',
                       }}>
-                        Switch to JWT
-                      </button>
-                    )}
-                  </div>
-
-                /* State 2: JWT auth method set (no token, identity from AS) */
-                ) : agent.authMethod === 'jwt' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {isStale && (
+                        <span title="No calls in 7 days" style={{
+                          position: 'absolute', top: '-2px', right: '-2px',
+                          width: '5px', height: '5px', borderRadius: '50%', background: 'var(--amber)',
+                        }} />
+                      )}
+                      <span style={{ color: status.color, fontSize: '13px', fontWeight: 600, lineHeight: 1 }}>{status.icon}</span>
+                      {tool.name}
                       <span style={{
-                        fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
-                        background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)',
-                      }}>JWT</span>
-                      External AS — identity from JWT <code style={{ fontFamily: MONO, fontSize: '11px' }}>sub</code> claim
-                    </span>
-                    <div style={{
-                      fontSize: '11px', color: 'var(--muted)', padding: '6px 10px',
-                      background: 'var(--bg)', borderRadius: 'var(--radius)', border: '1px solid var(--border)',
-                    }}>
-                      <div>Issuer: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{authIssuer}</span></div>
-                      <div>JWT <code style={{ fontFamily: MONO }}>sub</code> must be: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{agent.id}</span></div>
-                    </div>
-                    <button onClick={async e => {
-                      e.stopPropagation()
-                      try {
-                        await updateAgent(agent.id, { authMethod: 'token' } as any)
-                        onRotateToken()
-                      } catch { /* ignore */ }
-                    }} style={{
-                      fontSize: '11px', color: 'var(--muted)', background: 'transparent',
-                      border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                      padding: '2px 8px', cursor: 'pointer', alignSelf: 'flex-start',
-                    }}>
-                      Switch to token
-                    </button>
-                  </div>
-
-                /* State 3: Auto-discovered or no auth — show all options */
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{
-                        fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
-                        background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)',
-                      }}>MCP</span>
-                      Identified via MCP client info
-                      {!agent.authRiskAccepted && (
-                        <span title="This agent connects without authentication" style={{
-                          fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '3px',
-                          background: 'color-mix(in srgb, var(--amber) 12%, transparent)', color: 'var(--amber)',
-                        }}>No Auth</span>
+                        fontSize: '9px', fontWeight: 700, padding: '1px 4px', borderRadius: '2px',
+                        background: `color-mix(in srgb, ${clsClr} 15%, transparent)`, color: clsClr,
+                      }}>{clsLabel}</span>
+                      {(agent.acknowledgedTools || []).includes(tool.name) && (
+                        <span style={{
+                          fontSize: '9px', padding: '1px 4px', borderRadius: '2px',
+                          background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 600,
+                        }}>ack</span>
                       )}
                     </span>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                      <button onClick={e => { e.stopPropagation(); onRotateToken() }} style={{
-                        fontSize: '11px', color: 'var(--accent)', background: 'transparent',
-                        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                        padding: '2px 8px', cursor: 'pointer',
-                      }}>
-                        Generate token
-                      </button>
-                      {hasAS && (
-                        <button onClick={async e => {
-                          e.stopPropagation()
-                          try {
-                            await updateAgent(agent.id, { authMethod: 'jwt' } as any)
-                            onUpdate()
-                          } catch { /* ignore */ }
-                        }} style={{
-                          fontSize: '11px', color: 'var(--accent)', background: 'transparent',
-                          border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                          padding: '2px 8px', cursor: 'pointer',
-                        }}>
-                          Use JWT
-                        </button>
-                      )}
-                      {!agent.authRiskAccepted && (
-                        <button onClick={async e => {
-                          e.stopPropagation()
-                          try {
-                            await updateAgent(agent.id, { authRiskAccepted: true } as any)
-                            onUpdate()
-                          } catch { /* ignore */ }
-                        }} style={{
-                          fontSize: '11px', color: 'var(--muted)', background: 'transparent',
-                          border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-                          padding: '2px 8px', cursor: 'pointer',
-                        }}>
-                          Accept risk
-                        </button>
-                      )}
-                    </span>
-                    {hasAS && !agent.authRiskAccepted && (
-                      <div style={{
-                        fontSize: '11px', color: 'var(--muted)', padding: '6px 10px',
-                        background: 'var(--bg)', borderRadius: 'var(--radius)', border: '1px solid var(--border)',
-                      }}>
-                        <div>AS: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{authIssuer}</span></div>
-                        <div>JWT <code style={{ fontFamily: MONO }}>sub</code> for this agent: <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{agent.id}</span></div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                  )
+                })}
               </div>
             </div>
+          ))}
+        </div>
+      )}
+
+      {/* Tool access popup */}
+      {toolPopup && (
+        <ToolAccessPopup
+          toolName={toolPopup.name}
+          agentId={agent.id}
+          agent={agent}
+          rules={rules}
+          position={toolPopup.pos}
+          onClose={() => setToolPopup(null)}
+          onUpdate={onUpdate}
+        />
+      )}
+
+      {/* Rules Affecting This Agent */}
+      {affectingRules.length > 0 && (
+        <div>
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+            Rules Affecting This Agent ({affectingRules.length})
           </div>
-
-          {/* Server Access */}
-          <div style={{ marginBottom: '14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Server Access
-              </span>
-              {isUnrestricted && (
-                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--green)' }}>(ALL)</span>
-              )}
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {servers.map(serverName => {
-                const allowed = isUnrestricted || (agent.allowedServers || []).includes(serverName)
-                const serverToolCount = tools.filter(t => t.server === serverName).length
-                return (
-                  <label key={serverName} style={{
-                    display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px',
-                    color: 'var(--text)', cursor: 'pointer', padding: '2px 0',
-                  }}>
-                    {/* Toggle switch style */}
-                    <div style={{
-                      width: '34px', height: '18px', borderRadius: '9px', position: 'relative',
-                      background: allowed ? 'var(--green)' : 'var(--border)', transition: 'background 0.2s',
-                      flexShrink: 0, cursor: 'pointer',
-                    }}
-                      onClick={e => { e.preventDefault(); onServerToggle(serverName, !allowed) }}
-                    >
-                      <div style={{
-                        width: '14px', height: '14px', borderRadius: '50%', background: '#fff',
-                        position: 'absolute', top: '2px',
-                        left: allowed ? '18px' : '2px', transition: 'left 0.2s',
-                      }} />
-                    </div>
-                    <span style={{ fontFamily: MONO, fontWeight: 400 }}>{serverName}</span>
-                    <span style={{ color: 'var(--muted)', fontSize: '12px' }}>{serverToolCount} tools</span>
-                  </label>
-                )
-              })}
-            </div>
+          <div className="flex flex-col gap-1">
+            {affectingRules.map((r, i) => (
+              <div key={i} className="flex items-center gap-2 text-xs">
+                <span className="font-mono text-foreground">{r.tool}</span>
+                <span style={{
+                  padding: '1px 6px', borderRadius: '3px', fontSize: '10px', fontWeight: 600,
+                  background: `color-mix(in srgb, ${actionColor(r.action)} 15%, transparent)`,
+                  color: actionColor(r.action),
+                }}>{r.action.replace('require_', '')}</span>
+              </div>
+            ))}
           </div>
-
-          {/* Effective Permissions */}
-          {effectivePerms.length > 0 && (
-            <div style={{ marginBottom: '14px' }}>
-              <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '6px' }}>
-                Effective Permissions ({effectivePerms.reduce((n, g) => n + g.tools.length, 0)} tools)
-              </div>
-              {effectivePerms.map(group => (
-                <div key={group.server} style={{ marginBottom: '8px' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--accent)', fontWeight: 500, marginBottom: '4px' }}>
-                    {group.server}
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                    {group.tools.map(({ tool, status }) => {
-                      const clsLabel = classLabels[tool.classification] || tool.classification || 'READ'
-                      const clsClr = classColor(tool.classification)
-                      const chipBg = status.label === 'allowed' ? 'var(--bg)'
-                        : `color-mix(in srgb, ${status.color} 8%, var(--bg))`
-                      const lastSeen = toolLastSeen[tool.name]
-                      const isStale = status.label === 'allowed' && (!lastSeen || (Date.now() - lastSeen) > STALE_MS)
-                      return (
-                        <span key={tool.name}
-                          onClick={e => {
-                            e.stopPropagation()
-                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                            setToolPopup({ name: tool.name, pos: { x: rect.left, y: rect.bottom + 4 } })
-                          }}
-                          style={{
-                            display: 'inline-flex', alignItems: 'center', gap: '4px',
-                            padding: '3px 7px', borderRadius: '4px', fontSize: '12px',
-                            background: chipBg, border: '1px solid var(--border)',
-                            fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
-                            position: 'relative',
-                          }}>
-                          {isStale && (
-                            <span title="No calls in 7 days" style={{
-                              position: 'absolute', top: '-2px', right: '-2px',
-                              width: '5px', height: '5px', borderRadius: '50%',
-                              background: 'var(--amber)',
-                            }} />
-                          )}
-                          <span style={{ color: status.color, fontSize: '13px', fontWeight: 600, lineHeight: 1 }}>{status.icon}</span>
-                          {tool.name}
-                          <span style={{
-                            fontSize: '9px', fontWeight: 700, padding: '1px 4px', borderRadius: '2px',
-                            background: `color-mix(in srgb, ${clsClr} 15%, transparent)`, color: clsClr,
-                          }}>
-                            {clsLabel}
-                          </span>
-                          {(agent.acknowledgedTools || []).includes(tool.name) && (
-                            <span style={{
-                              fontSize: '9px', padding: '1px 4px', borderRadius: '2px',
-                              background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 600,
-                            }}>
-                              ack
-                            </span>
-                          )}
-                        </span>
-                      )
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Rules Affecting This Agent */}
-          {affectingRules.length > 0 && (
-            <div>
-              <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '6px' }}>
-                Rules Affecting This Agent ({affectingRules.length})
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                {affectingRules.map((r, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-                    <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{r.tool}</span>
-                    <span style={{
-                      padding: '1px 6px', borderRadius: '3px', fontSize: '10px', fontWeight: 600,
-                      background: `color-mix(in srgb, ${actionColor(r.action)} 15%, transparent)`,
-                      color: actionColor(r.action),
-                    }}>
-                      {r.action.replace('require_', '')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Tool access popup */}
-          {toolPopup && (
-            <ToolAccessPopup
-              toolName={toolPopup.name}
-              agentId={agent.id}
-              agent={agent}
-              rules={rules}
-              position={toolPopup.pos}
-              onClose={() => setToolPopup(null)}
-              onUpdate={onUpdate}
-            />
-          )}
         </div>
       )}
     </div>
   )
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Auth Section (extracted for clarity)
+   ═══════════════════════════════════════════════════════════════ */
+
+function AuthSection({ agent, hasAS, authIssuer, onRotateToken, onUpdate }: {
+  agent: AgentConfig; hasAS: boolean; authIssuer: string
+  onRotateToken: () => void; onUpdate: () => void
+}) {
+  if (agent.hasToken) {
+    return (
+      <div className="flex flex-col gap-1.5 text-sm">
+        <span className="flex items-center gap-2">
+          <Badge variant="success" className="text-[10px] px-1.5 py-0">Token</Badge>
+          <span>Bearer token</span>
+          <span className="font-mono text-muted-foreground tracking-widest">••••••</span>
+          <span className="text-[11px] text-muted-foreground">(hashed)</span>
+        </span>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={onRotateToken}>↻ Rotate</Button>
+          {hasAS && (
+            <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={async () => {
+              try { await updateAgent(agent.id, { authMethod: 'jwt' } as any); onUpdate() } catch { /* ignore */ }
+            }}>Switch to JWT</Button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  if (agent.authMethod === 'jwt') {
+    return (
+      <div className="flex flex-col gap-1.5 text-sm">
+        <span className="flex items-center gap-2">
+          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">JWT</Badge>
+          <span>External AS</span>
+        </span>
+        <div className="text-[11px] text-muted-foreground p-2 rounded bg-muted/50 border border-border">
+          <div>Issuer: <span className="font-mono text-foreground">{authIssuer}</span></div>
+          <div>JWT <code className="font-mono">sub</code> must be: <span className="font-mono text-foreground">{agent.id}</span></div>
+        </div>
+        <Button variant="outline" size="sm" className="h-6 px-2 text-[11px] self-start" onClick={async () => {
+          try { await updateAgent(agent.id, { authMethod: 'token' } as any); onRotateToken() } catch { /* ignore */ }
+        }}>Switch to token</Button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      <span className="flex items-center gap-2">
+        <Badge variant="secondary" className="text-[10px] px-1.5 py-0">MCP</Badge>
+        <span>Identified via client info</span>
+        {!agent.authRiskAccepted && (
+          <Badge variant="warning" className="text-[10px] px-1.5 py-0">No Auth</Badge>
+        )}
+      </span>
+      <div className="flex gap-2 flex-wrap">
+        <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={onRotateToken}>Generate token</Button>
+        {hasAS && (
+          <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={async () => {
+            try { await updateAgent(agent.id, { authMethod: 'jwt' } as any); onUpdate() } catch { /* ignore */ }
+          }}>Use JWT</Button>
+        )}
+        {!agent.authRiskAccepted && (
+          <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={async () => {
+            try { await updateAgent(agent.id, { authRiskAccepted: true } as any); onUpdate() } catch { /* ignore */ }
+          }}>Accept risk</Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Tool Access Popup
+   ═══════════════════════════════════════════════════════════════ */
 
 function ToolAccessPopup({ toolName, agentId, agent, rules, position, onClose, onUpdate }: {
   toolName: string; agentId: string; agent: AgentConfig; rules: RuleEntry[]
@@ -937,45 +753,44 @@ function ToolAccessPopup({ toolName, agentId, agent, rules, position, onClose, o
 
   return (
     <>
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />
-      <div style={{
-        position: 'fixed',
+      <div onClick={onClose} className="fixed inset-0 z-[999]" />
+      <div className="fixed z-[1000] w-[280px] rounded-lg bg-popover text-popover-foreground shadow-[0_8px_30px_rgba(0,0,0,0.12)] overflow-hidden" style={{
         left: Math.min(position.x, window.innerWidth - 300),
         top: Math.min(position.y, window.innerHeight - 200),
-        zIndex: 1000, width: '280px',
-        background: 'var(--surface)', border: '1px solid var(--border)',
-        borderRadius: 'var(--radius)', boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
-        overflow: 'hidden',
       }}>
-        <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: '13px', color: 'var(--text)' }}>
-          Set access for <strong style={{ fontFamily: "'JetBrains Mono', monospace" }}>{toolName}</strong>:
+        {/* Header: compact, single block */}
+        <div className="px-3.5 py-2.5">
+          <span className="text-[13px] text-foreground">
+            Set access for <strong className="font-mono">{toolName}</strong>
+          </span>
         </div>
-        {options.map(opt => {
-          const isActive = status.label === opt.value
-          return (
-            <div key={opt.value}
-              onClick={() => handleSelect(opt.value)}
-              style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '8px 14px', cursor: 'pointer',
-                background: isActive ? `color-mix(in srgb, ${opt.color} 8%, transparent)` : 'transparent',
-                borderBottom: '1px solid var(--border)',
-              }}
-              onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = 'var(--surface-hover)' }}
-              onMouseLeave={e => { if (!isActive) e.currentTarget.style.background = 'transparent' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ color: opt.color, fontSize: '14px', fontWeight: 600 }}>{opt.icon}</span>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: opt.color }}>{opt.label}</span>
+        {/* Options: tight rows */}
+        <div className="border-t border-border/50 py-0.5">
+          {options.map(opt => {
+            const isActive = status.label === opt.value
+            return (
+              <div key={opt.value}
+                onClick={() => handleSelect(opt.value)}
+                className="flex items-center justify-between px-3.5 py-2 cursor-pointer hover:bg-accent/50 transition-colors"
+                style={{ background: isActive ? `color-mix(in srgb, ${opt.color} 8%, transparent)` : undefined }}
+              >
+                <div className="flex items-center gap-2">
+                  <span style={{ color: opt.color, fontSize: '13px', fontWeight: 600 }}>{opt.icon}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 500, color: opt.color }}>{opt.label}</span>
+                </div>
+                <span className="text-[11px] text-muted-foreground">{opt.desc}</span>
               </div>
-              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>{opt.desc}</span>
-            </div>
-          )
-        })}
+            )
+          })}
+        </div>
       </div>
     </>
   )
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Inline Edit Product
+   ═══════════════════════════════════════════════════════════════ */
 
 function InlineEditProduct({ agentId, value, onSaved }: { agentId: string; value: string; onSaved: () => void }) {
   const [editing, setEditing] = useState(false)
@@ -995,34 +810,25 @@ function InlineEditProduct({ agentId, value, onSaved }: { agentId: string; value
 
   if (editing) {
     return (
-      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-        <input
-          autoFocus
-          value={draft}
+      <div className="flex gap-1.5 items-center">
+        <Input
+          autoFocus value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }}
-          onBlur={save}
-          placeholder="e.g., Analytics"
-          disabled={saving}
-          style={{
-            fontSize: '12px', padding: '3px 8px', background: 'var(--bg)',
-            border: '1px solid var(--accent)', borderRadius: 'var(--radius)',
-            color: 'var(--text)', outline: 'none', width: '160px',
-            fontFamily: "'JetBrains Mono', monospace",
-          }}
+          onBlur={save} placeholder="e.g., Analytics" disabled={saving}
+          className="h-7 text-xs font-mono w-40"
         />
       </div>
     )
   }
 
   return (
-    <div
-      onClick={() => { setDraft(value); setEditing(true) }}
-      style={{ fontSize: '12px', color: value ? 'var(--text)' : 'var(--muted)', cursor: 'pointer' }}
-      title="Click to edit"
-    >
-      {value || 'Not assigned'}{' '}
-      <span style={{ fontSize: '10px', color: 'var(--muted)' }}>✎</span>
+    <div className="flex items-center gap-1.5 text-sm cursor-pointer" onClick={() => { setDraft(value); setEditing(true) }}
+      style={{ color: value ? 'var(--text)' : 'var(--muted)' }} title="Click to edit">
+      <span>{value || 'Not assigned'}</span>
+      <span className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors">
+        <Pencil size={12} />
+      </span>
     </div>
   )
 }

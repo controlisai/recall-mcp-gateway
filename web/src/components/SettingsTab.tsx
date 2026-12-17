@@ -169,7 +169,7 @@ export function SettingsTab() {
   }
 
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-4 space-y-4">
       <PageHeader
         title="Settings"
         icon={<Settings className="w-5 h-5 text-primary" />}

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
+import { PageStatsStrip } from './PageStatsStrip'
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar'
 import { ActivityPage } from '@/components/ActivityPage'
 import { InsightsPage } from '@/components/InsightsPage'
@@ -10,6 +11,7 @@ import { RulesEditor } from '@/components/RulesEditor'
 import { SettingsTab } from '@/components/SettingsTab'
 import { DocsTab } from '@/components/DocsTab'
 import { ModelsPlaceholder } from '@/components/ModelsPlaceholder'
+import { usePageStats } from '@/hooks/use-page-stats'
 import type { PageId } from '@/lib/types'
 
 const sidebarStyle = {
@@ -35,13 +37,13 @@ function PageContent({ page }: { page: PageId }) {
       return <InsightsPage />
     case 'servers':
       return (
-        <div style={{ height: '100%', overflow: 'auto' }}>
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
           <ServersList />
         </div>
       )
     case 'agents':
       return (
-        <div style={{ height: '100%', overflow: 'auto' }}>
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
           <AgentsList />
         </div>
       )
@@ -60,6 +62,7 @@ function PageContent({ page }: { page: PageId }) {
 
 export function Layout() {
   const [page, setPage] = useState<PageId>(getHashPage)
+  const pageStats = usePageStats(page)
 
   useEffect(() => {
     const onHash = () => setPage(getHashPage())
@@ -78,6 +81,7 @@ export function Layout() {
         <Sidebar page={page} onPageChange={onPageChange} />
         <SidebarInset className="flex flex-col flex-1 overflow-hidden border-l border-border">
           <TopBar />
+          {pageStats && <PageStatsStrip stats={pageStats} />}
           <main className="flex-1 overflow-auto p-0 bg-background">
             <PageContent page={page} />
           </main>

@@ -21,7 +21,7 @@ interface SectionCardProps {
  */
 export function SectionCard({ title, icon, trailing, accentColor, accentProgress, children, className }: SectionCardProps) {
   return (
-    <div className={cn("rounded-lg border border-border bg-card", className)}>
+    <div className={cn("rounded-lg bg-card shadow-[0_1px_6px_rgba(0,0,0,0.06)]", className)}>
       {/* Accent progress bar */}
       {accentColor && (
         <div className="w-full h-1 rounded-t-lg overflow-hidden" style={{ background: 'var(--border)' }}>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { RefreshCw, Download, Lightbulb, ShieldCheck } from 'lucide-react'
+import { Download, Lightbulb, ShieldCheck } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import {
   fetchRecommendations,
@@ -39,7 +39,6 @@ export function InsightsPage() {
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [recFilter, setRecFilter] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
 
   const loadData = useCallback(async () => {
     try {
@@ -104,37 +103,11 @@ export function InsightsPage() {
 
   const appliedCount = recs.filter(r => r.status !== 'active' && r.status !== 'dismissed').length
 
-  const score = compliance?.score ?? 0
-  const band = compliance?.band || ''
-
   const categories = ['Security', 'Compliance', 'Performance', 'Other']
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Stats strip */}
-      <div className="flex items-center gap-6 px-6 py-2.5 border-b border-border shrink-0 text-xs bg-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ color: 'var(--muted)', textTransform: 'uppercase', fontSize: '10px', fontWeight: 600, letterSpacing: '0.05em' }}>Score</span>
-          <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: '14px', color: score > 800 ? 'var(--green)' : score > 500 ? 'var(--amber)' : 'var(--red)' }}>{score}</span>
-          <span style={{ color: 'var(--muted)', fontSize: '11px' }}>/ 1000</span>
-          {band && <span style={{ fontSize: '10px', fontWeight: 600, color: score > 800 ? 'var(--green)' : score > 500 ? 'var(--amber)' : 'var(--red)', letterSpacing: '0.03em' }}>{band.replace('_', ' ')}</span>}
-        </div>
-        <div style={{ width: '1px', height: '16px', background: 'var(--border)' }} />
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ color: 'var(--muted)', textTransform: 'uppercase', fontSize: '10px', fontWeight: 600, letterSpacing: '0.05em' }}>Recommendations</span>
-          <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: '14px', color: activeRecs.length > 0 ? 'var(--accent)' : 'var(--muted)' }}>{activeRecs.length}</span>
-          {dismissedCount > 0 && <span style={{ color: 'var(--muted)', fontSize: '11px' }}>{dismissedCount} dismissed</span>}
-        </div>
-        <div style={{ marginLeft: 'auto' }}>
-          <button onClick={() => { setLoading(true); loadData().finally(() => setLoading(false)) }} disabled={loading} style={{
-            fontSize: '11px', padding: '4px 10px', borderRadius: 'var(--radius)',
-            background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
-          }}>
-            <RefreshCw size={12} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Refresh
-          </button>
-        </div>
-      </div>
+      {/* Stats moved to PageStatsStrip in Layout */}
 
       {/* Two-column content */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>

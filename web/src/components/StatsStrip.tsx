@@ -1,37 +1,10 @@
+import { Server, Wrench, Bot, BarChart3, Zap, Clock, Ban, AlertTriangle } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useStatsStore } from '@/stores/stats-store'
 import { useFeedStore } from '@/stores/feed-store'
+import { StatsStripContainer, StatChip, StatsStripDivider } from '@/components/layout/StatsStripLayout'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
-
-function Stat({ label, value, danger, suffix, tooltip, small }: { label: string; value: string | number; danger?: boolean; suffix?: string; tooltip?: string; small?: boolean }) {
-  return (
-    <div style={{
-      flex: 1, padding: '10px 18px', borderRight: '1px solid var(--border)',
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
-    }}>
-      <div>
-        <div style={{
-          fontSize: '12px', color: 'var(--muted)', textTransform: 'uppercase' as const,
-          letterSpacing: '0.06em', fontWeight: 600,
-        }}>
-          {label}
-        </div>
-        {tooltip && <div style={{ fontSize: '12px', color: 'var(--muted)', opacity: 0.5, marginTop: '2px', lineHeight: 1.2 }}>{tooltip}</div>}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '3px' }}>
-        <div style={{
-          fontSize: small ? '14px' : '22px', fontWeight: small ? 600 : 700, letterSpacing: '-0.03em',
-          fontVariantNumeric: 'tabular-nums', fontFamily: MONO,
-          color: danger ? 'var(--red)' : 'var(--text)',
-        }}>
-          {value}
-        </div>
-        {suffix && <div style={{ fontSize: '12px', color: 'var(--muted)', fontWeight: 400 }}>{suffix}</div>}
-      </div>
-    </div>
-  )
-}
 
 /** Period label for display in headers (e.g. "Last 24h"). */
 export function periodLabel(period: string): string {
@@ -49,7 +22,6 @@ export function StatsStrip() {
   const avgLatency = useStatsStore((s) => s.avgLatencyMs)
   const loading = useStatsStore((s) => s.loading)
 
-  // Calls/min still from live feed (real-time metric)
   const entries = useFeedStore((s) => s.entries)
   const now = Date.now()
   const callsPerMin = entries.filter((e) => now - new Date(e.timestamp).getTime() < 60000).length
@@ -60,49 +32,47 @@ export function StatsStrip() {
   const hasSignals = pii + credential + destructive > 0
   const roundedLatency = Math.round(avgLatency)
 
-  return (
-    <div style={{
-      display: 'flex', background: 'var(--bg)',
-      borderBottom: '1px solid var(--border)', flexShrink: 0, overflow: 'hidden',
-      alignItems: 'stretch',
-    }}>
-      <Stat label="Servers" value={servers.length} tooltip="Upstream MCP servers" />
-      <Stat label="Tools" value={loading ? '-' : uniqueTools} tooltip="Unique tools called" />
-      <Stat label="Agents" value={loading ? '-' : uniqueAgents} tooltip="Active agents observed" />
-      <Stat label="Total Calls" value={loading ? '-' : totalCalls} tooltip={`In last ${period}`} />
-      <Stat label="Calls / Min" value={callsPerMin} tooltip="Last 60 seconds" />
-      <Stat label="Avg Latency" value={totalCalls > 0 ? roundedLatency : '-'} suffix={totalCalls > 0 ? 'ms' : undefined} tooltip="Round-trip to upstream" />
-      <Stat label="Blocked" value={loading ? '-' : blockedCount} danger={blockedCount > 0} tooltip="Rules, rate limits, access" />
-      {hasSignals && (
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 18px',
-          flexWrap: 'wrap',
-        }}>
-          <div style={{
-            fontSize: '12px', color: 'var(--muted)', textTransform: 'uppercase' as const,
-            letterSpacing: '0.06em', fontWeight: 600, width: '100%',
-          }}>
-            Signals
-          </div>
-          {pii > 0 && <SignalChip label="PII" count={pii} color="var(--amber)" />}
-          {credential > 0 && <SignalChip label="Cred" count={credential} color="var(--red)" />}
-          {destructive > 0 && <SignalChip label="Destr" count={destructive} color="var(--amber)" />}
-        </div>
-      )}
+  const ic = "text-muted-foreground"
 
-      {/* Period indicator */}
-      <div style={{
-        display: 'flex', alignItems: 'center',
-        padding: '10px 14px', marginLeft: 'auto', flexShrink: 0,
-      }}>
-        <span style={{
-          fontSize: '11px', fontWeight: 500, fontFamily: MONO,
-          color: 'var(--muted)', letterSpacing: '0.02em',
-        }}>
+  return (
+    <StatsStripContainer
+      trailing={
+        <span style={{ fontSize: '11px', fontWeight: 500, fontFamily: MONO, color: 'var(--muted)', letterSpacing: '0.02em' }}>
           {period}
         </span>
-      </div>
-    </div>
+      }
+    >
+      <StatChip variant="detailed" item={{ icon: <Server size={14} className={ic} />, label: 'Servers', value: servers.length, description: 'Upstream MCP servers' }} />
+      <StatsStripDivider />
+      <StatChip variant="detailed" item={{ icon: <Wrench size={14} className={ic} />, label: 'Tools', value: loading ? '-' : uniqueTools, description: 'Unique tools called' }} />
+      <StatsStripDivider />
+      <StatChip variant="detailed" item={{ icon: <Bot size={14} className={ic} />, label: 'Agents', value: loading ? '-' : uniqueAgents, description: 'Active agents observed' }} />
+      <StatsStripDivider />
+      <StatChip variant="detailed" item={{ icon: <BarChart3 size={14} className={ic} />, label: 'Total Calls', value: loading ? '-' : totalCalls, description: `In last ${period}` }} />
+      <StatsStripDivider />
+      <StatChip variant="detailed" item={{ icon: <Zap size={14} className={ic} />, label: 'Calls / Min', value: callsPerMin, description: 'Last 60 seconds' }} />
+      <StatsStripDivider />
+      <StatChip variant="detailed" item={{ icon: <Clock size={14} className={ic} />, label: 'Avg Latency', value: totalCalls > 0 ? roundedLatency : '-', suffix: totalCalls > 0 ? 'ms' : undefined, description: 'Round-trip to upstream' }} />
+      <StatsStripDivider />
+      <StatChip variant="detailed" item={{ icon: <Ban size={14} className={ic} />, label: 'Blocked', value: loading ? '-' : blockedCount, color: blockedCount > 0 ? 'var(--red)' : undefined, description: 'Rules, rate limits, access' }} />
+
+      {hasSignals && (
+        <>
+          <StatsStripDivider />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px' }}>
+            <AlertTriangle size={14} className="text-muted-foreground" />
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2, gap: '2px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--muted)', fontWeight: 500 }}>Signals</span>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                {pii > 0 && <SignalChip label="PII" count={pii} color="var(--amber)" />}
+                {credential > 0 && <SignalChip label="Cred" count={credential} color="var(--red)" />}
+                {destructive > 0 && <SignalChip label="Destr" count={destructive} color="var(--amber)" />}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </StatsStripContainer>
   )
 }
 
