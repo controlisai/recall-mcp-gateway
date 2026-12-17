@@ -352,19 +352,29 @@ web/
 
 **Dev workflow:** Terminal 1: `make run`, Terminal 2: `make web-dev` (Vite on :5173 proxies API to :8090).
 
-**Design system (dual-token):**
-- **New components (shadcn):** Use Tailwind classes — `bg-background`, `text-foreground`, `border-border`, etc. These reference `--c-*` raw HSL triplet vars.
-- **Legacy components (inline styles):** Use full-value vars — `var(--bg)`, `var(--border)`, `var(--text)`, etc. Both systems draw from the same underlying colors.
-- Font: Inter body, JetBrains Mono for code/numbers
+**Design system:**
+- **Tailwind-first:** All structural layout uses Tailwind classes — `bg-background`, `text-foreground`, `border-border`, `font-mono`, etc. These reference `--c-*` raw HSL triplet vars.
+- **Inline styles only for dynamic colors:** `color-mix()`, conditional `var(--red/green/amber)`, `rgba()` badge backgrounds. Never use inline styles for layout, spacing, or typography.
+- **Cards:** `border border-border` (no shadows). Shadows only on floating elements (popovers, dropdowns, action menus).
+- **Buttons:** Always shadcn `Button` with appropriate variant (`default`, `outline`, `ghost`, `destructive`). Never hand-style buttons.
+- **Inputs/Selects:** shadcn `Input` and `Select` components. No native `<select>` or `<input>` (except checkboxes).
+- **Page layout pattern:** Padded PageHeader on top → `border-t` separator → edge-to-edge content below. No wrapping card or margin on main content areas.
+- **Master-detail pages** (Servers, Agents): `bg-card border-t border-border` full-bleed, no rounded corners or margins.
+- **Sidebar:** 13rem width, `border-b` header separator, bg-only active state (no left border bar), `scrollbar-gutter: stable`.
+- Font: Inter body, JetBrains Mono for code/numbers (`font-mono` class, not inline `fontFamily`)
 - Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
 - Light + dark themes via `data-theme` attribute
 
-**Migration status:** ServersList is fully redesigned with shadcn Card/Input/Label/Button/Badge components, sectioned forms (SectionHeader pattern from tenant platform), and Tailwind classes for structural layout. Tool chips and status badges keep inline styles for dynamic `color-mix()` backgrounds. AgentsList and other page content still uses inline styles with legacy CSS vars — apply the same redesign pattern: Card + CardContent for containment, shadcn Input/Label for forms, keep inline styles only for dynamic color calculations.
+**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Servers and Agents use shadcn for forms/sheets but retain inline styles in detail panels. FeedRow, FeedList, AgentPanel, StatsStrip, ServersList detail still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
+
+**CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors. The `html, body { overflow: hidden }` prevents viewport-level scrollbar shifts.
 
 ## UI Components
 
 - **ConfirmModal** (`web/src/components/ConfirmModal.tsx`): shadcn Dialog wrapper for destructive confirmations. Never use native `confirm()`. Use the `useConfirmModal()` hook for simple confirm/cancel flows.
-- **PageHeader** (`web/src/components/ui/page-header.tsx`): Shared page header with title, icon, and action slot. Used by Servers, Agents pages.
+- **PageHeader** (`web/src/components/ui/page-header.tsx`): Shared page header with title, icon, and action slot. Used by all pages (Servers, Agents, Rules, Settings, Docs, Models).
+- **SectionCard** (`web/src/components/ui/section-card.tsx`): Bordered card (`border border-border`, no shadow) with optional title/icon/accent bar. `SectionRow` for key-value rows with `py-2` padding and border-t separators.
+- **Card** (`web/src/components/ui/card.tsx`): Base card component — `border border-border` (no shadow). Used for general containment.
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
 - **ModelsPlaceholder**: "Coming soon" page for future LLM model proxy feature.

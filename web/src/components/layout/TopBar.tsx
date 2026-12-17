@@ -1,11 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
 import { CheckSquare, AlertTriangle, Moon, Sun } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { useTheme } from '@/hooks/use-theme'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchApprovals } from '@/lib/api'
-
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
 
 interface Approval {
   id: string; tool: string; server: string; agentId: string
@@ -106,9 +105,8 @@ export function TopBar() {
           <CheckSquare size={14} style={{ color: 'var(--purple)' }} />
           <span className="text-xs font-medium">Approvals</span>
           <span
-            className="text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+            className="text-[10px] font-bold font-mono rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
             style={{
-              fontFamily: MONO,
               background: approvals.length > 0 ? 'var(--purple)' : 'hsla(268,65%,60%,0.15)',
               color: approvals.length > 0 ? '#fff' : 'var(--purple)',
             }}
@@ -123,7 +121,7 @@ export function TopBar() {
             <div className="absolute top-full right-0 mt-1 z-[1000] w-[400px] max-h-[480px] overflow-auto rounded-lg border border-border bg-card shadow-lg">
               <div className="p-3 flex items-center justify-between border-b border-border">
                 <span className="text-sm font-bold" style={{ color: 'var(--purple)' }}>Pending Approvals</span>
-                <span className="text-xs text-muted-foreground" style={{ fontFamily: MONO }}>{approvals.length} pending</span>
+                <span className="text-xs text-muted-foreground font-mono">{approvals.length} pending</span>
               </div>
               {approvals.length === 0 ? (
                 <div className="p-6 text-center text-sm text-muted-foreground">All clear — no pending approvals</div>
@@ -138,16 +136,16 @@ export function TopBar() {
                       )}
                     </div>
                     <div className="flex items-center gap-2 mt-2">
-                      <button
-                        onClick={() => handleApprovalAction(a.id, 'approve')}
-                        className="px-3 py-1 rounded-md text-[11px] font-semibold text-white cursor-pointer border-0"
+                      <Button size="sm" className="h-6 text-[11px]"
                         style={{ background: 'var(--green)' }}
-                      >Approve</button>
-                      <button
-                        onClick={() => handleApprovalAction(a.id, 'deny')}
-                        className="px-3 py-1 rounded-md text-[11px] font-semibold cursor-pointer bg-transparent border"
+                        onClick={() => handleApprovalAction(a.id, 'approve')}>
+                        Approve
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-6 text-[11px]"
                         style={{ color: 'var(--red)', borderColor: 'color-mix(in srgb, var(--red) 30%, transparent)' }}
-                      >Deny</button>
+                        onClick={() => handleApprovalAction(a.id, 'deny')}>
+                        Deny
+                      </Button>
                     </div>
                   </div>
                 ))
@@ -170,9 +168,8 @@ export function TopBar() {
           <AlertTriangle size={14} style={{ color: 'var(--amber)' }} />
           <span className="text-xs font-medium">Alerts</span>
           <span
-            className="text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
+            className="text-[10px] font-bold font-mono rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1"
             style={{
-              fontFamily: MONO,
               background: alertCount > 0 ? 'var(--amber)' : 'hsla(40,95%,52%,0.15)',
               color: alertCount > 0 ? 'hsl(var(--c-background))' : 'var(--amber)',
             }}
@@ -187,7 +184,7 @@ export function TopBar() {
             <div className="absolute top-full right-0 mt-1 z-[1000] w-[380px] max-h-[400px] overflow-auto rounded-lg border border-border bg-card shadow-lg">
               <div className="p-3 flex items-center justify-between border-b border-border">
                 <span className="text-sm font-bold" style={{ color: 'var(--amber)' }}>Alerts & Signals</span>
-                <span className="text-xs text-muted-foreground" style={{ fontFamily: MONO }}>{alertCount} active</span>
+                <span className="text-xs text-muted-foreground font-mono">{alertCount} active</span>
               </div>
               {activeAlerts.length === 0 ? (
                 <div className="p-6 text-center text-sm text-muted-foreground">No alerts — everything looks normal</div>
@@ -199,10 +196,10 @@ export function TopBar() {
                     <div key={key} className="flex items-center gap-2 px-3 py-2.5 border-b border-border text-xs">
                       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: color }} />
                       <span className="flex-1 text-foreground">{a.message}</span>
-                      <button
-                        onClick={() => setDismissedAlerts(prev => new Set(prev).add(key))}
-                        className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground cursor-pointer bg-transparent"
-                      >Dismiss</button>
+                      <Button variant="outline" size="sm" className="h-5 text-[10px] px-1.5"
+                        onClick={() => setDismissedAlerts(prev => new Set(prev).add(key))}>
+                        Dismiss
+                      </Button>
                     </div>
                   )
                 })
