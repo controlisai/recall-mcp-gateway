@@ -14,7 +14,6 @@ export function ActivityTimeline() {
     const bucketSize = 3600000 // 1 hour
     const buckets = new Array(HOURS).fill(null).map(() => ({ total: 0, errors: 0 }))
 
-    // Map hourly activity from stats endpoint into 24-hour buckets
     for (const h of hourlyActivity) {
       const ts = new Date(h.hour).getTime()
       const hoursAgo = Math.floor((now - ts) / bucketSize)
@@ -31,7 +30,6 @@ export function ActivityTimeline() {
 
     const maxCount = Math.max(1, ...buckets.map(b => b.total))
 
-    // Find peak hour
     let peakIdx = HOURS - 1
     let peakVal = 0
     buckets.forEach((b, i) => {
@@ -45,7 +43,6 @@ export function ActivityTimeline() {
       ? `${pad(peakStart.getHours())}:00-${pad(peakEnd.getHours())}:00`
       : ''
 
-    // Generate hour labels
     const labels: string[] = []
     for (let i = 0; i < HOURS; i++) {
       const hoursAgo = HOURS - 1 - i
@@ -65,18 +62,14 @@ export function ActivityTimeline() {
   const chartTop = 4
   const chartHeight = svgHeight - chartTop - 16
 
-  // Y-axis tick values
   const yTicks = maxCount <= 5
     ? Array.from({ length: maxCount + 1 }, (_, i) => i)
     : [0, Math.round(maxCount / 2), maxCount]
 
   if (totalCalls === 0) {
     return (
-      <div style={{
-        textAlign: 'center', padding: '24px 16px', margin: '8px 0',
-        border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-      }}>
-        <div style={{ fontSize: '12px', color: 'var(--muted)' }}>No tool calls yet — system events excluded</div>
+      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
+        <div className="text-xs text-muted-foreground">No tool calls yet — system events excluded</div>
       </div>
     )
   }
@@ -84,24 +77,21 @@ export function ActivityTimeline() {
   return (
     <div>
       {/* Stat header */}
-      <div style={{
-        fontSize: '13px', color: 'var(--muted)', marginBottom: '6px',
-        display: 'flex', gap: '12px',
-      }}>
+      <div className="text-[13px] text-muted-foreground mb-1.5 flex gap-3">
         <span>
-          <strong style={{ color: 'var(--text)' }}>{totalCalls}</strong> tool calls
+          <strong className="text-foreground">{totalCalls}</strong> tool calls
         </span>
         <span>
-          <strong style={{ color: 'var(--text)' }}>{avgLatency}ms</strong> avg
+          <strong className="text-foreground">{avgLatency}ms</strong> avg
         </span>
         {peakHour && (
           <span>
-            Peak: <strong style={{ color: 'var(--text)' }}>{peakHour}</strong>
+            Peak: <strong className="text-foreground">{peakHour}</strong>
           </span>
         )}
       </div>
 
-      <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} style={{ display: 'block', width: '100%' }}>
+      <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="block w-full">
         {/* Left axis line */}
         <line x1={leftPad} x2={leftPad} y1={chartTop} y2={chartTop + chartHeight}
           stroke="var(--border)" strokeWidth={0.5}
@@ -173,13 +163,9 @@ export function ActivityTimeline() {
       </svg>
 
       {/* Legend */}
-      <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        marginTop: '4px', fontSize: '11px', color: 'var(--muted)',
-        fontStyle: 'italic',
-      }}>
+      <div className="flex justify-between items-center mt-1 text-[11px] text-muted-foreground italic">
         <span>Excludes system events &amp; tools/list</span>
-        <div style={{ display: 'flex', gap: '10px', fontStyle: 'normal' }}>
+        <div className="flex gap-2.5 not-italic">
           <LegendItem color="var(--accent)" label="Calls" />
           <LegendItem color="var(--red)" label="Errors" />
           <LegendItem color="var(--accent)" label="Now" line />
@@ -191,11 +177,11 @@ export function ActivityTimeline() {
 
 function LegendItem({ color, label, line }: { color: string; label: string; line?: boolean }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: 'var(--muted)' }}>
+    <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
       {line ? (
-        <div style={{ width: '10px', height: '2px', background: color, borderRadius: '1px' }} />
+        <div className="w-2.5 h-0.5 rounded-sm" style={{ background: color }} />
       ) : (
-        <div style={{ width: '8px', height: '8px', borderRadius: '1px', background: color, opacity: 0.7 }} />
+        <div className="w-2 h-2 rounded-sm opacity-70" style={{ background: color }} />
       )}
       {label}
     </div>

@@ -31,51 +31,44 @@ export function ContextDrawer({ collapsed, onToggle, onAgentClick, onToolClick }
 
   return (
     <div
-      className={`ctx-drawer${collapsed ? ' collapsed' : ''}`}
+      className={`ctx-drawer${collapsed ? ' collapsed' : ''} flex flex-col border-l border-border`}
       style={{
-        display: 'flex', flexDirection: 'column',
-        borderLeft: '1px solid var(--border)',
         flex: collapsed ? '0 0 0%' : '0 0 40%',
         maxWidth: collapsed ? '0%' : '40%',
         opacity: collapsed ? 0 : 1,
         overflow: 'hidden',
       }}
     >
-      {/* Top Agents */}
-      <DrawerSection title="Top Agents" flex={2} first timeRange={timeRange}>
-        <TopAgents onAgentClick={onAgentClick} />
-      </DrawerSection>
+      <div className="flex flex-col gap-3 p-3 overflow-y-auto flex-1 min-h-0">
+        {/* Top Agents */}
+        <DrawerSection title="Top Agents" timeRange={timeRange}>
+          <TopAgents onAgentClick={onAgentClick} />
+        </DrawerSection>
 
-      {/* Top Tools */}
-      <DrawerSection title="Top Tools" flex={2} timeRange={timeRange}>
-        <TopTools onToolClick={onToolClick} />
-      </DrawerSection>
+        {/* Top Tools */}
+        <DrawerSection title="Top Tools" timeRange={timeRange}>
+          <TopTools onToolClick={onToolClick} />
+        </DrawerSection>
 
-      {/* Activity Timeline */}
-      <DrawerSection title="Activity Timeline" flex={1.5} timeRange={timeRange}>
-        <ActivityTimeline />
-      </DrawerSection>
+        {/* Activity Timeline */}
+        <DrawerSection title="Activity Timeline" timeRange={timeRange}>
+          <ActivityTimeline />
+        </DrawerSection>
+      </div>
     </div>
   )
 }
 
-function DrawerSection({ title, flex, children, first, timeRange }: {
-  title: string; flex: number; children: React.ReactNode; first?: boolean; timeRange?: string
+function DrawerSection({ title, children, timeRange }: {
+  title: string; children: React.ReactNode; timeRange?: string
 }) {
   return (
-    <div style={{
-      flex, display: 'flex', flexDirection: 'column',
-      minHeight: 0, borderTop: first ? 'none' : '1px solid var(--border)',
-    }}>
-      <div style={{
-        padding: '12px 14px', fontWeight: 600, fontSize: '14px',
-        color: 'var(--text)', flexShrink: 0,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      }}>
+    <div className="bg-card rounded-lg border border-border">
+      <div className="px-3.5 pt-3 pb-2 font-semibold text-sm text-foreground flex items-center justify-between">
         {title}
-        {timeRange && <span style={{ fontSize: '11px', fontWeight: 400, color: 'var(--muted)' }}>Last {timeRange}</span>}
+        {timeRange && <span className="text-[11px] font-normal text-muted-foreground">Last {timeRange}</span>}
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 14px 10px' }}>
+      <div className="px-3.5 pb-3">
         {children}
       </div>
     </div>

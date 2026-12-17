@@ -199,11 +199,15 @@
   *, *::before, *::after { margin: 0; box-sizing: border-box; }
 }
 
+html, body {
+  overflow: hidden;
+  height: 100%;
+}
+
 body {
   font-family: var(--font-sans);
   background: hsl(var(--c-background));
   color: hsl(var(--c-foreground));
-  min-height: 100vh;
   font-size: 14px;
   letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;

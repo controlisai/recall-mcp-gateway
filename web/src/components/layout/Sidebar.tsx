@@ -22,7 +22,6 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { PageId } from '@/lib/types'
 
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
 
 interface NavItem {
   id: PageId
@@ -67,22 +66,21 @@ export function Sidebar({ page, onPageChange }: { page: PageId; onPageChange: (p
   const version = useGatewayStore((s) => s.version)
 
   const versionShort = version
-    ? 'v' + version.replace(/-dirty$/, '').replace(/-\d+-g[0-9a-f]+$/, '')
+    ? (version.startsWith('v') ? '' : 'v') + version.replace(/-dirty$/, '').replace(/-\d+-g[0-9a-f]+$/, '')
     : ''
 
   return (
     <ShadcnSidebar>
-      <SidebarHeader className="p-4">
+      <SidebarHeader className="px-4 py-3 border-b border-sidebar-border">
         <div className="flex items-center gap-3">
-          <img src={LOGO_SRC} alt="Recall" className="w-7 h-7 object-contain shrink-0" />
+          <img src={LOGO_SRC} alt="Recall" className="w-8 h-8 object-contain shrink-0" />
           <div>
-            <h1 className="font-semibold text-lg leading-tight">Recall</h1>
+            <h1 className="font-semibold text-base leading-tight">Recall</h1>
             {versionShort && (
-              <p className="text-xs text-muted-foreground" style={{ fontFamily: MONO }}>{versionShort}</p>
+              <p className="text-[10px] text-muted-foreground font-mono">{versionShort}</p>
             )}
           </div>
         </div>
-        <div className="mt-3 h-[2px] rounded-full bg-gradient-to-r from-primary/30 via-primary/10 to-transparent" />
       </SidebarHeader>
 
       <SidebarContent>

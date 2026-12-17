@@ -1,8 +1,6 @@
 import { useStatsStore } from '@/stores/stats-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
-
 const classLabels: Record<string, string> = {
   read_only: 'READ', READ_ONLY: 'READ',
   destructive: 'DESTR', DESTRUCTIVE: 'DESTR',
@@ -21,7 +19,6 @@ export function TopTools({ onToolClick }: TopToolsProps) {
   const topTools = useStatsStore(s => s.topTools)
   const tools = useGatewayStore(s => s.tools)
 
-  // Build classification lookup from gateway tool profiles
   const classMap = new Map<string, string>()
   for (const t of tools) {
     classMap.set(t.name, t.classification)
@@ -32,20 +29,17 @@ export function TopTools({ onToolClick }: TopToolsProps) {
 
   if (toolStats.length === 0) {
     return (
-      <div style={{
-        textAlign: 'center', padding: '24px 16px', margin: '8px 0',
-        border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-      }}>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" style={{ color: 'var(--muted)', opacity: 0.3, display: 'block', margin: '0 auto 8px' }}>
+      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" className="text-muted-foreground opacity-30 mx-auto mb-2">
           <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
         </svg>
-        <div style={{ fontSize: '12px', color: 'var(--muted)' }}>No tools called yet — your leaderboard awaits</div>
+        <div className="text-xs text-muted-foreground">No tools called yet — your leaderboard awaits</div>
       </div>
     )
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+    <div className="flex flex-col gap-1.5">
       {toolStats.map(tool => {
         const barWidth = (tool.count / maxCount) * 100
         const classification = classMap.get(tool.name) || 'unknown'
@@ -63,54 +57,33 @@ export function TopTools({ onToolClick }: TopToolsProps) {
         const clsLabel = classLabels[classification] || classification.toUpperCase()
 
         return (
-          <div key={tool.name} onClick={() => onToolClick?.(tool.name)} style={{
-            cursor: 'pointer', padding: '4px 0', borderRadius: '4px',
-          }}
-          onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'rgba(255,255,255,0.04)' }}
-          onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent' }}
+          <div key={tool.name} onClick={() => onToolClick?.(tool.name)}
+            className="cursor-pointer py-1 rounded hover:bg-accent/5 transition-colors"
           >
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              marginBottom: '2px',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                <span style={{
-                  fontSize: '12px', color: 'var(--text)', fontWeight: 400, fontFamily: MONO,
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>
+            <div className="flex items-center justify-between mb-0.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs text-foreground font-mono truncate">
                   {tool.name}
                 </span>
                 {classification !== 'unknown' && (
-                  <span style={{
-                    fontSize: '10px', fontWeight: 700, padding: '2px 5px',
-                    borderRadius: '2px', fontFamily: MONO,
-                    background: cls.bg, color: cls.color,
-                    letterSpacing: '0.03em',
-                  }}>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-sm font-mono tracking-wide"
+                    style={{ background: cls.bg, color: cls.color }}>
                     {clsLabel}
                   </span>
                 )}
-                <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                <span className="text-xs text-muted-foreground">
                   {tool.server}
                 </span>
               </div>
-              <span style={{
-                fontSize: '14px', fontWeight: 600, fontFamily: MONO,
-                color: 'var(--text)', flexShrink: 0, marginLeft: '8px',
-              }}>
+              <span className="text-sm font-semibold font-mono text-foreground shrink-0 ml-2">
                 {tool.count}
               </span>
             </div>
 
             {/* Proportional bar */}
-            <div style={{
-              height: '4px', borderRadius: '2px',
-              background: 'rgba(255,255,255,0.06)', overflow: 'hidden',
-            }}>
-              <div style={{
-                width: `${barWidth}%`, height: '100%', borderRadius: '2px',
-                background: 'var(--accent)', transition: 'width 0.3s ease',
-              }} />
+            <div className="h-1 rounded-sm bg-muted/20 overflow-hidden">
+              <div className="h-full rounded-sm transition-[width] duration-300"
+                style={{ width: `${barWidth}%`, background: 'var(--accent)' }} />
             </div>
           </div>
         )

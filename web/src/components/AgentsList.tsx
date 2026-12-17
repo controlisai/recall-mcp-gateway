@@ -325,7 +325,7 @@ export function AgentsList() {
 
       {/* Master-detail split */}
       {agents.length > 0 && (
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden', margin: '0 16px 16px' }} className="rounded-lg bg-card shadow-[0_1px_6px_rgba(0,0,0,0.06)]">
+        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }} className="bg-card border-t border-border">
           {/* Left: Agent list */}
           <div style={{ width: '260px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
             {agents.map(agent => {

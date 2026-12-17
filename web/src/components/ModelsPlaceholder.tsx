@@ -3,14 +3,16 @@ import { PageHeader } from '@/components/ui/page-header'
 
 export function ModelsPlaceholder() {
   return (
-    <div className="p-4 space-y-4">
-      <PageHeader
-        title="Models"
-        icon={<Cpu className="w-5 h-5 text-primary" />}
-        description="Connect LLM providers to govern AI model calls alongside tool calls."
-      />
+    <div className="flex flex-col h-full">
+      <div className="p-4 pb-3">
+        <PageHeader
+          title="Models"
+          icon={<Cpu className="w-5 h-5 text-primary" />}
+          description="Connect LLM providers to govern AI model calls alongside tool calls."
+        />
+      </div>
 
-      <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] py-16 text-center">
+      <div className="flex-1 border-t border-border bg-card py-16 text-center">
         <div className="inline-flex p-4 rounded-2xl bg-muted/60 mb-4">
           <Cpu className="w-8 h-8 text-muted-foreground" />
         </div>
@@ -19,24 +21,12 @@ export function ModelsPlaceholder() {
           Model proxy is under development. It will add governance for LLM calls alongside your tool calls.
         </p>
 
-        <div style={{
-          textAlign: 'left', padding: '16px 20px', maxWidth: '480px', margin: '0 auto',
-          borderRadius: '8px', border: '1px solid var(--border)',
-          background: 'var(--bg)',
-        }}>
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: '6px',
-            fontSize: '12px', fontWeight: 600, color: 'var(--muted)',
-            textTransform: 'uppercase', letterSpacing: '0.05em',
-            marginBottom: '12px',
-          }}>
+        <div className="text-left px-5 py-4 max-w-[480px] mx-auto rounded-lg border border-border bg-muted/30">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">
             <Sparkles size={14} /> Coming soon
           </div>
-          <ul style={{
-            listStyle: 'none', padding: 0, margin: 0,
-            fontSize: '13px', color: 'var(--text)', lineHeight: 2,
-          }}>
-            <li>OpenAI-compatible <code style={{ fontFamily: 'var(--mono)', fontSize: '12px', background: 'var(--code-bg)', padding: '1px 4px', borderRadius: '3px' }}>/v1/chat/completions</code> endpoint</li>
+          <ul className="list-none p-0 m-0 text-[13px] text-foreground leading-8">
+            <li>OpenAI-compatible <code className="font-mono text-xs bg-muted px-1 py-0.5 rounded">/v1/chat/completions</code> endpoint</li>
             <li>Cost tracking per agent per model</li>
             <li>PII detection on prompts and responses</li>
             <li>Rate limiting and cost caps per agent</li>

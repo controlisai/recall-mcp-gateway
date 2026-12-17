@@ -17,7 +17,6 @@ import {
   type AgentConfig,
 } from '@/lib/api'
 
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
 
 function actionColor(action: string): string {
   switch (action) {
@@ -220,33 +219,36 @@ export function RulesEditor() {
   }
 
   return (
-    <div className="p-4 space-y-4">
-      <PageHeader
-        title="Rules"
-        icon={<Scale className="w-5 h-5 text-primary" />}
-        description="First-match-wins governance rules. Tools without a matching rule use the default action."
-        badge={displayRules.length}
-      >
-        <Button onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
-      </PageHeader>
+    <div className="flex flex-col h-full">
+      <div className="p-4 pb-3">
+        <PageHeader
+          title="Rules"
+          icon={<Scale className="w-5 h-5 text-primary" />}
+          description="First-match-wins governance rules. Tools without a matching rule use the default action."
+          badge={displayRules.length}
+        >
+          <Button onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
+        </PageHeader>
+      </div>
 
-      {/* Stats moved to PageStatsStrip in Layout */}
       {/* Default action toggle */}
-      <div className="flex items-center gap-3">
-        <div style={{ display: 'flex', gap: '0', borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)' }}>
-          <button onClick={() => handleDefaultToggle('allow')} style={{
-            padding: '3px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', border: 'none',
-            background: defaultAction === 'allow' ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'transparent',
-            color: defaultAction === 'allow' ? 'var(--green)' : 'var(--muted)',
-          }}>
+      <div className="flex items-center gap-3 px-4 pb-3">
+        <div className="flex rounded-md overflow-hidden border border-border">
+          <button onClick={() => handleDefaultToggle('allow')}
+            className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none"
+            style={{
+              background: defaultAction === 'allow' ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'transparent',
+              color: defaultAction === 'allow' ? 'var(--green)' : 'var(--muted)',
+            }}>
             Allow
           </button>
-          <button onClick={() => handleDefaultToggle('block')} style={{
-            padding: '3px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', border: 'none',
-            borderLeft: '1px solid var(--border)',
-            background: defaultAction === 'block' ? 'color-mix(in srgb, var(--red) 20%, transparent)' : 'transparent',
-            color: defaultAction === 'block' ? 'var(--red)' : 'var(--muted)',
-          }}>
+          <button onClick={() => handleDefaultToggle('block')}
+            className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none border-l border-border"
+            style={{
+              borderLeft: '1px solid var(--border)',
+              background: defaultAction === 'block' ? 'color-mix(in srgb, var(--red) 20%, transparent)' : 'transparent',
+              color: defaultAction === 'block' ? 'var(--red)' : 'var(--muted)',
+            }}>
             Block
           </button>
         </div>
@@ -376,7 +378,7 @@ export function RulesEditor() {
 
       {/* Rules table */}
       {displayRules.length > 0 ? (
-        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)]">
+        <div className="flex-1 overflow-auto border-t border-border bg-card">
           {/* Table header */}
           <div className="grid text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider px-5 py-3" style={{
             gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',
@@ -395,7 +397,7 @@ export function RulesEditor() {
           ))}
         </div>
       ) : (
-        <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] py-10 text-center text-sm text-muted-foreground">
+        <div className="flex-1 border-t border-border bg-card py-10 text-center text-sm text-muted-foreground">
           No rules configured — click + Add Rule to create your first.
         </div>
       )}
@@ -429,80 +431,64 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
       onMouseLeave={() => setHovered(false)}
     >
       {/* Tool */}
-      <span style={{ overflow: 'hidden' }}>
-        <span style={{ fontFamily: MONO, color: 'var(--text)', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span className="overflow-hidden">
+        <span className="font-mono text-foreground block truncate">
           {rule.tool}
         </span>
         {rule.tool.includes('*') && (() => {
           const pattern = new RegExp('^' + rule.tool.replace(/\*/g, '.*') + '$')
           const count = toolNames.filter(t => pattern.test(t)).length
-          return count > 0 ? <span style={{ fontSize: '10px', color: 'var(--muted)' }}>{count} tool{count !== 1 ? 's' : ''}</span> : null
+          return count > 0 ? <span className="text-[10px] text-muted-foreground">{count} tool{count !== 1 ? 's' : ''}</span> : null
         })()}
       </span>
 
       {/* Action badge */}
       <span>
-        <span style={{
-          display: 'inline-block', padding: '2px 8px', borderRadius: '3px', fontSize: '11px',
-          fontWeight: 600, fontFamily: MONO,
-          background: `color-mix(in srgb, ${color} 15%, transparent)`, color,
-        }}>
+        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold font-mono"
+          style={{ background: `color-mix(in srgb, ${color} 15%, transparent)`, color }}>
           {actionLabel(rule.action)}
         </span>
         {rule.action === 'rate_limit' && rule.rate_limit && (
-          <span style={{ fontSize: '10px', color: 'var(--muted)', marginLeft: '4px', fontFamily: MONO }}>
+          <span className="text-[10px] text-muted-foreground ml-1 font-mono">
             {rule.rate_limit}
           </span>
         )}
       </span>
 
       {/* Server */}
-      <span style={{
-        color: rule.server ? (rule.server && !serverNames.has(rule.server) ? 'var(--amber)' : 'var(--accent)') : 'var(--muted)',
-        fontSize: '12px',
-        fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }} title={rule.server && !serverNames.has(rule.server) ? 'Server no longer exists' : undefined}>
+      <span className="text-xs font-mono truncate"
+        style={{ color: rule.server ? (rule.server && !serverNames.has(rule.server) ? 'var(--amber)' : 'var(--accent)') : 'var(--muted)' }}
+        title={rule.server && !serverNames.has(rule.server) ? 'Server no longer exists' : undefined}>
         {rule.server || 'all'}
         {rule.server && !serverNames.has(rule.server) && (
-          <span style={{ fontSize: '10px', color: 'var(--amber)', marginLeft: '4px' }}>⚠</span>
+          <span className="text-[10px] ml-1" style={{ color: 'var(--amber)' }}>⚠</span>
         )}
       </span>
 
       {/* Agent */}
-      <span style={{
-        color: rule.agents?.length ? 'var(--text)' : 'var(--muted)', fontSize: '12px',
-        fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>
+      <span className="text-xs font-mono truncate"
+        style={{ color: rule.agents?.length ? 'var(--text)' : 'var(--muted)' }}>
         {agentDisplay}
       </span>
 
       {/* Reason */}
-      <span style={{
-        color: 'var(--muted)', fontSize: '12px',
-        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>
+      <span className="text-xs text-muted-foreground truncate">
         {rule.reason || ''}
       </span>
 
       {/* Actions */}
-      <span style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
+      <span className="flex gap-2 justify-end">
         {hovered && (
           <>
-            <button onClick={() => onEdit(rule)} style={{
-              padding: '2px 8px', borderRadius: 'var(--radius)', fontSize: '11px',
-              background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-              cursor: 'pointer', fontWeight: 500,
-            }}>
+            <span className="text-[11px] text-muted-foreground cursor-pointer hover:text-foreground transition-colors"
+              onClick={() => onEdit(rule)}>
               edit
-            </button>
-            <button onClick={() => onDelete(index)} style={{
-              padding: '2px 8px', borderRadius: 'var(--radius)', fontSize: '11px',
-              background: 'color-mix(in srgb, var(--red) 10%, transparent)',
-              color: 'var(--red)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
-              cursor: 'pointer', fontWeight: 500,
-            }}>
+            </span>
+            <span className="text-[11px] cursor-pointer hover:opacity-80 transition-colors"
+              style={{ color: 'var(--red)' }}
+              onClick={() => onDelete(index)}>
               ✕
-            </button>
+            </span>
           </>
         )}
       </span>

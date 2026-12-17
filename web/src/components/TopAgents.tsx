@@ -3,8 +3,6 @@ import { useStatsStore } from '@/stores/stats-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchAgentConfigs, type AgentConfig } from '@/lib/api'
 
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
-
 interface TopAgentsProps {
   onAgentClick?: (agentId: string) => void
 }
@@ -29,20 +27,17 @@ export function TopAgents({ onAgentClick }: TopAgentsProps) {
 
   if (agents.length === 0) {
     return (
-      <div style={{
-        textAlign: 'center', padding: '24px 16px', margin: '8px 0',
-        border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-      }}>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" style={{ color: 'var(--muted)', opacity: 0.3, marginBottom: '8px', display: 'block', margin: '0 auto 8px' }}>
+      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" className="text-muted-foreground opacity-30 mx-auto mb-2">
           <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 00-3-3.87" /><path d="M16 3.13a4 4 0 010 7.75" />
         </svg>
-        <div style={{ fontSize: '12px', color: 'var(--muted)' }}>Agents are warming up...</div>
+        <div className="text-xs text-muted-foreground">Agents are warming up...</div>
       </div>
     )
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+    <div className="flex flex-col gap-1.5">
       {agents.map(agent => {
         const barWidth = (agent.count / maxCount) * 100
         const errorWidth = agent.errors > 0 ? (agent.errors / maxCount) * 100 : 0
@@ -63,63 +58,42 @@ export function TopAgents({ onAgentClick }: TopAgentsProps) {
         })()
 
         return (
-          <div key={agent.id} onClick={() => onAgentClick?.(agent.id)} style={{
-            cursor: 'pointer', padding: '4px 0', borderRadius: '4px',
-          }}
-          onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'rgba(255,255,255,0.04)' }}
-          onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent' }}
+          <div key={agent.id} onClick={() => onAgentClick?.(agent.id)}
+            className="cursor-pointer py-1 rounded hover:bg-accent/5 transition-colors"
           >
             {/* Name row */}
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              marginBottom: '2px',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                <span style={{
-                  fontSize: '12px', color: 'var(--text)', fontWeight: 400, fontFamily: MONO,
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>
+            <div className="flex items-center justify-between mb-0.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs text-foreground font-mono truncate">
                   {agent.id}
                 </span>
-                <span style={{
-                  fontSize: '10px', fontWeight: 700, padding: '2px 5px',
-                  borderRadius: '2px', fontFamily: MONO,
-                  background: `color-mix(in srgb, ${archetypeColor} 15%, transparent)`,
-                  color: archetypeColor, letterSpacing: '0.03em',
-                }}>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-sm font-mono tracking-wide"
+                  style={{
+                    background: `color-mix(in srgb, ${archetypeColor} 15%, transparent)`,
+                    color: archetypeColor,
+                  }}>
                   {archetypeLabel}
                 </span>
-                <span style={{
-                  fontSize: '12px', color: 'var(--muted)',
-                }}>
+                <span className="text-xs text-muted-foreground">
                   {serverAccessCount} {serverAccessCount === 1 ? 'server' : 'servers'}
                 </span>
               </div>
-              <span style={{
-                fontSize: '14px', fontWeight: 600, fontFamily: MONO,
-                color: 'var(--text)', flexShrink: 0, marginLeft: '8px',
-              }}>
+              <span className="text-sm font-semibold font-mono text-foreground shrink-0 ml-2">
                 {agent.count}
               </span>
             </div>
 
             {/* Proportional bar */}
-            <div style={{
-              height: '4px', borderRadius: '2px',
-              background: 'rgba(255,255,255,0.06)', position: 'relative',
-              overflow: 'hidden',
-            }}>
-              <div style={{
-                position: 'absolute', left: 0, top: 0, bottom: 0,
-                width: `${barWidth}%`, borderRadius: '2px',
-                background: 'var(--green)', transition: 'width 0.3s ease',
-              }} />
+            <div className="h-1 rounded-sm bg-muted/20 relative overflow-hidden">
+              <div className="absolute left-0 top-0 bottom-0 rounded-sm transition-[width] duration-300"
+                style={{ width: `${barWidth}%`, background: 'var(--green)' }} />
               {errorWidth > 0 && (
-                <div style={{
-                  position: 'absolute', left: `${barWidth - errorWidth}%`, top: 0, bottom: 0,
-                  width: `${errorWidth}%`, borderRadius: '2px',
-                  background: 'var(--red)', transition: 'left 0.3s ease, width 0.3s ease',
-                }} />
+                <div className="absolute top-0 bottom-0 rounded-sm transition-all duration-300"
+                  style={{
+                    left: `${barWidth - errorWidth}%`,
+                    width: `${errorWidth}%`,
+                    background: 'var(--red)',
+                  }} />
               )}
             </div>
           </div>

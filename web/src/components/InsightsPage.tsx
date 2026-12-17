@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Download, Lightbulb, ShieldCheck } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
+import { Button } from '@/components/ui/button'
 import {
   fetchRecommendations,
   fetchInsights,
@@ -11,8 +12,6 @@ import {
   type Recommendation,
   type CompliancePreview,
 } from '@/lib/api'
-
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, warning: 3 }
 const severityColor: Record<string, string> = {
@@ -65,7 +64,6 @@ export function InsightsPage() {
   const handleDismiss = async (id: string, toolName?: string) => {
     try {
       await dismissRecommendation(id)
-      // Also mark tool as reviewed (matching vanilla behavior)
       if (toolName) {
         try {
           await fetch(`/admin/v1/tools/${encodeURIComponent(toolName)}/review`, {
@@ -80,13 +78,10 @@ export function InsightsPage() {
   }
 
   const handleApply = (rec: Recommendation) => {
-    // Navigate to Rules tab with pre-filled data (matching vanilla behavior)
-    // Don't mark as applied — recommendation disappears when engine detects coverage
     const rule = rec.suggestedRule
     if (rule) {
       const toolProfile = tools.find(t => t.name === rule.tool)
       const server = rule.server || toolProfile?.server || ''
-      // Store prefill data for the rule editor to pick up
       sessionStorage.setItem('prefillRule', JSON.stringify({
         tool: rule.tool, server, action: rule.action || 'block',
         reason: rule.reason || rec.title,
@@ -106,59 +101,50 @@ export function InsightsPage() {
   const categories = ['Security', 'Compliance', 'Performance', 'Other']
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Stats moved to PageStatsStrip in Layout */}
-
+    <div className="flex flex-col h-full overflow-hidden">
       {/* Two-column content */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      <div className="flex flex-1 overflow-hidden">
         {/* Left column: Recommendations */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--border)', overflow: 'hidden' }}>
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '12px 20px', flexShrink: 0,
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className="flex-1 flex flex-col border-r border-border overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-3 shrink-0">
+            <div className="flex items-center gap-2">
               <Lightbulb size={16} strokeWidth={1.5} style={{ color: 'var(--amber)' }} />
-              <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>Recommendations</span>
+              <span className="text-sm font-semibold text-foreground">Recommendations</span>
               {activeRecs.length > 0 && (
-                <span style={{
-                  fontSize: '11px', fontWeight: 600, padding: '2px 7px', borderRadius: '10px',
-                  background: 'color-mix(in srgb, var(--accent) 15%, transparent)', color: 'var(--accent)',
-                }}>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                  style={{ background: 'color-mix(in srgb, var(--accent) 15%, transparent)', color: 'var(--accent)' }}>
                   {activeRecs.length}
                 </span>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: 'var(--muted)' }}>
+            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
               {appliedCount > 0 && <span>{appliedCount} applied</span>}
               {dismissedCount > 0 && <span>{dismissedCount} dismissed</span>}
             </div>
           </div>
 
           {/* Filter buttons */}
-          <div style={{ display: 'flex', gap: '6px', padding: '8px 20px', flexShrink: 0 }}>
+          <div className="flex gap-1.5 px-5 pb-2 shrink-0">
             {categories.map(cat => (
-              <button key={cat} onClick={() => setRecFilter(recFilter === cat ? null : cat)} style={{
-                fontSize: '11px', padding: '3px 10px', borderRadius: '12px', cursor: 'pointer',
-                border: '1px solid var(--border)',
-                background: recFilter === cat ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'transparent',
-                color: recFilter === cat ? 'var(--accent)' : 'var(--muted)', fontWeight: 500,
-              }}>
+              <button key={cat} onClick={() => setRecFilter(recFilter === cat ? null : cat)}
+                className="text-[11px] px-2.5 py-1 rounded-full cursor-pointer border font-medium transition-colors"
+                style={{
+                  borderColor: 'var(--border)',
+                  background: recFilter === cat ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'transparent',
+                  color: recFilter === cat ? 'var(--accent)' : 'var(--muted)',
+                }}>
                 {cat}
               </button>
             ))}
           </div>
 
           {/* Recommendation items */}
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 20px' }}>
+          <div className="flex-1 min-h-0 overflow-auto px-5">
             {activeRecs.length === 0 ? (
-              <div style={{ padding: '20px' }}>
-                <div style={{
-                  textAlign: 'center', padding: '32px 20px',
-                  border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-                }}>
-                  <Lightbulb size={28} strokeWidth={1} style={{ color: 'var(--muted)', opacity: 0.3, display: 'block', margin: '0 auto 8px' }} />
-                  <div style={{ fontSize: '13px', color: 'var(--muted)' }}>
+              <div className="p-5">
+                <div className="text-center py-8 px-5 border border-dashed border-border rounded-md">
+                  <Lightbulb size={28} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-2" />
+                  <div className="text-[13px] text-muted-foreground">
                     Still learning — recommendations unlock after more observations
                   </div>
                 </div>
@@ -172,26 +158,20 @@ export function InsightsPage() {
         </div>
 
         {/* Right column: Compliance Preview */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '12px 20px', flexShrink: 0,
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <ShieldCheck size={16} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
-              <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>Compliance Preview</span>
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={16} strokeWidth={1.5} className="text-primary" />
+              <span className="text-sm font-semibold text-foreground">Compliance Preview</span>
             </div>
-            <a href="/admin/v1/export/audit" target="_blank" style={{
-              padding: '3px 8px', borderRadius: 'var(--radius)', fontSize: '11px',
-              background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-              cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
-              textDecoration: 'none',
-            }}>
-              <Download size={12} /> Export Audit
-            </a>
+            <Button variant="outline" size="sm" asChild className="gap-1 text-[11px] h-7">
+              <a href="/admin/v1/export/audit" target="_blank">
+                <Download size={12} /> Export Audit
+              </a>
+            </Button>
           </div>
 
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '20px' }}>
+          <div className="flex-1 min-h-0 overflow-auto p-5">
             <ComplianceSection compliance={compliance} />
           </div>
         </div>
@@ -236,112 +216,88 @@ function RecommendationCard({ rec, agents, rules, tools, onDismiss, onApply }: {
   }
 
   return (
-    <div style={{
-      padding: '12px 0', borderBottom: '1px solid var(--border)',
-      borderLeft: `3px solid ${sColor}`, paddingLeft: '12px', marginBottom: '0',
-    }}>
+    <div className="py-3 border-b border-border pl-3"
+      style={{ borderLeft: `3px solid ${sColor}` }}>
       {/* Title row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-        <span style={{ fontSize: '13px', fontWeight: 600, color: sColor }}>{rec.title}</span>
-        <span style={{
-          fontSize: '12px', padding: '2px 7px', borderRadius: '3px',
-          background: `color-mix(in srgb, ${cat.color} 12%, transparent)`, color: cat.color,
-          fontWeight: 600,
-        }}>
+      <div className="flex items-center gap-1.5 mb-1">
+        <span className="text-[13px] font-semibold" style={{ color: sColor }}>{rec.title}</span>
+        <span className="text-xs px-2 py-0.5 rounded font-semibold"
+          style={{ background: `color-mix(in srgb, ${cat.color} 12%, transparent)`, color: cat.color }}>
           {cat.label}
         </span>
       </div>
 
       {/* Description */}
-      <div style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '6px' }}>{rec.description}</div>
+      <div className="text-xs text-muted-foreground mb-1.5">{rec.description}</div>
 
-      {/* Impact + Evidence inline */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Impact: <strong style={{ color: sColor }}>{rec.impactScore}</strong>/100</span>
-        <div style={{ width: '80px', height: '4px', borderRadius: '2px', background: 'var(--border)', overflow: 'hidden' }}>
-          <div style={{ width: `${rec.impactScore}%`, height: '100%', borderRadius: '2px', background: sColor }} />
+      {/* Impact + Evidence */}
+      <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+        <span className="text-xs text-muted-foreground">Impact: <strong style={{ color: sColor }}>{rec.impactScore}</strong>/100</span>
+        <div className="w-20 h-1 rounded-sm overflow-hidden" style={{ background: 'var(--border)' }}>
+          <div className="h-full rounded-sm" style={{ width: `${rec.impactScore}%`, background: sColor }} />
         </div>
         {rec.evidence && (
-          <span style={{ fontSize: '12px', color: 'var(--muted)', fontStyle: 'italic' }}>
-            {rec.evidence}
-          </span>
+          <span className="text-xs text-muted-foreground italic">{rec.evidence}</span>
         )}
       </div>
 
       {/* Suggested rule */}
       {rec.suggestedRule && (
-        <div style={{
-          fontSize: '12px', fontFamily: MONO, color: 'var(--text)', padding: '4px 8px',
-          background: 'var(--bg)', borderRadius: '4px', marginBottom: '8px',
-          display: 'inline-flex', alignItems: 'center', gap: '6px',
-        }}>
+        <div className="text-xs font-mono text-foreground px-2 py-1 bg-muted/30 rounded inline-flex items-center gap-1.5 mb-2">
           {rec.suggestedRule.tool} →{' '}
-          <span style={{
-            padding: '1px 5px', borderRadius: '3px', fontWeight: 600,
-            background: `color-mix(in srgb, ${rec.suggestedRule.action === 'block' ? 'var(--red)' : 'var(--purple)'} 12%, transparent)`,
-            color: rec.suggestedRule.action === 'block' ? 'var(--red)' : 'var(--purple)',
-          }}>
+          <span className="px-1.5 py-px rounded font-semibold"
+            style={{
+              background: `color-mix(in srgb, ${rec.suggestedRule.action === 'block' ? 'var(--red)' : 'var(--purple)'} 12%, transparent)`,
+              color: rec.suggestedRule.action === 'block' ? 'var(--red)' : 'var(--purple)',
+            }}>
             {rec.suggestedRule.action}
           </span>
         </div>
       )}
 
       {/* Actions */}
-      <div style={{ display: 'flex', gap: '6px' }}>
+      <div className="flex gap-1.5 flex-wrap">
         {rec.actionMode === 'monitor' ? (
           <>
-            <span style={{ fontSize: '11px', color: 'var(--muted)', padding: '3px 8px', background: 'var(--bg)', borderRadius: 'var(--radius)' }}>
+            <span className="text-[11px] text-muted-foreground px-2 py-1 bg-muted/30 rounded">
               Monitor only
             </span>
-            <button onClick={() => onDismiss(rec.id, rec.suggestedRule?.tool)} style={{
-              fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-              background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-              cursor: 'pointer',
-            }}>
+            <Button variant="outline" size="sm" className="text-xs h-7"
+              onClick={() => onDismiss(rec.id, rec.suggestedRule?.tool)}>
               Dismiss
-            </button>
+            </Button>
           </>
         ) : (
           <>
             {/* Block for Agent dropdown */}
-            <div style={{ position: 'relative' }}>
-              <button onClick={() => { setShowBlockDropdown(!showBlockDropdown); setShowAckDropdown(false) }} style={{
-                fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-                background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-                cursor: 'pointer', fontWeight: 500,
-              }}>
+            <div className="relative">
+              <Button variant="outline" size="sm" className="text-xs h-7"
+                onClick={() => { setShowBlockDropdown(!showBlockDropdown); setShowAckDropdown(false) }}>
                 Block for Agent ▾
-              </button>
+              </Button>
               {showBlockDropdown && (
                 <AgentDropdown agents={agents} rules={rules} toolName={rec.suggestedRule?.tool || ''} mode="block" onSelect={handleBlockForAgent} onClose={() => setShowBlockDropdown(false)} />
               )}
             </div>
-            <button onClick={() => onApply(rec)} style={{
-              fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-              background: 'var(--accent)', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 500,
-            }}>
+            <Button size="sm" className="text-xs h-7"
+              onClick={() => onApply(rec)}>
               Create Rule
-            </button>
+            </Button>
             {/* Acknowledge Risk dropdown */}
-            <div style={{ position: 'relative' }}>
-              <button onClick={() => { setShowAckDropdown(!showAckDropdown); setShowBlockDropdown(false) }} style={{
-                fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-                background: 'transparent', color: 'var(--amber)', border: '1px solid color-mix(in srgb, var(--amber) 30%, transparent)',
-                cursor: 'pointer', fontWeight: 500,
-              }}>
+            <div className="relative">
+              <Button variant="outline" size="sm" className="text-xs h-7"
+                style={{ color: 'var(--amber)', borderColor: 'color-mix(in srgb, var(--amber) 30%, transparent)' }}
+                onClick={() => { setShowAckDropdown(!showAckDropdown); setShowBlockDropdown(false) }}>
                 Acknowledge Risk ▾
-              </button>
+              </Button>
               {showAckDropdown && (
                 <AgentDropdown agents={agents} rules={rules} toolName={rec.suggestedRule?.tool || ''} mode="acknowledge" onSelect={handleAcknowledge} onClose={() => setShowAckDropdown(false)} />
               )}
             </div>
-            <button onClick={() => onDismiss(rec.id, rec.suggestedRule?.tool)} style={{
-              fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-              background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-              cursor: 'pointer',
-            }}>
+            <Button variant="outline" size="sm" className="text-xs h-7"
+              onClick={() => onDismiss(rec.id, rec.suggestedRule?.tool)}>
               Dismiss
-            </button>
+            </Button>
           </>
         )}
       </div>
@@ -351,18 +307,15 @@ function RecommendationCard({ rec, agents, rules, tools, onDismiss, onApply }: {
 
 function ComplianceSection({ compliance }: { compliance: CompliancePreview | null }) {
   if (!compliance) {
-    return <div style={{ color: 'var(--muted)', fontSize: '13px', textAlign: 'center', padding: '40px 0' }}>Loading compliance data...</div>
+    return <div className="text-muted-foreground text-[13px] text-center py-10">Loading compliance data...</div>
   }
 
   if (compliance.note && compliance.score == null) {
     return (
-      <div style={{
-        border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-        textAlign: 'center', padding: '32px 20px',
-      }}>
-        <ShieldCheck size={28} strokeWidth={1} style={{ color: 'var(--muted)', opacity: 0.3, display: 'block', margin: '0 auto 8px' }} />
-        <div style={{ fontSize: '13px', color: 'var(--muted)' }}>Compliance score available after more data</div>
-        <div style={{ fontSize: '12px', color: 'var(--muted)', opacity: 0.6, marginTop: '4px' }}>{compliance.note}</div>
+      <div className="border border-dashed border-border rounded-md text-center py-8 px-5">
+        <ShieldCheck size={28} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-2" />
+        <div className="text-[13px] text-muted-foreground">Compliance score available after more data</div>
+        <div className="text-xs text-muted-foreground opacity-60 mt-1">{compliance.note}</div>
       </div>
     )
   }
@@ -377,27 +330,24 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
 
   return (
     <div>
-      {/* Score row: number + /1000 + band badge */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '4px' }}>
-        <span style={{ fontSize: '28px', fontWeight: 700, color: bColor, letterSpacing: '-0.03em' }}>{score}</span>
-        <span style={{ fontSize: '14px', fontWeight: 400, color: 'var(--muted)' }}>/ 1000</span>
-        <span style={{
-          fontSize: '11px', fontWeight: 600, color: bColor, letterSpacing: '0.04em', marginLeft: 'auto',
-          background: `color-mix(in srgb, ${bColor} 12%, transparent)`, padding: '2px 8px', borderRadius: '3px',
-        }}>
+      {/* Score row */}
+      <div className="flex items-baseline gap-1 mb-1">
+        <span className="text-[28px] font-bold tracking-tight" style={{ color: bColor }}>{score}</span>
+        <span className="text-sm text-muted-foreground">/ 1000</span>
+        <span className="text-[11px] font-semibold tracking-wider ml-auto px-2 py-0.5 rounded"
+          style={{ color: bColor, background: `color-mix(in srgb, ${bColor} 12%, transparent)` }}>
           {bandLabel}
         </span>
       </div>
 
       {/* Main progress bar */}
-      <div style={{ width: '100%', height: '4px', borderRadius: '2px', background: 'var(--border)', marginBottom: '8px' }}>
-        <div style={{ width: `${Math.min(score / 10, 100)}%`, height: '100%', borderRadius: '2px', background: bColor, transition: 'width 0.5s cubic-bezier(0.16,1,0.3,1)' }} />
+      <div className="w-full h-1 rounded-sm mb-2" style={{ background: 'var(--border)' }}>
+        <div className="h-full rounded-sm transition-[width] duration-500" style={{ width: `${Math.min(score / 10, 100)}%`, background: bColor }} />
       </div>
 
       {/* Sparkline + delta */}
       {trend.length >= 1 ? (() => {
         const dayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
-        // Build full 7-day array, filling missing days with oldest known score
         const trendMap: Record<string, typeof trend[0]> = {}
         for (const t of trend) trendMap[t.date] = t
         const oldestScore = trend[0].score
@@ -425,9 +375,9 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
           ? `${delta > 0 ? '↑' : '↓'} ${delta > 0 ? '+' : ''}${delta} from ${realDays}d ago`
           : 'Stable'
         return (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <svg viewBox={`0 0 ${tW} ${tH}`} preserveAspectRatio="none" style={{ width: '100%', height: '32px', display: 'block' }}>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="flex-1 min-w-0">
+              <svg viewBox={`0 0 ${tW} ${tH}`} preserveAspectRatio="none" className="w-full block" style={{ height: '32px' }}>
                 <polyline fill="none" stroke={bColor} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round"
                   points={points.map(p => `${p.x},${p.y}`).join(' ')} />
                 {points.map((p, i) => (
@@ -436,31 +386,30 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
                     opacity={p.filled ? 0.25 : i === 6 ? 1 : 0.6} />
                 ))}
               </svg>
-              {/* Day labels */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'var(--muted)', padding: `0 ${padX}px` }}>
+              <div className="flex justify-between text-[9px] text-muted-foreground" style={{ padding: `0 ${padX}px` }}>
                 {points.map((p, i) => {
                   const d = new Date(p.date + 'T00:00:00')
                   return <span key={i}>{dayNames[d.getDay()]}</span>
                 })}
               </div>
             </div>
-            <div style={{ fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap', color: deltaColor }}>
+            <div className="text-xs font-medium whitespace-nowrap" style={{ color: deltaColor }}>
               {deltaText}
             </div>
           </div>
         )
       })() : (
-        <div style={{ fontSize: '11px', color: 'var(--muted)', fontStyle: 'italic', marginBottom: '16px' }}>Trend data collecting...</div>
+        <div className="text-[11px] text-muted-foreground italic mb-4">Trend data collecting...</div>
       )}
 
       {/* Score Breakdown header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-        <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>Score Breakdown</div>
-        <span onClick={() => { window.location.hash = 'docs' }} style={{ fontSize: '11px', color: 'var(--accent)', cursor: 'pointer' }}>How scoring works →</span>
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Score Breakdown</div>
+        <span onClick={() => { window.location.hash = 'docs' }} className="text-[11px] text-primary cursor-pointer hover:underline">How scoring works →</span>
       </div>
 
       {/* Pillar cards */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div className="flex flex-col gap-2">
         <PillarCard title="Tool Governance" score={comp.toolGovernance} max={400} color="var(--accent)"
           icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><polyline points="9 12 11 14 15 10" /></svg>}
           description="Per-agent coverage of HIGH/CRITICAL tools — all agents with server access must have a rule, block, or acknowledgment."
@@ -513,18 +462,15 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
   const pseudoSet = new Set(['system', 'unauthorized', 'anonymous'])
   const visible = agents.filter(a => !pseudoSet.has(a.id))
 
-  // Find the server for this tool
   const toolProfile = useGatewayStore(s => s.tools).find(t => t.name === toolName)
   const toolServer = toolProfile?.server || ''
 
-  // Classify agents by protection status
   const unprotected: AgentConfig[] = []
   const acknowledged: AgentConfig[] = []
   const governed: Array<{ id: string; via: string }> = []
   const noAccess: AgentConfig[] = []
 
   for (const agent of visible) {
-    // Check server access
     const hasAccess = (() => {
       if (!agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)) return true
       if (agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)) return false
@@ -536,7 +482,6 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
     const isBlocked = (agent.blockedTools || []).includes(toolName)
     const isAcked = (agent.acknowledgedTools || []).includes(toolName)
 
-    // Check if covered by a rule
     let hasRule = false
     for (const r of rules) {
       if (r.tool === '*') continue
@@ -564,59 +509,42 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
 
   return (
     <>
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 998 }} />
-      <div style={{
-        position: 'absolute', top: '100%', left: 0, zIndex: 999, marginTop: '4px',
-        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-        boxShadow: '0 4px 16px rgba(0,0,0,0.12)', minWidth: '280px', maxHeight: '350px', overflow: 'auto',
-      }}>
+      <div onClick={onClose} className="fixed inset-0 z-[998]" />
+      <div className="absolute top-full left-0 z-[999] mt-1 bg-popover border border-border rounded-md shadow-lg min-w-[280px] max-h-[350px] overflow-auto">
         {/* Header */}
-        <div style={{
-          padding: '8px 12px', fontSize: '12px', color: 'var(--muted)',
-          borderBottom: '1px solid var(--border)', fontWeight: 500,
-        }}>
+        <div className="px-3 py-2 text-xs text-muted-foreground border-b border-border font-medium">
           {headerText.split(toolName).map((part, i, arr) => (
             <span key={i}>
               {part}
-              {i < arr.length - 1 && <strong style={{ fontFamily: MONO, color: 'var(--text)' }}>{toolName}</strong>}
+              {i < arr.length - 1 && <strong className="font-mono text-foreground">{toolName}</strong>}
             </span>
           ))}
         </div>
 
         {/* All protected */}
         {unprotected.length === 0 && acknowledged.length === 0 && (
-          <div style={{ padding: '10px 12px', fontSize: '12px', color: 'var(--green)' }}>
+          <div className="px-3 py-2.5 text-xs" style={{ color: 'var(--green)' }}>
             All agents are already protected
           </div>
         )}
 
         {/* Unprotected agents */}
         {unprotected.map(a => (
-          <div key={a.id} onClick={() => onSelect(a.id)} style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '6px 12px', fontSize: '12px', cursor: 'pointer',
-          }}
-            onMouseEnter={e => (e.currentTarget.style.background = 'var(--surface-hover)')}
-            onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-          >
-            <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{a.id}</span>
-            <span style={{ fontSize: '11px', color: 'var(--muted)' }}>unprotected</span>
+          <div key={a.id} onClick={() => onSelect(a.id)}
+            className="flex items-center justify-between px-3 py-1.5 text-xs cursor-pointer hover:bg-muted/50 transition-colors">
+            <span className="font-mono text-foreground">{a.id}</span>
+            <span className="text-[11px] text-muted-foreground">unprotected</span>
           </div>
         ))}
 
         {/* Bulk action */}
         {unprotected.length > 1 && (
-          <div style={{ borderTop: '1px solid var(--border)' }}>
-            <div onClick={handleBulk} style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              padding: '6px 12px', fontSize: '12px', cursor: 'pointer',
-              color: mode === 'block' ? 'var(--red)' : 'var(--amber)', fontWeight: 600,
-            }}
-              onMouseEnter={e => (e.currentTarget.style.background = 'var(--surface-hover)')}
-              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-            >
+          <div className="border-t border-border">
+            <div onClick={handleBulk}
+              className="flex items-center justify-between px-3 py-1.5 text-xs cursor-pointer font-semibold hover:bg-muted/50 transition-colors"
+              style={{ color: mode === 'block' ? 'var(--red)' : 'var(--amber)' }}>
               <span>{mode === 'block' ? 'Block for all unprotected' : 'Acknowledge for all unprotected'}</span>
-              <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{unprotected.length} agents</span>
+              <span className="text-muted-foreground font-normal">{unprotected.length} agents</span>
             </div>
           </div>
         )}
@@ -624,16 +552,13 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
         {/* Risk accepted section */}
         {acknowledged.length > 0 && (
           <>
-            <div style={{ padding: '4px 12px', fontSize: '10px', fontWeight: 600, color: 'var(--amber)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--amber)' }}>
               Risk accepted
             </div>
             {acknowledged.map(a => (
-              <div key={a.id} style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '6px 12px', fontSize: '12px', opacity: 0.7,
-              }}>
-                <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{a.id}</span>
-                <span style={{ fontSize: '11px', color: 'var(--green)' }}>acknowledged</span>
+              <div key={a.id} className="flex items-center justify-between px-3 py-1.5 text-xs opacity-70">
+                <span className="font-mono text-foreground">{a.id}</span>
+                <span className="text-[11px]" style={{ color: 'var(--green)' }}>acknowledged</span>
               </div>
             ))}
           </>
@@ -642,16 +567,13 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
         {/* Already protected section */}
         {governed.length > 0 && (
           <>
-            <div style={{ padding: '4px 12px', fontSize: '10px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <div className="px-3 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
               Already protected
             </div>
             {governed.map(g => (
-              <div key={g.id} style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '6px 12px', fontSize: '12px', opacity: 0.7,
-              }}>
-                <span style={{ fontFamily: MONO, color: 'var(--text)' }}>{g.id}</span>
-                <span style={{ fontSize: '11px', color: g.via === 'rule' ? 'var(--accent)' : 'var(--red)' }}>{g.via}</span>
+              <div key={g.id} className="flex items-center justify-between px-3 py-1.5 text-xs opacity-70">
+                <span className="font-mono text-foreground">{g.id}</span>
+                <span className="text-[11px]" style={{ color: g.via === 'rule' ? 'var(--accent)' : 'var(--red)' }}>{g.via}</span>
               </div>
             ))}
           </>
@@ -659,10 +581,7 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
 
         {/* Without server access */}
         {noAccess.length > 0 && (
-          <div style={{
-            padding: '6px 12px', fontSize: '10px', fontWeight: 600, color: 'var(--muted)',
-            textTransform: 'uppercase', letterSpacing: '0.04em', borderTop: '1px solid var(--border)',
-          }}>
+          <div className="px-3 py-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider border-t border-border">
             {noAccess.length} without server access
           </div>
         )}
@@ -686,68 +605,66 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
   const valColor = isFull ? 'var(--green)' : color
 
   return (
-    <div style={{
-      padding: '10px 12px', borderRadius: 'var(--radius)',
-      border: '1px solid var(--border)',
-    }}>
-      {/* Header: icon+title left, score right */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color, fontSize: '13px', fontWeight: 600 }}>
+    <div className="p-3 rounded-md border border-border bg-card">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-1.5">
+        <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color }}>
           {icon}{title}
         </div>
-        <span style={{ fontSize: '13px', fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: valColor }}>
-          {score}<span style={{ color: 'var(--muted)', fontWeight: 400, fontSize: '11px' }}>/{max}</span>
+        <span className="text-[13px] font-bold tabular-nums" style={{ color: valColor }}>
+          {score}<span className="text-muted-foreground font-normal text-[11px]">/{max}</span>
         </span>
       </div>
 
       {/* Progress bar */}
-      <div style={{ width: '100%', height: '6px', borderRadius: '3px', background: 'var(--border)', marginBottom: '6px', position: 'relative', overflow: 'hidden' }}>
-        <div style={{ width: `${Math.min(pct, 100)}%`, height: '100%', borderRadius: '3px', background: valColor, transition: 'width 0.5s cubic-bezier(0.16,1,0.3,1)' }} />
+      <div className="w-full h-1.5 rounded-sm mb-1.5 relative overflow-hidden" style={{ background: 'var(--border)' }}>
+        <div className="h-full rounded-sm transition-[width] duration-500" style={{ width: `${Math.min(pct, 100)}%`, background: valColor }} />
       </div>
 
       {/* Description */}
-      <div style={{ fontSize: '11px', color: 'var(--muted)', lineHeight: 1.4, marginBottom: '6px' }}>{description}</div>
+      <div className="text-[11px] text-muted-foreground leading-snug mb-1.5">{description}</div>
 
-      {/* Gap tip — actionable hint when score is below max */}
+      {/* Gap tip */}
       {gap && gap.pts > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '4px 0', borderTop: '1px dashed var(--border)', marginTop: '4px' }}>
+        <div className="flex items-center gap-1.5 text-xs py-1 border-t border-dashed border-border mt-1">
           <span style={{ color: 'var(--amber)' }}>⚠</span>
-          <span style={{ color: 'var(--text)' }}>{gap.text}</span>
-          <span style={{ color: 'var(--green)', fontWeight: 600, marginLeft: 'auto', fontSize: '11px' }}>+{gap.pts} pts if resolved</span>
+          <span className="text-foreground">{gap.text}</span>
+          <span className="text-[11px] font-semibold ml-auto" style={{ color: 'var(--green)' }}>+{gap.pts} pts if resolved</span>
         </div>
       )}
 
       {/* Summary line */}
       {detail && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: 'var(--text)', padding: '4px 0', borderTop: '1px dashed var(--border)', marginTop: '4px' }}>
+        <div className="flex items-center gap-1 text-xs text-foreground py-1 border-t border-dashed border-border mt-1">
           <span style={{ color: 'var(--green)' }}>✓</span> {detail}
         </div>
       )}
 
       {/* Governed tool details */}
       {toolDetails && toolDetails.length > 0 && (() => {
-        const governed = toolDetails.filter(t => t.governed)
+        const governedTools = toolDetails.filter(t => t.governed)
         const ungoverned = toolDetails.filter(t => !t.governed)
         const routes: Record<string, number> = {}
-        governed.forEach(t => { const r = t.dominantRoute || 'rule'; routes[r] = (routes[r] || 0) + 1 })
+        governedTools.forEach(t => { const r = t.dominantRoute || 'rule'; routes[r] = (routes[r] || 0) + 1 })
         return (
-          <div style={{ marginTop: '4px' }}>
-            {governed.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', padding: '3px 0' }}>
-                <div><span style={{ color: 'var(--green)', fontWeight: 600 }}>✓ {governed.length} governed</span>
-                  <div style={{ fontSize: '11px', color: 'var(--muted)', marginLeft: '18px' }}>
-                    {governed.map(t => t.name).filter(Boolean).join(', ')}
+          <div className="mt-1">
+            {governedTools.length > 0 && (
+              <div className="flex items-center justify-between text-xs py-1">
+                <div>
+                  <span className="font-semibold" style={{ color: 'var(--green)' }}>✓ {governedTools.length} governed</span>
+                  <div className="text-[11px] text-muted-foreground ml-4">
+                    {governedTools.map(t => t.name).filter(Boolean).join(', ')}
                   </div>
                 </div>
-                <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                <span className="text-[11px] text-muted-foreground">
                   {Object.entries(routes).map(([r, c]) => `${c} ${r}`).join(', ')}
                 </span>
               </div>
             )}
             {ungoverned.length > 0 && ungoverned.slice(0, 5).map((t, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '2px 0' }}>
-                <span><span style={{ color: 'var(--amber)' }}>○</span> <span style={{ color: 'var(--muted)' }}>{t.name || '—'}</span></span>
-                {t.relevantAgents != null && <span style={{ fontSize: '11px', color: 'var(--muted)' }}>{t.coveredAgents ?? 0}/{t.relevantAgents} agents</span>}
+              <div key={i} className="flex justify-between text-xs py-0.5">
+                <span><span style={{ color: 'var(--amber)' }}>○</span> <span className="text-muted-foreground">{t.name || '—'}</span></span>
+                {t.relevantAgents != null && <span className="text-[11px] text-muted-foreground">{t.coveredAgents ?? 0}/{t.relevantAgents} agents</span>}
               </div>
             ))}
           </div>
@@ -756,12 +673,12 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
 
       {/* Signal Safety sub-items */}
       {subItems && subItems.map((item, i) => (
-        <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', padding: '3px 0' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div key={i} className="flex items-center justify-between text-xs py-1">
+          <div className="flex items-center gap-1.5">
             <span style={{ color: item.met ? 'var(--green)' : 'var(--muted)' }}>{item.met ? '✓' : '○'}</span>
             <span style={{ color: item.met ? 'var(--text)' : 'var(--muted)' }}>{item.label}</span>
           </div>
-          <span style={{ fontSize: '11px', color: 'var(--muted)' }}>{item.desc}</span>
+          <span className="text-[11px] text-muted-foreground">{item.desc}</span>
         </div>
       ))}
 
@@ -775,22 +692,22 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
         ]
         const met = opsRequired.filter(o => checklist[o.key]).length
         return (
-          <div style={{ marginTop: '4px', borderTop: '1px dashed var(--border)', paddingTop: '6px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-              <span style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.3px', color: 'var(--muted)' }}>Checklist</span>
-              <span style={{ fontSize: '11px', fontWeight: 600, color: met === opsRequired.length ? 'var(--green)' : 'var(--amber)' }}>
+          <div className="mt-1 border-t border-dashed border-border pt-1.5">
+            <div className="flex justify-between mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Checklist</span>
+              <span className="text-[11px] font-semibold" style={{ color: met === opsRequired.length ? 'var(--green)' : 'var(--amber)' }}>
                 {met}/{opsRequired.length} required
               </span>
             </div>
             {opsRequired.map(o => {
               const isMet = !!checklist[o.key]
               return (
-                <div key={o.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', padding: '3px 0' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div key={o.key} className="flex items-center justify-between text-xs py-1">
+                  <div className="flex items-center gap-1.5">
                     <span style={{ color: isMet ? 'var(--green)' : 'var(--amber)' }}>{isMet ? '✓' : '○'}</span>
                     <span style={{ color: isMet ? 'var(--text)' : 'var(--muted)' }}>{o.label}</span>
                   </div>
-                  <span style={{ fontSize: '11px', color: isMet ? 'var(--muted)' : 'var(--green)', fontWeight: isMet ? 400 : 600 }}>+75 pts</span>
+                  <span className="text-[11px]" style={{ color: isMet ? 'var(--muted)' : 'var(--green)', fontWeight: isMet ? 400 : 600 }}>+75 pts</span>
                 </div>
               )
             })}
@@ -800,19 +717,16 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
 
       {/* Platform upsell rows */}
       {platformRows && platformRows.map((row, i) => (
-        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '3px 0' }}>
-          <span style={{ color: 'var(--muted)' }}>○</span>
-          <span style={{ color: 'var(--muted)' }}>{row.label}</span>
-          <span style={{ fontSize: '11px', color: 'var(--muted)', marginLeft: 'auto' }}>{row.desc}</span>
-          <span onClick={() => { window.location.hash = 'settings' }} style={{ fontSize: '11px', color: 'var(--accent)', cursor: 'pointer', flexShrink: 0 }}>Connect →</span>
+        <div key={i} className="flex items-center gap-1.5 text-xs py-1">
+          <span className="text-muted-foreground">○</span>
+          <span className="text-muted-foreground">{row.label}</span>
+          <span className="text-[11px] text-muted-foreground ml-auto">{row.desc}</span>
+          <span onClick={() => { window.location.hash = 'settings' }} className="text-[11px] text-primary cursor-pointer shrink-0 hover:underline">Connect →</span>
         </div>
       ))}
 
       {fixAction && (
-        <button onClick={fixAction} style={{
-          marginTop: '8px', fontSize: '11px', padding: '3px 12px', borderRadius: 'var(--radius)',
-          background: 'var(--accent)', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 500,
-        }}>Fix</button>
+        <Button size="sm" className="mt-2 text-[11px] h-7" onClick={fixAction}>Fix</Button>
       )}
     </div>
   )

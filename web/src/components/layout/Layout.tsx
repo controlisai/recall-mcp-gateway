@@ -15,7 +15,7 @@ import { usePageStats } from '@/hooks/use-page-stats'
 import type { PageId } from '@/lib/types'
 
 const sidebarStyle = {
-  "--sidebar-width": "16rem",
+  "--sidebar-width": "13rem",
   "--sidebar-width-icon": "3rem",
 } as React.CSSProperties
 
@@ -77,12 +77,12 @@ export function Layout() {
 
   return (
     <SidebarProvider style={sidebarStyle}>
-      <div className="flex h-screen w-full">
+      <div className="flex h-screen w-full overflow-hidden">
         <Sidebar page={page} onPageChange={onPageChange} />
-        <SidebarInset className="flex flex-col flex-1 overflow-hidden border-l border-border">
+        <SidebarInset className="flex flex-col flex-1 min-w-0 overflow-hidden border-l border-border">
           <TopBar />
           {pageStats && <PageStatsStrip stats={pageStats} />}
-          <main className="flex-1 overflow-auto p-0 bg-background">
+          <main className="flex-1 min-h-0 overflow-hidden p-0 bg-background">
             <PageContent page={page} />
           </main>
         </SidebarInset>

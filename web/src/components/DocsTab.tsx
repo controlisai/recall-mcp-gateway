@@ -46,14 +46,16 @@ export function DocsTab() {
   const content = docs[active] || '<p style="color:var(--muted)">Section not found</p>'
 
   return (
-    <div className="p-4 space-y-4">
-      <PageHeader
-        title="Documentation"
-        icon={<BookOpen className="w-5 h-5 text-primary" />}
-        description="Gateway configuration, API reference, and integration guides."
-      />
+    <div className="flex flex-col h-full">
+      <div className="p-4 pb-3">
+        <PageHeader
+          title="Documentation"
+          icon={<BookOpen className="w-5 h-5 text-primary" />}
+          description="Gateway configuration, API reference, and integration guides."
+        />
+      </div>
 
-      <div className="bg-card rounded-lg shadow-[0_0_8px_rgba(0,0,0,0.05)] overflow-hidden" style={{ display: 'flex', minHeight: '600px' }}>
+      <div className="bg-card border-t border-border overflow-hidden flex-1 min-h-0 min-w-0" style={{ display: 'flex' }}>
         {/* Left nav */}
         <div style={{
           width: '200px', flexShrink: 0, overflow: 'auto',
@@ -84,7 +86,7 @@ export function DocsTab() {
         {/* Right content */}
         <div ref={contentRef} style={{ flex: 1, overflow: 'auto', padding: '24px 32px' }}>
           <style>{docsStyles}</style>
-          <div dangerouslySetInnerHTML={{ __html: content }} style={{ maxWidth: '800px' }} />
+          <div className="docs-content" dangerouslySetInnerHTML={{ __html: content }} style={{ maxWidth: '800px' }} />
         </div>
       </div>
     </div>
@@ -92,20 +94,6 @@ export function DocsTab() {
 }
 
 const docsStyles = `
-div[style] h2 { font-size: 20px; font-weight: 700; color: var(--text); margin: 0 0 12px; }
-div[style] h3 { font-size: 15px; font-weight: 600; color: var(--text); margin: 20px 0 8px; }
-div[style] h4 { font-size: 13px; font-weight: 600; color: var(--text); margin: 16px 0 6px; }
-div[style] p { font-size: 13px; color: var(--text); line-height: 1.6; margin: 0 0 8px; }
-div[style] ul, div[style] ol { font-size: 13px; color: var(--text); line-height: 1.6; margin: 0 0 8px; padding-left: 20px; }
-div[style] li { margin-bottom: 4px; }
-div[style] code { font-family: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', monospace; font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 3px; }
-div[style] pre { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; overflow-x: auto; margin: 8px 0 12px; }
-div[style] pre code { background: none; padding: 0; font-size: 12px; line-height: 1.5; }
-div[style] table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 12px; }
-div[style] th { text-align: left; padding: 6px 10px; border-bottom: 2px solid var(--border); color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
-div[style] td { padding: 6px 10px; border-bottom: 1px solid var(--border); color: var(--text); vertical-align: top; }
-div[style] a { color: var(--accent); }
-div[style] svg { max-width: 100%; height: auto; }
 .docs-content h2 { font-size: 20px; font-weight: 700; color: var(--text); margin: 0 0 12px; }
 .docs-content h3 { font-size: 15px; font-weight: 600; color: var(--text); margin: 20px 0 8px; }
 .docs-content h4 { font-size: 13px; font-weight: 600; color: var(--text); margin: 16px 0 6px; }

@@ -169,14 +169,16 @@ export function SettingsTab() {
   }
 
   return (
-    <div className="p-4 space-y-4">
-      <PageHeader
-        title="Settings"
-        icon={<Settings className="w-5 h-5 text-primary" />}
-        description="Gateway configuration, notifications, audit storage, and platform connection."
-      />
+    <div className="flex flex-col h-full">
+      <div className="p-4 pb-3">
+        <PageHeader
+          title="Settings"
+          icon={<Settings className="w-5 h-5 text-primary" />}
+          description="Gateway configuration, notifications, audit storage, and platform connection."
+        />
+      </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+      <div className="flex-1 overflow-auto border-t border-border p-4" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', alignContent: 'start' }}>
         {/* Left column: Configuration */}
         <div className="space-y-5">
 
