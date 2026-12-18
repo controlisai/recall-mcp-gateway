@@ -108,10 +108,14 @@ func (r *Registry) Resolve(modelName string) (*ResolveResult, error) {
 					if ok {
 						cfg := r.findProvider(a.FallbackProvider)
 						if cfg != nil {
+							fallbackModel := a.FallbackModel
+							if fallbackModel == "" {
+								fallbackModel = a.Model // use primary model name if no fallback model specified
+							}
 							return &ResolveResult{
 								Adapter:        adapter,
 								Provider:       *cfg,
-								Model:          a.FallbackModel,
+								Model:          fallbackModel,
 								RequestedModel: requestedModel,
 							}, nil
 						}

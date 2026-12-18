@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -440,6 +441,7 @@ func (h *ProviderHandlers) reloadAliases() {
 	}
 	aliases, err := h.deps.Aliases.LoadAliases()
 	if err != nil {
+		slog.Error("failed to reload aliases", "error", err)
 		return
 	}
 	h.deps.Registry.LoadAliases(aliases)
@@ -449,6 +451,7 @@ func (h *ProviderHandlers) reloadAliases() {
 func (h *ProviderHandlers) reloadProviders() {
 	providers, err := h.deps.Store.LoadProviders()
 	if err != nil {
+		slog.Error("failed to reload providers", "error", err)
 		return
 	}
 	h.deps.Registry.LoadProviders(providers)
