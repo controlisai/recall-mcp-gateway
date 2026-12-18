@@ -60,7 +60,7 @@ const emptyRuleForm: RuleFormState = {
 }
 
 export function RulesEditor() {
-  const defaultAction = useGatewayStore(s => s.defaultAction)
+  const sseDefaultAction = useGatewayStore(s => s.defaultAction)
   const toolProfiles = useGatewayStore(s => s.tools)
   const servers = useGatewayStore(s => s.servers)
   const serverNames = useMemo(() => new Set(servers.map(sv => sv.name)), [servers])
@@ -101,6 +101,12 @@ export function RulesEditor() {
       } catch { /* ignore */ }
     }
   }, [])
+
+  // Derive default action from stored * rule (source of truth), fall back to SSE init value
+  const defaultAction = useMemo(() => {
+    const starRule = rules.find(r => r.tool === '*')
+    return starRule ? starRule.action : sseDefaultAction
+  }, [rules, sseDefaultAction])
 
   // Filter out default * rule from table
   const displayRules = useMemo(() =>
@@ -165,21 +171,31 @@ export function RulesEditor() {
       if (form.action === 'rate_limit' && form.rateLimit) payload.rate_limit = form.rateLimit
       if ((form.action === 'require_approval') && form.notify) payload.notify = form.notify
       if (form.action === 'require_approval') {
-        payload.retry_method = form.retryMethod
-        if (form.statusWebhook) payload.status_webhook = form.statusWebhook
+        payload.retryMethod = form.retryMethod
+        if (form.statusWebhook) payload.statusWebhook = form.statusWebhook
       }
       if (form.action === 'require_consent') {
         const cf: Record<string, unknown> = {}
         if (form.consentTitle) cf.title = form.consentTitle
         if (form.consentDescription) cf.description = form.consentDescription
         if (form.consentFields) cf.fields = form.consentFields.split(',').map(s => s.trim()).filter(Boolean)
-        if (Object.keys(cf).length > 0) payload.consent_form = cf
+        if (Object.keys(cf).length > 0) payload.consentForm = cf
       }
       // If editing, delete old rule first
       if (editingIndex !== null) {
         await deleteRule(editingIndex)
       }
       await createRule(payload as unknown as RuleEntry)
+
+      // Ensure * default rule stays last (delete + re-add if it shifted)
+      const refreshed = await fetchRulesConfig()
+      const freshRules: RuleEntry[] = refreshed.rules || []
+      const starIdx = freshRules.findIndex(r => r.tool === '*')
+      if (starIdx >= 0 && starIdx < freshRules.length - 1) {
+        await deleteRule(starIdx)
+        await createRule({ tool: '*', action: freshRules[starIdx].action } as unknown as RuleEntry)
+      }
+
       resetForm()
       await loadData()
     } catch (e) {

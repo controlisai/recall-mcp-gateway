@@ -236,7 +236,7 @@ export function AuditHistory() {
                 ].map(col => (
                   <th key={col.key}
                     onClick={() => { setSortAsc(sortCol === col.key ? !sortAsc : false); setSortCol(col.key) }}
-                    className={`px-4 py-1.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-muted/30 sticky top-0 z-[1] cursor-pointer select-none ${col.pl ? 'pl-10' : ''} ${col.pr ? 'pr-10' : ''}`}
+                    className={`px-4 py-1.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-card sticky top-0 z-[1] border-b border-border cursor-pointer select-none ${col.pl ? 'pl-10' : ''} ${col.pr ? 'pr-10' : ''}`}
                   >
                     {col.label}
                     {sortCol === col.key && <span className="ml-1 text-[10px]">{sortAsc ? '▲' : '▼'}</span>}
