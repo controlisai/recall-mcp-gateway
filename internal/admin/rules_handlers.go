@@ -45,6 +45,20 @@ func (h *RulesHandlers) handleRules(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		allRules := h.ruleEngine.Rules()
+		// Filter by rule_type if specified
+		if rt := r.URL.Query().Get("rule_type"); rt != "" {
+			var filtered []config.RuleConfig
+			for _, rule := range allRules {
+				ruleType := rule.RuleType
+				if ruleType == "" {
+					ruleType = "mcp"
+				}
+				if ruleType == rt {
+					filtered = append(filtered, rule)
+				}
+			}
+			allRules = filtered
+		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"rules": allRules,
 			"count": len(allRules),

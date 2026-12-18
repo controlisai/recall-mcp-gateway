@@ -176,3 +176,30 @@ type ProviderUsageSummary struct {
 	OutputTokens int64   `json:"output_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
 }
+
+// ModelAlias maps a virtual model name to a specific provider and model.
+type ModelAlias struct {
+	Alias            string    `json:"alias" yaml:"alias"`
+	Provider         string    `json:"provider" yaml:"provider"`
+	Model            string    `json:"model" yaml:"model"`
+	FallbackProvider string    `json:"fallback_provider,omitempty" yaml:"fallback_provider"`
+	FallbackModel    string    `json:"fallback_model,omitempty" yaml:"fallback_model"`
+	Enabled          bool      `json:"enabled" yaml:"enabled"`
+	UpdatedAt        time.Time `json:"updated_at" yaml:"-"`
+}
+
+// UsageFilter holds optional filters for usage summary queries.
+type UsageFilter struct {
+	From     string // RFC3339 timestamp
+	AgentID  string // filter by agent (empty = all)
+	Provider string // filter by provider (empty = all)
+}
+
+// UsageTrendPoint is a single data point in a usage trend (one per day).
+type UsageTrendPoint struct {
+	Date         string  `json:"date"`          // YYYY-MM-DD
+	Calls        int     `json:"calls"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CostUSD      float64 `json:"cost_usd"`
+}

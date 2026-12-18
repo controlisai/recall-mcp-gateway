@@ -229,6 +229,79 @@ func TestInferProviderType(t *testing.T) {
 	}
 }
 
+func TestResolve_AliasToProvider(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai-prod", Type: ProviderOpenAI, Enabled: true, IsDefault: true},
+	)
+	r.LoadAliases([]ModelAlias{
+		{Alias: "fast", Provider: "openai-prod", Model: "gpt-4o-mini", Enabled: true},
+	})
+
+	result, err := r.Resolve("fast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Model != "gpt-4o-mini" {
+		t.Errorf("model = %q, want gpt-4o-mini", result.Model)
+	}
+	if result.Provider.Name != "openai-prod" {
+		t.Errorf("provider = %q, want openai-prod", result.Provider.Name)
+	}
+	if result.RequestedModel != "fast" {
+		t.Errorf("requested_model = %q, want fast", result.RequestedModel)
+	}
+}
+
+func TestResolve_AliasDisabled(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai-prod", Type: ProviderOpenAI, Enabled: true, IsDefault: true},
+	)
+	r.LoadAliases([]ModelAlias{
+		{Alias: "fast", Provider: "openai-prod", Model: "gpt-4o-mini", Enabled: false},
+	})
+
+	// "fast" alias is disabled, so it falls through to InferProviderType which won't match
+	_, err := r.Resolve("fast")
+	if err == nil {
+		t.Error("expected error for disabled alias, got nil")
+	}
+}
+
+func TestResolve_AliasFallback(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "anthropic-prod", Type: ProviderAnthropic, Enabled: true, IsDefault: true},
+		// openai-prod is NOT loaded — primary provider missing
+	)
+	r.LoadAliases([]ModelAlias{
+		{Alias: "smart", Provider: "openai-prod", Model: "gpt-4o",
+			FallbackProvider: "anthropic-prod", FallbackModel: "claude-sonnet-4-5-20250514", Enabled: true},
+	})
+
+	result, err := r.Resolve("smart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Provider.Name != "anthropic-prod" {
+		t.Errorf("provider = %q, want anthropic-prod (fallback)", result.Provider.Name)
+	}
+	if result.Model != "claude-sonnet-4-5-20250514" {
+		t.Errorf("model = %q, want claude-sonnet (fallback)", result.Model)
+	}
+}
+
+func TestAliases_ReturnsCopy(t *testing.T) {
+	r := NewRegistry()
+	r.LoadAliases([]ModelAlias{{Alias: "test", Provider: "p", Model: "m", Enabled: true}})
+	aliases := r.Aliases()
+	if len(aliases) != 1 {
+		t.Fatalf("got %d aliases", len(aliases))
+	}
+	aliases[0].Alias = "mutated"
+	if r.Aliases()[0].Alias == "mutated" {
+		t.Error("Aliases() returned reference, not copy")
+	}
+}
+
 func TestProviders_ReturnsCopy(t *testing.T) {
 	r := newTestRegistry(ProviderConfig{
 		Name: "openai-prod", Type: ProviderOpenAI, Enabled: true,

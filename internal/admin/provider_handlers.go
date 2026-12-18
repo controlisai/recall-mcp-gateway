@@ -20,12 +20,22 @@ type ProviderHandlerDeps struct {
 	Cost     *models.CostCalculator
 	Usage    UsageStore
 	Pricing  models.PricingStore
+	Aliases  AliasStore
+}
+
+// AliasStore manages model aliases in the database.
+type AliasStore interface {
+	LoadAliases() ([]models.ModelAlias, error)
+	SaveAlias(a *models.ModelAlias) error
+	DeleteAlias(alias string) error
 }
 
 // UsageStore provides model usage queries.
 type UsageStore interface {
 	QueryModelUsage(agentID, model, provider, from string, limit int) ([]models.ModelUsageRecord, error)
 	ModelUsageSummary(from string) (*models.UsageSummary, error)
+	ModelUsageSummaryFiltered(filter models.UsageFilter) (*models.UsageSummary, error)
+	ModelUsageTrend(from string) ([]models.UsageTrendPoint, error)
 }
 
 // ProviderHandlers provides HTTP handlers for provider management.
@@ -43,8 +53,11 @@ func (h *ProviderHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/providers", h.handleProviders)
 	mux.HandleFunc("/admin/v1/providers/", h.handleProviderByName)
 	mux.HandleFunc("/admin/v1/models/pricing", h.handlePricing)
+	mux.HandleFunc("/admin/v1/models/aliases", h.handleAliases)
+	mux.HandleFunc("/admin/v1/models/aliases/", h.handleAliasByName)
 	mux.HandleFunc("/admin/v1/models/usage", h.handleUsage)
 	mux.HandleFunc("/admin/v1/models/usage/summary", h.handleUsageSummary)
+	mux.HandleFunc("/admin/v1/models/usage/trend", h.handleUsageTrend)
 }
 
 func (h *ProviderHandlers) handleProviders(w http.ResponseWriter, r *http.Request) {
@@ -276,19 +289,160 @@ func (h *ProviderHandlers) handleUsageSummary(w http.ResponseWriter, r *http.Req
 	}
 	w.Header().Set("Content-Type", "application/json")
 
-	from := r.URL.Query().Get("from")
+	q := r.URL.Query()
+	from := q.Get("from")
 	if from == "" {
-		// Default to 24h
 		from = time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
 	}
 
-	summary, err := h.deps.Usage.ModelUsageSummary(from)
+	filter := models.UsageFilter{
+		From:     from,
+		AgentID:  q.Get("agent"),
+		Provider: q.Get("provider"),
+	}
+
+	summary, err := h.deps.Usage.ModelUsageSummaryFiltered(filter)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query summary"})
 		return
 	}
 	json.NewEncoder(w).Encode(summary)
+}
+
+func (h *ProviderHandlers) handleUsageTrend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+
+	period := r.URL.Query().Get("period")
+	if period == "" {
+		period = "7d"
+	}
+
+	// Parse period to determine start date
+	days := 7
+	switch period {
+	case "24h", "1d":
+		days = 1
+	case "7d":
+		days = 7
+	case "30d":
+		days = 30
+	}
+	from := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339)
+
+	trend, err := h.deps.Usage.ModelUsageTrend(from)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query trend"})
+		return
+	}
+	if trend == nil {
+		trend = []models.UsageTrendPoint{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"trend": trend, "period": period})
+}
+
+func (h *ProviderHandlers) handleAliases(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if h.deps.Aliases == nil {
+		json.NewEncoder(w).Encode(map[string]any{"aliases": []any{}})
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		aliases, err := h.deps.Aliases.LoadAliases()
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to load aliases"})
+			return
+		}
+		if aliases == nil {
+			aliases = []models.ModelAlias{}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"aliases": aliases})
+
+	case http.MethodPost:
+		var alias models.ModelAlias
+		if err := json.NewDecoder(r.Body).Decode(&alias); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if alias.Alias == "" || alias.Provider == "" || alias.Model == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "alias, provider, and model are required"})
+			return
+		}
+		alias.UpdatedAt = time.Now().UTC()
+		if err := h.deps.Aliases.SaveAlias(&alias); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to save alias"})
+			return
+		}
+		h.reloadAliases()
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(alias)
+
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *ProviderHandlers) handleAliasByName(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	alias := strings.TrimPrefix(r.URL.Path, "/admin/v1/models/aliases/")
+	if alias == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "alias name required"})
+		return
+	}
+
+	switch r.Method {
+	case http.MethodPut:
+		var update models.ModelAlias
+		if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON"})
+			return
+		}
+		update.Alias = alias
+		update.UpdatedAt = time.Now().UTC()
+		if err := h.deps.Aliases.SaveAlias(&update); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to update alias"})
+			return
+		}
+		h.reloadAliases()
+		json.NewEncoder(w).Encode(update)
+
+	case http.MethodDelete:
+		if err := h.deps.Aliases.DeleteAlias(alias); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to delete alias"})
+			return
+		}
+		h.reloadAliases()
+		json.NewEncoder(w).Encode(map[string]string{"status": "deleted", "alias": alias})
+
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *ProviderHandlers) reloadAliases() {
+	if h.deps.Aliases == nil {
+		return
+	}
+	aliases, err := h.deps.Aliases.LoadAliases()
+	if err != nil {
+		return
+	}
+	h.deps.Registry.LoadAliases(aliases)
 }
 
 // reloadProviders reloads provider configs from DB into the registry.

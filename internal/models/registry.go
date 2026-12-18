@@ -11,6 +11,7 @@ import (
 type Registry struct {
 	mu        sync.RWMutex
 	providers []ProviderConfig
+	aliases   []ModelAlias
 	adapters  map[string]Adapter // keyed by provider name
 	factories map[ProviderType]AdapterFactory
 }
@@ -61,6 +62,22 @@ func (r *Registry) Providers() []ProviderConfig {
 	return out
 }
 
+// LoadAliases replaces the alias list.
+func (r *Registry) LoadAliases(aliases []ModelAlias) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.aliases = aliases
+}
+
+// Aliases returns a copy of the current alias list.
+func (r *Registry) Aliases() []ModelAlias {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]ModelAlias, len(r.aliases))
+	copy(out, r.aliases)
+	return out
+}
+
 // ResolveResult holds the resolved provider and model for a request.
 type ResolveResult struct {
 	Adapter        Adapter
@@ -79,6 +96,41 @@ func (r *Registry) Resolve(modelName string) (*ResolveResult, error) {
 	defer r.mu.RUnlock()
 
 	requestedModel := modelName
+
+	// Check aliases first
+	for _, a := range r.aliases {
+		if a.Alias == modelName && a.Enabled {
+			adapter, ok := r.adapters[a.Provider]
+			if !ok {
+				// Try fallback
+				if a.FallbackProvider != "" {
+					adapter, ok = r.adapters[a.FallbackProvider]
+					if ok {
+						cfg := r.findProvider(a.FallbackProvider)
+						if cfg != nil {
+							return &ResolveResult{
+								Adapter:        adapter,
+								Provider:       *cfg,
+								Model:          a.FallbackModel,
+								RequestedModel: requestedModel,
+							}, nil
+						}
+					}
+				}
+				return nil, fmt.Errorf("alias %q: provider %q not found or disabled", a.Alias, a.Provider)
+			}
+			cfg := r.findProvider(a.Provider)
+			if cfg == nil {
+				return nil, fmt.Errorf("alias %q: provider %q config not found", a.Alias, a.Provider)
+			}
+			return &ResolveResult{
+				Adapter:        adapter,
+				Provider:       *cfg,
+				Model:          a.Model,
+				RequestedModel: requestedModel,
+			}, nil
+		}
+	}
 
 	// Check for explicit provider prefix: "provider-name/model-name"
 	if idx := strings.Index(modelName, "/"); idx > 0 {

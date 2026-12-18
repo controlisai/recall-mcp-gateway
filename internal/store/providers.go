@@ -245,6 +245,132 @@ func (g *GatewayDB) SaveModelPricing(p *models.ModelPricing) error {
 	return err
 }
 
+// ModelUsageSummaryFiltered returns aggregated usage stats with optional agent/provider filters.
+func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*models.UsageSummary, error) {
+	summary := &models.UsageSummary{
+		ByAgent:    make(map[string]*models.AgentUsageSummary),
+		ByModel:    make(map[string]*models.ModelUsageSummary),
+		ByProvider: make(map[string]*models.ProviderUsageSummary),
+	}
+
+	query := `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
+		FROM model_usage WHERE 1=1`
+	var args []any
+	argN := 0
+
+	addFilter := func(col, val string) {
+		if val == "" {
+			return
+		}
+		argN++
+		if g.isPostgres {
+			query += fmt.Sprintf(" AND %s = $%d", col, argN)
+		} else {
+			query += fmt.Sprintf(" AND %s = ?", col)
+		}
+		args = append(args, val)
+	}
+
+	if filter.From != "" {
+		argN++
+		if g.isPostgres {
+			query += fmt.Sprintf(" AND timestamp >= $%d", argN)
+		} else {
+			query += " AND timestamp >= ?"
+		}
+		args = append(args, filter.From)
+	}
+	addFilter("agent_id", filter.AgentID)
+	addFilter("provider", filter.Provider)
+
+	query += " GROUP BY agent_id, provider, model"
+
+	rows, err := g.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query usage summary: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var agentID, provider, model string
+		var calls int
+		var inputTokens, outputTokens int64
+		var costUSD float64
+		if err := rows.Scan(&agentID, &provider, &model, &calls, &inputTokens, &outputTokens, &costUSD); err != nil {
+			return nil, fmt.Errorf("scan usage summary: %w", err)
+		}
+
+		summary.TotalCalls += calls
+		summary.TotalInputTokens += inputTokens
+		summary.TotalOutputTokens += outputTokens
+		summary.TotalCostUSD += costUSD
+
+		if _, ok := summary.ByAgent[agentID]; !ok {
+			summary.ByAgent[agentID] = &models.AgentUsageSummary{}
+		}
+		a := summary.ByAgent[agentID]
+		a.Calls += calls
+		a.InputTokens += inputTokens
+		a.OutputTokens += outputTokens
+		a.CostUSD += costUSD
+
+		if _, ok := summary.ByModel[model]; !ok {
+			summary.ByModel[model] = &models.ModelUsageSummary{}
+		}
+		m := summary.ByModel[model]
+		m.Calls += calls
+		m.InputTokens += inputTokens
+		m.OutputTokens += outputTokens
+		m.CostUSD += costUSD
+
+		if _, ok := summary.ByProvider[provider]; !ok {
+			summary.ByProvider[provider] = &models.ProviderUsageSummary{}
+		}
+		pr := summary.ByProvider[provider]
+		pr.Calls += calls
+		pr.InputTokens += inputTokens
+		pr.OutputTokens += outputTokens
+		pr.CostUSD += costUSD
+	}
+
+	return summary, rows.Err()
+}
+
+// ModelUsageTrend returns daily usage aggregates from the given start time.
+func (g *GatewayDB) ModelUsageTrend(from string) ([]models.UsageTrendPoint, error) {
+	var dateExpr string
+	if g.isPostgres {
+		dateExpr = "LEFT(timestamp, 10)"
+	} else {
+		dateExpr = "SUBSTR(timestamp, 1, 10)"
+	}
+
+	query := fmt.Sprintf(`SELECT %s as day, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
+		FROM model_usage WHERE timestamp >= %s GROUP BY day ORDER BY day`,
+		dateExpr, func() string {
+			if g.isPostgres {
+				return "$1"
+			}
+			return "?"
+		}())
+
+	rows, err := g.db.Query(query, from)
+	if err != nil {
+		return nil, fmt.Errorf("query usage trend: %w", err)
+	}
+	defer rows.Close()
+
+	var trend []models.UsageTrendPoint
+	for rows.Next() {
+		var p models.UsageTrendPoint
+		if err := rows.Scan(&p.Date, &p.Calls, &p.InputTokens, &p.OutputTokens, &p.CostUSD); err != nil {
+			return nil, fmt.Errorf("scan usage trend: %w", err)
+		}
+		trend = append(trend, p)
+	}
+	return trend, rows.Err()
+}
+
 // ModelUsageSummary returns aggregated usage stats for the given time range.
 func (g *GatewayDB) ModelUsageSummary(from string) (*models.UsageSummary, error) {
 	summary := &models.UsageSummary{

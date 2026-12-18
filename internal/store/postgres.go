@@ -300,6 +300,17 @@ func (g *GatewayDB) createSchemaPG() error {
 
 	// Add call_type column to audit table if missing (migration for existing DBs).
 	g.addColumnIfMissing("audit", "call_type", "TEXT DEFAULT 'tool'")
+
+	// Create model_aliases table if missing (Phase C migration).
+	g.db.Exec(`CREATE TABLE IF NOT EXISTS model_aliases (
+		alias              TEXT PRIMARY KEY,
+		provider           TEXT NOT NULL,
+		model              TEXT NOT NULL,
+		fallback_provider  TEXT DEFAULT '',
+		fallback_model     TEXT DEFAULT '',
+		enabled            INTEGER DEFAULT 1,
+		updated_at         TEXT NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT
+	)`)
 	// Add rule_type column to rules table if missing (Phase B migration).
 	g.addColumnIfMissing("rules", "rule_type", "TEXT DEFAULT 'mcp'")
 

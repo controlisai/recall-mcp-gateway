@@ -978,6 +978,15 @@ func main() {
 			}
 		}
 
+		// Load model aliases from DB
+		dbAliases, err := gwDB.LoadAliases()
+		if err != nil {
+			slog.Error("failed to load model aliases from DB", "error", err)
+		} else if len(dbAliases) > 0 {
+			modelRegistry.LoadAliases(dbAliases)
+			slog.Info("model aliases loaded", "count", len(dbAliases))
+		}
+
 		// Cost calculator
 		costCalc = models.NewCostCalculator()
 		pricing, err := gwDB.LoadModelPricing()
@@ -1021,6 +1030,12 @@ func main() {
 				return res.AgentID, res.Source
 			},
 			OnModelCall: func(event models.ModelCallEvent) {
+				// Pack token data into arguments so FeedRow can display it
+				args := map[string]any{
+					"input_tokens":  event.InputTokens,
+					"output_tokens": event.OutputTokens,
+					"cached_tokens": event.CachedTokens,
+				}
 				entry := audit.Entry{
 					Timestamp:      event.Timestamp,
 					RequestID:      event.RequestID,
@@ -1030,11 +1045,21 @@ func main() {
 					Decision:       event.Decision,
 					DecisionReason: event.DecisionReason,
 					LatencyMs:      int64(event.LatencyMs),
+					Arguments:      args,
 					CostPerCall:    event.CostUSD,
 					IsError:        event.IsError,
 					ErrorMessage:   event.ErrorMessage,
 					IdentitySource: event.IdentitySource,
 					CallType:       "model",
+				}
+				// Map PII signals to audit signal entries
+				for _, s := range event.Signals {
+					entry.Signals = append(entry.Signals, audit.SignalEntry{
+						Name:     s.Name,
+						Category: s.Category,
+						Severity: s.Severity,
+						Message:  s.Message,
+					})
 				}
 				auditor.Log(entry)
 			},
@@ -1050,6 +1075,7 @@ func main() {
 			Cost:     costCalc,
 			Usage:    gwDB,
 			Pricing:  gwDB,
+			Aliases:  gwDB,
 		}).RegisterRoutes(mux)
 	}
 

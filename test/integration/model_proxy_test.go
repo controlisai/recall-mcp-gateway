@@ -11,6 +11,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/admin"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
+	"github.com/controlisai/recall-mcp-gateway/internal/rules"
 	modelopenai "github.com/controlisai/recall-mcp-gateway/internal/models/openai"
 	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
 	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"
@@ -1154,6 +1155,217 @@ func TestModelProxy_PIIDetected_InAudit(t *testing.T) {
 	}
 	if capturedSignals[0].Name != "credit_card" {
 		t.Errorf("signal name = %q", capturedSignals[0].Name)
+	}
+}
+
+// --- Phase C: Alias Integration Tests ---
+
+func TestAlias_CRUD(t *testing.T) {
+	db := setupTestDB(t)
+
+	// Save
+	alias := &models.ModelAlias{
+		Alias:    "fast",
+		Provider: "openai-prod",
+		Model:    "gpt-4o-mini",
+		Enabled:  true,
+	}
+	if err := db.SaveAlias(alias); err != nil {
+		t.Fatal(err)
+	}
+
+	// Load
+	aliases, err := db.LoadAliases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aliases) != 1 {
+		t.Fatalf("aliases = %d, want 1", len(aliases))
+	}
+	if aliases[0].Model != "gpt-4o-mini" {
+		t.Errorf("model = %q", aliases[0].Model)
+	}
+
+	// Update
+	alias.Model = "gpt-4o"
+	db.SaveAlias(alias)
+	aliases, _ = db.LoadAliases()
+	if aliases[0].Model != "gpt-4o" {
+		t.Errorf("model after update = %q", aliases[0].Model)
+	}
+
+	// Delete
+	db.DeleteAlias("fast")
+	aliases, _ = db.LoadAliases()
+	if len(aliases) != 0 {
+		t.Errorf("aliases after delete = %d", len(aliases))
+	}
+}
+
+func TestAlias_ResolvesInFullLifecycle(t *testing.T) {
+	llm := mockLLMServer(t)
+	defer llm.Close()
+
+	db := setupTestDB(t)
+	db.SeedModelPricing()
+
+	registry := setupTestRegistry()
+	registry.LoadProviders([]models.ProviderConfig{{
+		Name: "openai-test", Type: models.ProviderOpenAI, BaseURL: llm.URL,
+		APIKey: "sk-test", Enabled: true, IsDefault: true,
+	}})
+	registry.LoadAliases([]models.ModelAlias{
+		{Alias: "fast", Provider: "openai-test", Model: "gpt-4o-mini", Enabled: true},
+	})
+
+	handler := models.ChatCompletionsHandler(models.HandlerDeps{
+		Registry:       registry,
+		CostCalculator: models.NewCostCalculator(),
+		UsageStore:     db,
+		AgentResolver:  func(_ *http.Request) (string, string) { return "agent", "test" },
+	})
+
+	body := `{"model":"fast","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	records, _ := db.QueryModelUsage("agent", "", "", "", 100)
+	if len(records) != 1 {
+		t.Fatalf("records = %d", len(records))
+	}
+	if records[0].Model != "gpt-4o-mini" {
+		t.Errorf("model = %q, want gpt-4o-mini (resolved from alias)", records[0].Model)
+	}
+	if records[0].RequestedModel != "fast" {
+		t.Errorf("requested_model = %q, want fast", records[0].RequestedModel)
+	}
+}
+
+func TestAlias_AdminAPI(t *testing.T) {
+	db := setupTestDB(t)
+	registry := setupTestRegistry()
+
+	handlers := admin.NewProviderHandlers(admin.ProviderHandlerDeps{
+		Store: db, Registry: registry, Cost: models.NewCostCalculator(),
+		Usage: db, Pricing: db, Aliases: db,
+	})
+	mux := http.NewServeMux()
+	handlers.RegisterRoutes(mux)
+
+	// POST alias
+	body := `{"alias":"fast","provider":"openai","model":"gpt-4o-mini","enabled":true}`
+	req := httptest.NewRequest("POST", "/admin/v1/models/aliases", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	// GET aliases
+	req = httptest.NewRequest("GET", "/admin/v1/models/aliases", nil)
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var listResp struct {
+		Aliases []models.ModelAlias `json:"aliases"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &listResp)
+	if len(listResp.Aliases) != 1 {
+		t.Fatalf("aliases = %d", len(listResp.Aliases))
+	}
+
+	// DELETE alias
+	req = httptest.NewRequest("DELETE", "/admin/v1/models/aliases/fast", nil)
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("DELETE status = %d", w.Code)
+	}
+}
+
+// --- Phase C: Trend + Filtered Summary Tests ---
+
+func TestUsageTrend(t *testing.T) {
+	db := setupTestDB(t)
+
+	// Insert data
+	db.RecordModelUsage(&models.ModelUsageRecord{
+		Timestamp: time.Now().UTC(), RequestID: "r1", AgentID: "agent",
+		Provider: "openai", Model: "gpt-4o", InputTokens: 100, OutputTokens: 50,
+		EstimatedCostUSD: 0.01, Status: "success",
+	})
+
+	from := time.Now().UTC().AddDate(0, 0, -1).Format(time.RFC3339)
+	trend, err := db.ModelUsageTrend(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trend) != 1 {
+		t.Fatalf("trend points = %d, want 1", len(trend))
+	}
+	if trend[0].Calls != 1 {
+		t.Errorf("calls = %d", trend[0].Calls)
+	}
+	if trend[0].CostUSD != 0.01 {
+		t.Errorf("cost = %f", trend[0].CostUSD)
+	}
+}
+
+func TestUsageSummary_AgentFilter(t *testing.T) {
+	db := setupTestDB(t)
+
+	db.RecordModelUsage(&models.ModelUsageRecord{
+		Timestamp: time.Now().UTC(), RequestID: "r1", AgentID: "agent-a",
+		Provider: "openai", Model: "gpt-4o", InputTokens: 100, EstimatedCostUSD: 0.01, Status: "success",
+	})
+	db.RecordModelUsage(&models.ModelUsageRecord{
+		Timestamp: time.Now().UTC(), RequestID: "r2", AgentID: "agent-b",
+		Provider: "openai", Model: "gpt-4o", InputTokens: 200, EstimatedCostUSD: 0.02, Status: "success",
+	})
+
+	// Filter by agent-a
+	summary, err := db.ModelUsageSummaryFiltered(models.UsageFilter{AgentID: "agent-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.TotalCalls != 1 {
+		t.Errorf("total_calls = %d, want 1 (agent-a only)", summary.TotalCalls)
+	}
+
+	// No filter — should get both
+	summary, _ = db.ModelUsageSummaryFiltered(models.UsageFilter{})
+	if summary.TotalCalls != 2 {
+		t.Errorf("total_calls = %d, want 2", summary.TotalCalls)
+	}
+}
+
+func TestRuleTypeFilter_API(t *testing.T) {
+	// This tests that rule_type filtering works at the rules engine level
+	eng := rules.NewEngine([]config.RuleConfig{
+		{Tool: "read_file", Action: "allow"},
+		{Tool: "gpt-*", Action: "block", RuleType: "model"},
+		{Tool: "*", Action: "allow", RuleType: "model"},
+	})
+
+	// MCP evaluation should only see the first rule
+	d := eng.Evaluate("agent", "read_file")
+	if d.Action != "allow" {
+		t.Errorf("MCP read_file = %q, want allow", d.Action)
+	}
+
+	// Model evaluation should see model rules
+	d = eng.EvaluateWithContext("agent", "gpt-4o", rules.EvalContext{RuleType: "model"})
+	if d.Action != "block" {
+		t.Errorf("model gpt-4o = %q, want block", d.Action)
+	}
+
+	d = eng.EvaluateWithContext("agent", "claude-sonnet", rules.EvalContext{RuleType: "model"})
+	if d.Action != "allow" {
+		t.Errorf("model claude-sonnet = %q, want allow (wildcard)", d.Action)
 	}
 }
 
