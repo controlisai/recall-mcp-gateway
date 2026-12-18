@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Bot, Pencil } from 'lucide-react'
+import { Bot, Pencil, Settings2, BarChart3, Cpu } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import { useFeedStore } from '@/stores/feed-store'
 import {
   fetchAgentConfigs,
   fetchRulesConfig,
+  fetchModelUsageSummary,
   createAgent,
   deleteAgent,
   updateAgentServers,
@@ -23,6 +24,7 @@ import {
   rotateAgentToken,
   type AgentConfig,
   type RuleEntry,
+  type ModelUsageSummary,
 } from '@/lib/api'
 import type { ToolProfile } from '@/lib/types'
 
@@ -463,10 +465,24 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
     }
   }
 
+  const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
+  const [modelUsage, setModelUsage] = useState<ModelUsageSummary | null>(null)
+
+  // Fetch model usage when Operations tab is active
+  useEffect(() => {
+    if (detailTab !== 'operations') return
+    fetchModelUsageSummary({ agent: agent.id })
+      .then(setModelUsage)
+      .catch(() => setModelUsage(null))
+  }, [detailTab, agent.id])
+
+  // Reset tab when agent changes
+  useEffect(() => { setDetailTab('config') }, [agent.id])
+
   return (
     <div className="p-5">
       {/* Agent header */}
-      <div className="flex items-start justify-between mb-5">
+      <div className="flex items-start justify-between mb-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <h3 className="text-base font-semibold text-foreground font-mono">{agent.id}</h3>
@@ -480,6 +496,41 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           )}
         </div>
       </div>
+
+      {/* Config / Operations tabs */}
+      <div className="flex items-center gap-1 mb-5">
+        <Button
+          variant={detailTab === 'config' ? 'default' : 'outline'}
+          size="sm"
+          className="h-7 text-xs gap-1.5"
+          onClick={() => setDetailTab('config')}
+        >
+          <Settings2 size={12} />
+          Configuration
+        </Button>
+        <Button
+          variant={detailTab === 'operations' ? 'default' : 'outline'}
+          size="sm"
+          className="h-7 text-xs gap-1.5"
+          onClick={() => setDetailTab('operations')}
+        >
+          <BarChart3 size={12} />
+          Operations
+        </Button>
+      </div>
+
+      {/* Operations tab */}
+      {detailTab === 'operations' && (
+        <AgentOperations
+          agent={agent}
+          entries={entries}
+          callCount={callCount}
+          modelUsage={modelUsage}
+        />
+      )}
+
+      {/* Configuration tab */}
+      {detailTab === 'config' && <>
 
       {/* Archetype + Auth — two columns */}
       <div className="grid grid-cols-2 gap-4 mb-5">
@@ -642,6 +693,169 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           </div>
         </div>
       )}
+
+      </>}{/* end Configuration tab */}
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Agent Operations Tab
+   ═══════════════════════════════════════════════════════════════ */
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(n)
+}
+
+function AgentOperations({ agent, entries, callCount, modelUsage }: {
+  agent: AgentConfig
+  entries: import('@/lib/types').Entry[]
+  callCount: number
+  modelUsage: ModelUsageSummary | null
+}) {
+  // Compute tool call stats from recent entries
+  const toolStats = useMemo(() => {
+    let allowed = 0, blocked = 0, rateLimited = 0, approvals = 0, errors = 0
+    for (const e of entries) {
+      if (e.agentId !== agent.id) continue
+      if (e.callType === 'model') continue // model calls handled separately
+      if (e.decision === 'block') blocked++
+      else if (e.decision === 'rate_limited') rateLimited++
+      else if (e.decision === 'pending_approval' || e.decision === 'pending_consent') approvals++
+      else allowed++
+      if (e.isError) errors++
+    }
+    return { allowed, blocked, rateLimited, approvals, errors }
+  }, [entries, agent.id])
+
+  // Signal counts from recent entries
+  const signalCounts = useMemo(() => {
+    let pii = 0, credential = 0, destructive = 0
+    for (const e of entries) {
+      if (e.agentId !== agent.id || !e.signals) continue
+      for (const s of e.signals) {
+        if (s.category === 'pii') pii++
+        else if (s.category === 'credential') credential++
+        else if (s.category === 'destructive') destructive++
+      }
+    }
+    return { pii, credential, destructive }
+  }, [entries, agent.id])
+
+  const hasModelUsage = modelUsage && modelUsage.total_calls > 0
+
+  return (
+    <div className="space-y-5">
+      {/* Tool Calls */}
+      <div>
+        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+          Tool Calls (session)
+        </div>
+        <div className="rounded-lg border border-border p-3 space-y-1.5">
+          <div className="flex items-baseline gap-2">
+            <span className="text-lg font-semibold font-mono text-foreground">{callCount}</span>
+            <span className="text-xs text-muted-foreground">total calls</span>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <span className="text-muted-foreground">
+              Allowed: <span style={{ color: 'var(--green)' }} className="font-semibold">{toolStats.allowed}</span>
+            </span>
+            {toolStats.blocked > 0 && (
+              <span className="text-muted-foreground">
+                Blocked: <span style={{ color: 'var(--red)' }} className="font-semibold">{toolStats.blocked}</span>
+              </span>
+            )}
+            {toolStats.rateLimited > 0 && (
+              <span className="text-muted-foreground">
+                Rate limited: <span style={{ color: 'var(--amber)' }} className="font-semibold">{toolStats.rateLimited}</span>
+              </span>
+            )}
+            {toolStats.approvals > 0 && (
+              <span className="text-muted-foreground">
+                Approvals: <span style={{ color: 'var(--purple)' }} className="font-semibold">{toolStats.approvals}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Model Usage */}
+      <div>
+        <div className="flex items-center gap-1.5 text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+          <Cpu size={11} />
+          Model Usage (24h)
+        </div>
+        {hasModelUsage ? (
+          <div className="rounded-lg border border-border p-3 space-y-2">
+            <div className="flex items-baseline gap-2">
+              <span className="text-lg font-semibold font-mono text-foreground">{modelUsage.total_calls}</span>
+              <span className="text-xs text-muted-foreground">calls</span>
+              <span className="text-xs text-muted-foreground">·</span>
+              <span className="text-sm font-semibold font-mono text-foreground">${modelUsage.total_cost_usd.toFixed(4)}</span>
+            </div>
+            <div className="text-xs text-muted-foreground font-mono">
+              {formatTokens(modelUsage.total_input_tokens)} in · {formatTokens(modelUsage.total_output_tokens)} out
+            </div>
+            {/* Top models */}
+            {modelUsage.by_model && Object.keys(modelUsage.by_model).length > 0 && (
+              <div className="pt-1.5 border-t border-border/50">
+                <div className="text-[10px] text-muted-foreground/70 uppercase tracking-wider mb-1">Top models</div>
+                {Object.entries(modelUsage.by_model)
+                  .sort(([, a], [, b]) => b.cost_usd - a.cost_usd)
+                  .slice(0, 5)
+                  .map(([model, stats]) => (
+                    <div key={model} className="flex items-center justify-between text-xs py-0.5">
+                      <span className="font-mono text-foreground truncate mr-2">{model}</span>
+                      <span className="text-muted-foreground font-mono shrink-0">
+                        {stats.calls} calls · ${stats.cost_usd.toFixed(4)}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-border p-3 text-xs text-muted-foreground">
+            No model calls in last 24 hours
+          </div>
+        )}
+      </div>
+
+      {/* Signals */}
+      {(signalCounts.pii > 0 || signalCounts.credential > 0 || signalCounts.destructive > 0) && (
+        <div>
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+            Signals (session)
+          </div>
+          <div className="rounded-lg border border-border p-3">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+              {signalCounts.pii > 0 && (
+                <span className="text-muted-foreground">
+                  PII: <span style={{ color: 'var(--amber)' }} className="font-semibold">{signalCounts.pii}</span>
+                </span>
+              )}
+              {signalCounts.credential > 0 && (
+                <span className="text-muted-foreground">
+                  Credentials: <span style={{ color: 'var(--red)' }} className="font-semibold">{signalCounts.credential}</span>
+                </span>
+              )}
+              {signalCounts.destructive > 0 && (
+                <span className="text-muted-foreground">
+                  Destructive: <span style={{ color: 'var(--amber)' }} className="font-semibold">{signalCounts.destructive}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Future Step 3 placeholders */}
+      <div className="space-y-2 opacity-50">
+        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Coming Soon</div>
+        <div className="text-xs text-muted-foreground">Compliance score · Velocity state · Trust progression</div>
+      </div>
     </div>
   )
 }

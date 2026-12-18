@@ -144,6 +144,27 @@ export function fetchRulesConfig(ruleType?: string) {
   return apiFetch<{ rules: RuleEntry[]; count: number }>(`/admin/v1/rules${params}`)
 }
 
+// --- Model Usage ---
+
+export interface ModelUsageSummary {
+  total_calls: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cost_usd: number
+  by_agent?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+  by_model?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+  by_provider?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+}
+
+export function fetchModelUsageSummary(params?: { agent?: string; provider?: string; from?: string }) {
+  const q = new URLSearchParams()
+  if (params?.agent) q.set('agent', params.agent)
+  if (params?.provider) q.set('provider', params.provider)
+  if (params?.from) q.set('from', params.from)
+  const qs = q.toString()
+  return apiFetch<ModelUsageSummary>(`/admin/v1/models/usage/summary${qs ? '?' + qs : ''}`)
+}
+
 // --- Audit Stats (dashboard) ---
 
 export interface TopAgentStat {
