@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # recall-mcp-gateway
 
-MCP governance gateway that sits between AI agents and upstream MCP tool servers, adding visibility, auto-detection, and control.
+MCP governance gateway that sits between AI agents and upstream MCP tool servers AND LLM model providers, adding visibility, auto-detection, and control.
 
 ## Architecture Overview
 
@@ -14,6 +14,12 @@ cmd/gateway/main.go       Entry point — flags, config, HTTP server, wiring (al
 internal/
   proxy/                     Agent-facing MCP server (streamable HTTP). Two-layer eval:
                              local rules (fast) → engine /decide (connected mode, full policy)
+  models/                    Model proxy — OpenAI-compatible /v1/chat/completions endpoint.
+                             Provider adapters (OpenAI, Anthropic, Ollama), registry (model→provider
+                             resolution with alias support), cost calculator, streaming SSE proxy.
+    openai/                  OpenAI adapter (passthrough + response parsing)
+    anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
+    ollama/                  Ollama adapter (OpenAI-compat passthrough)
   upstream/                  Upstream MCP server pool: mcp-go client wrapper, circuit breaker,
                              auto-reconnect, idle cleanup, merged tool registry
   config/                    YAML config loading, validation, persistence
@@ -280,14 +286,14 @@ Dynamic server lifecycle management via dashboard and API:
 | **Single-pod (PostgreSQL)** | `postgres.url` set, no `redis` | PostgreSQL | none | Single node, PG durability |
 | **Multi-pod** | `postgres.url` + `redis.url` | PostgreSQL (shared) | rate limit + SSE only | Production HA |
 
-### Database Tables (13 tables, identical schema on both backends)
+### Database Tables (17 tables, identical schema on both backends)
 
 | Table | Contents |
 |-------|----------|
 | `servers` | Upstream MCP server configs |
 | `agents` | All agent configs |
-| `rules` | Governance rules (position-ordered) |
-| `audit` | Audit log entries + hash chain |
+| `rules` | Governance rules (position-ordered, `rule_type`: mcp or model) |
+| `audit` | Audit log entries + hash chain (`call_type`: tool or model) |
 | `compliance_scores` | Daily compliance score history |
 | `approvals` | Pending/resolved approval entries |
 | `revocations` | Revoked token hashes with TTL |
@@ -297,6 +303,10 @@ Dynamic server lifecycle management via dashboard and API:
 | `server_health` | Server latency baselines |
 | `oauth_tokens` | Built-in OAuth client registrations |
 | `schema_version` | Migration tracking |
+| `providers` | LLM provider configs (name, type, encrypted API key, allowed models) |
+| `model_pricing` | Per-model token pricing (input/output/cached per 1M, builtin or custom) |
+| `model_usage` | Per-call LLM usage records (tokens, cost, latency, status) |
+| `model_aliases` | Virtual model names → provider + model resolution |
 
 ### Multi-Pod Sync (PostgreSQL + LISTEN/NOTIFY)
 
@@ -402,6 +412,34 @@ When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `
 - Auto-detect: `transport: "http"` tries streamable HTTP first, falls back to SSE on 4xx at initialization.
 - SSE servers always get `ServerEra = "legacy"` regardless of protocol version.
 - Era must be set explicitly in both `Pool.Connect()` and `Pool.AddServer()` paths.
+
+## Model Proxy (internal/models/)
+
+OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gateway instead of providers directly.
+
+**Architecture:** Same agent identity resolution as MCP path (Bearer token, JWT, anonymous). Gateway holds real provider API keys — agents never see them (virtual keys).
+
+**Provider adapters:** OpenAI (passthrough), Anthropic (OpenAI→Messages API translation), Ollama (OpenAI-compat). Each implements `Adapter` interface with `Complete()` and `StreamComplete()`.
+
+**Resolution flow:** model name → check aliases → infer provider type from name → find best provider (priority + is_default + allowed_models) → call adapter.
+
+**Model governance rules:** Same rules engine, `rule_type: "model"`. Rule matching: tool→model (glob), server→provider, agent. Actions: allow, block, rate_limit. Evaluated before provider call.
+
+**PII detection:** `ContentScanner` scans all prompt messages before forwarding. Signals logged in audit (observe-only, not blocking).
+
+**Cost tracking:** `CostCalculator` with built-in price table (22 models seeded). Per-call usage in `model_usage` table. Cost computed from `model_pricing` table.
+
+**Streaming:** SSE proxy — chunks forwarded to agent via `http.Flusher`, tokens accumulated from final chunk for cost tracking. Anthropic SSE events translated to OpenAI chunk format on the fly.
+
+**Admin API:**
+- `GET/POST/PUT/DELETE /admin/v1/providers` — provider CRUD
+- `GET/POST /admin/v1/models/aliases`, `PUT/DELETE /admin/v1/models/aliases/{name}` — alias CRUD
+- `GET/PUT /admin/v1/models/pricing` — price table management
+- `GET /admin/v1/models/usage` — per-call usage records (filterable)
+- `GET /admin/v1/models/usage/summary` — aggregated stats (agent/provider filters)
+- `GET /admin/v1/models/usage/trend?period=7d` — daily cost/token totals
+
+**Config:** `providers` section in YAML with `${ENV_VAR}` expansion. `model_aliases` section. DB-only architecture — YAML seeds on first run, DB is authoritative.
 
 ## Rate Limiting
 
