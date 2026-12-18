@@ -50,6 +50,10 @@ function applyFilters(entries: Entry[], filters: FeedFilterState): Entry[] {
     if (filters.search && !e.tool.toLowerCase().includes(filters.search.toLowerCase())) return false
     if (filters.server && e.server !== filters.server) return false
     if (filters.agent && e.agentId !== filters.agent) return false
+    if (filters.callType) {
+      const entryType = e.callType || 'tool'
+      if (entryType !== filters.callType) return false
+    }
     if (filters.blocked && e.decision !== 'block' && e.decision !== 'rate_limited') return false
     if (filters.signals && (!e.signals || e.signals.length === 0)) return false
     if (filters.errors && !e.isError) return false
@@ -58,7 +62,7 @@ function applyFilters(entries: Entry[], filters: FeedFilterState): Entry[] {
 }
 
 const defaultFilters: FeedFilterState = {
-  search: '', server: '', agent: '',
+  search: '', server: '', agent: '', callType: '',
   blocked: false, signals: false, errors: false,
   showSystem: false, showToolsList: false, showSensitive: false,
 }
@@ -100,7 +104,7 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
         {flowGroups.length === 0 ? (
           <EmptyFeed hasFilters={
             filters.search !== '' || filters.server !== '' || filters.agent !== '' ||
-            filters.blocked || filters.signals || filters.errors
+            filters.callType !== '' || filters.blocked || filters.signals || filters.errors
           } />
         ) : (
           <VirtualFeedList
