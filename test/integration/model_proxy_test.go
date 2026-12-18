@@ -916,3 +916,255 @@ func TestModelUsage_SurvivesRestart(t *testing.T) {
 		t.Errorf("input_tokens = %d, want 100", records[0].InputTokens)
 	}
 }
+
+// --- Phase B: Streaming Integration Tests ---
+
+// mockStreamingLLMServer returns SSE chunks in OpenAI format.
+func mockStreamingLLMServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req models.ChatCompletionRequest
+		json.NewDecoder(r.Body).Decode(&req)
+
+		if !req.Stream {
+			// Non-streaming fallback
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(models.ChatCompletionResponse{
+				ID: "chatcmpl-ns", Object: "chat.completion", Model: req.Model,
+				Choices: []models.Choice{{Message: models.ChatMessage{Role: "assistant", Content: json.RawMessage(`"hi"`)}, FinishReason: "stop"}},
+				Usage:   &models.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			})
+			return
+		}
+
+		// Streaming response
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+
+		// Chunk 1: content
+		w.Write([]byte("data: {\"id\":\"chatcmpl-s1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello\"}}]}\n\n"))
+		flusher.Flush()
+
+		// Chunk 2: more content
+		w.Write([]byte("data: {\"id\":\"chatcmpl-s1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}]}\n\n"))
+		flusher.Flush()
+
+		// Chunk 3: finish + usage
+		w.Write([]byte("data: {\"id\":\"chatcmpl-s1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4,\"total_tokens\":16}}\n\n"))
+		flusher.Flush()
+
+		// Done
+		w.Write([]byte("data: [DONE]\n\n"))
+		flusher.Flush()
+	}))
+}
+
+func TestModelProxy_Streaming_EndToEnd(t *testing.T) {
+	llm := mockStreamingLLMServer(t)
+	defer llm.Close()
+
+	db := setupTestDB(t)
+	db.SeedModelPricing()
+
+	registry := setupTestRegistry()
+	registry.LoadProviders([]models.ProviderConfig{{
+		Name: "openai-stream", Type: models.ProviderOpenAI, BaseURL: llm.URL,
+		APIKey: "sk-test", Enabled: true, IsDefault: true,
+	}})
+
+	costCalc := models.NewCostCalculator()
+	pricing, _ := db.LoadModelPricing()
+	costCalc.LoadPricing(pricing)
+
+	handler := models.ChatCompletionsHandler(models.HandlerDeps{
+		Registry:       registry,
+		CostCalculator: costCalc,
+		UsageStore:     db,
+		AgentResolver:  func(_ *http.Request) (string, string) { return "stream-agent", "token" },
+	})
+
+	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"stream":true}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	// Verify SSE content type
+	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("content-type = %q", ct)
+	}
+
+	// Verify chunks were proxied
+	respBody := w.Body.String()
+	if !strings.Contains(respBody, "Hello") {
+		t.Error("response should contain 'Hello' chunk")
+	}
+	if !strings.Contains(respBody, "[DONE]") {
+		t.Error("response should contain [DONE]")
+	}
+
+	// Verify usage recorded with tokens
+	records, _ := db.QueryModelUsage("stream-agent", "", "", "", 100)
+	if len(records) != 1 {
+		t.Fatalf("records = %d", len(records))
+	}
+	r := records[0]
+	if !r.Streaming {
+		t.Error("should be marked as streaming")
+	}
+	if r.InputTokens != 12 {
+		t.Errorf("input_tokens = %d, want 12", r.InputTokens)
+	}
+	if r.OutputTokens != 4 {
+		t.Errorf("output_tokens = %d, want 4", r.OutputTokens)
+	}
+	if r.EstimatedCostUSD <= 0 {
+		t.Errorf("cost = %f, want > 0", r.EstimatedCostUSD)
+	}
+}
+
+// --- Phase B: Model Rules Integration Tests ---
+
+func TestModelProxy_RuleBlocksModel(t *testing.T) {
+	llm := mockLLMServer(t)
+	defer llm.Close()
+
+	db := setupTestDB(t)
+	registry := setupTestRegistry()
+	registry.LoadProviders([]models.ProviderConfig{{
+		Name: "openai", Type: models.ProviderOpenAI, BaseURL: llm.URL,
+		APIKey: "sk-test", Enabled: true, IsDefault: true,
+	}})
+
+	// Rule evaluator that blocks gpt-4o
+	blocker := &testRuleEvaluator{blockModel: "gpt-4o"}
+
+	handler := models.ChatCompletionsHandler(models.HandlerDeps{
+		Registry:       registry,
+		CostCalculator: models.NewCostCalculator(),
+		UsageStore:     db,
+		Rules:          blocker,
+		AgentResolver:  func(_ *http.Request) (string, string) { return "agent", "test" },
+	})
+
+	// Blocked model
+	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("blocked model: status = %d, want 403", w.Code)
+	}
+
+	// Verify blocked call was recorded
+	records, _ := db.QueryModelUsage("agent", "", "", "", 100)
+	if len(records) != 1 {
+		t.Fatalf("records = %d", len(records))
+	}
+	if records[0].Status != "blocked" {
+		t.Errorf("status = %q, want blocked", records[0].Status)
+	}
+}
+
+func TestModelProxy_RuleAllowsOtherModel(t *testing.T) {
+	llm := mockLLMServer(t)
+	defer llm.Close()
+
+	db := setupTestDB(t)
+	registry := setupTestRegistry()
+	registry.LoadProviders([]models.ProviderConfig{{
+		Name: "openai", Type: models.ProviderOpenAI, BaseURL: llm.URL,
+		APIKey: "sk-test", Enabled: true, IsDefault: true,
+	}})
+
+	// Only blocks gpt-4o, allows everything else
+	blocker := &testRuleEvaluator{blockModel: "gpt-4o"}
+
+	handler := models.ChatCompletionsHandler(models.HandlerDeps{
+		Registry:       registry,
+		CostCalculator: models.NewCostCalculator(),
+		UsageStore:     db,
+		Rules:          blocker,
+		AgentResolver:  func(_ *http.Request) (string, string) { return "agent", "test" },
+	})
+
+	body := `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("allowed model: status = %d, want 200", w.Code)
+	}
+}
+
+// --- Phase B: PII Detection Integration Tests ---
+
+func TestModelProxy_PIIDetected_InAudit(t *testing.T) {
+	llm := mockLLMServer(t)
+	defer llm.Close()
+
+	db := setupTestDB(t)
+	registry := setupTestRegistry()
+	registry.LoadProviders([]models.ProviderConfig{{
+		Name: "openai", Type: models.ProviderOpenAI, BaseURL: llm.URL,
+		APIKey: "sk-test", Enabled: true, IsDefault: true,
+	}})
+
+	var capturedSignals []models.SignalEntry
+
+	scanner := models.ScannerFunc(func(text string) []models.SignalEntry {
+		if strings.Contains(text, "4111") {
+			return []models.SignalEntry{{
+				Name: "credit_card", Category: "pii", Severity: "high",
+				Message: "credit card number detected",
+			}}
+		}
+		return nil
+	})
+
+	handler := models.ChatCompletionsHandler(models.HandlerDeps{
+		Registry:       registry,
+		CostCalculator: models.NewCostCalculator(),
+		UsageStore:     db,
+		Scanner:        scanner,
+		AgentResolver:  func(_ *http.Request) (string, string) { return "agent", "test" },
+		OnModelCall: func(e models.ModelCallEvent) {
+			capturedSignals = e.Signals
+		},
+	})
+
+	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"My card is 4111-1111-1111-1111"}]}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	// Call should still succeed (PII detection is observe-only in Phase B)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+
+	// But signals should be captured in the event
+	if len(capturedSignals) != 1 {
+		t.Fatalf("signals = %d, want 1", len(capturedSignals))
+	}
+	if capturedSignals[0].Name != "credit_card" {
+		t.Errorf("signal name = %q", capturedSignals[0].Name)
+	}
+}
+
+// testRuleEvaluator blocks a specific model, allows everything else.
+type testRuleEvaluator struct {
+	blockModel string
+}
+
+func (e *testRuleEvaluator) EvaluateModel(_, model, _, _ string) models.RuleDecision {
+	if model == e.blockModel {
+		return models.RuleDecision{Action: "block", Rule: 0, Reason: "model blocked by test rule"}
+	}
+	return models.RuleDecision{Action: "allow", Rule: -1}
+}

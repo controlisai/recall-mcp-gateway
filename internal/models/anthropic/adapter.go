@@ -4,12 +4,15 @@
 package anthropic
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 )
@@ -108,6 +111,157 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 	}
 
 	return a.translateResponse(&anthropicResp), nil
+}
+
+// StreamComplete sends a streaming request to Anthropic and translates SSE events to OpenAI format.
+func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletionRequest, onChunk models.StreamChunkCallback) (*models.Usage, error) {
+	anthropicReq := a.translateRequest(req)
+
+	body, err := json.Marshal(anthropicReq)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+
+	url := a.cfg.EffectiveBaseURL() + "/v1/messages"
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-api-key", a.cfg.APIKey)
+	httpReq.Header.Set("anthropic-version", anthropicAPIVersion)
+
+	resp, err := a.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("anthropic stream request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		return nil, &models.ProviderError{
+			StatusCode: resp.StatusCode,
+			Body:       string(respBody),
+			Provider:   "anthropic",
+		}
+	}
+
+	// Translate Anthropic SSE events to OpenAI chunk format
+	var usage *models.Usage
+	var msgID string
+	var model string
+	created := time.Now().Unix()
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" || strings.HasPrefix(line, "event: ") {
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		data := strings.TrimPrefix(line, "data: ")
+
+		var event map[string]any
+		if json.Unmarshal([]byte(data), &event) != nil {
+			continue
+		}
+
+		eventType, _ := event["type"].(string)
+
+		switch eventType {
+		case "message_start":
+			if msg, ok := event["message"].(map[string]any); ok {
+				msgID, _ = msg["id"].(string)
+				model, _ = msg["model"].(string)
+				// Extract input tokens from message_start usage
+				if u, ok := msg["usage"].(map[string]any); ok {
+					inputTokens := int(u["input_tokens"].(float64))
+					usage = &models.Usage{PromptTokens: inputTokens}
+				}
+			}
+
+		case "content_block_delta":
+			if delta, ok := event["delta"].(map[string]any); ok {
+				text, _ := delta["text"].(string)
+				if text == "" {
+					continue
+				}
+				// Emit OpenAI-format chunk
+				chunk := models.ChatCompletionChunk{
+					ID:      msgID,
+					Object:  "chat.completion.chunk",
+					Created: created,
+					Model:   model,
+					Choices: []models.ChunkChoice{{
+						Index: 0,
+						Delta: models.ChatMessage{
+							Content: mustMarshal(text),
+						},
+					}},
+				}
+				chunkJSON, _ := json.Marshal(chunk)
+				if err := onChunk([]byte("data: " + string(chunkJSON) + "\n\n")); err != nil {
+					return usage, err
+				}
+			}
+
+		case "message_delta":
+			if delta, ok := event["delta"].(map[string]any); ok {
+				stopReason, _ := delta["stop_reason"].(string)
+				finishReason := "stop"
+				if stopReason == "max_tokens" {
+					finishReason = "length"
+				}
+				// Final chunk with finish_reason
+				chunk := models.ChatCompletionChunk{
+					ID:      msgID,
+					Object:  "chat.completion.chunk",
+					Created: created,
+					Model:   model,
+					Choices: []models.ChunkChoice{{
+						Index:        0,
+						Delta:        models.ChatMessage{},
+						FinishReason: &finishReason,
+					}},
+				}
+				// Extract output tokens
+				if u, ok := event["usage"].(map[string]any); ok {
+					outputTokens := int(u["output_tokens"].(float64))
+					if usage == nil {
+						usage = &models.Usage{}
+					}
+					usage.CompletionTokens = outputTokens
+					usage.TotalTokens = usage.PromptTokens + outputTokens
+					chunk.Usage = usage
+				}
+				chunkJSON, _ := json.Marshal(chunk)
+				if err := onChunk([]byte("data: " + string(chunkJSON) + "\n\n")); err != nil {
+					return usage, err
+				}
+			}
+
+		case "message_stop":
+			if err := onChunk([]byte("data: [DONE]\n\n")); err != nil {
+				return usage, err
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return usage, fmt.Errorf("read stream: %w", err)
+	}
+
+	return usage, nil
+}
+
+func mustMarshal(s string) json.RawMessage {
+	b, _ := json.Marshal(s)
+	return b
 }
 
 // translateRequest converts an OpenAI-format request to Anthropic Messages format.

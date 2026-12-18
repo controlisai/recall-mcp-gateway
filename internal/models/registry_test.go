@@ -19,6 +19,12 @@ func (m *mockAdapter) Complete(_ context.Context, req *ChatCompletionRequest) (*
 	}, nil
 }
 
+func (m *mockAdapter) StreamComplete(_ context.Context, _ *ChatCompletionRequest, onChunk StreamChunkCallback) (*Usage, error) {
+	onChunk([]byte("data: {\"id\":\"mock-123\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"))
+	onChunk([]byte("data: [DONE]\n\n"))
+	return &Usage{PromptTokens: 5, CompletionTokens: 1, TotalTokens: 6}, nil
+}
+
 func (m *mockAdapter) ProviderName() string { return m.name }
 
 func newTestRegistry(providers ...ProviderConfig) *Registry {

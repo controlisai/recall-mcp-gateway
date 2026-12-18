@@ -90,11 +90,20 @@ func (pc *ProviderConfig) EffectiveMaxRetries() int {
 	return 2
 }
 
+// StreamChunkCallback is called for each SSE chunk during streaming.
+// The raw SSE line (including "data: " prefix) is passed for proxying.
+// Return a non-nil error to abort the stream.
+type StreamChunkCallback func(chunk []byte) error
+
 // Adapter translates between OpenAI-format requests and a specific provider's API.
 // Each provider type (OpenAI, Anthropic, Ollama, etc.) implements this interface.
 type Adapter interface {
 	// Complete sends a non-streaming chat completion request and returns the response.
 	Complete(ctx context.Context, req *ChatCompletionRequest) (*ChatCompletionResponse, error)
+
+	// StreamComplete sends a streaming request. Calls onChunk for each SSE line.
+	// Returns accumulated usage from the final chunk (or estimated if provider doesn't report).
+	StreamComplete(ctx context.Context, req *ChatCompletionRequest, onChunk StreamChunkCallback) (*Usage, error)
 
 	// ProviderName returns the provider instance name (e.g., "openai-prod").
 	ProviderName() string

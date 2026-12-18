@@ -270,8 +270,9 @@ func (a AgentConfig) HasServerAccess(server string) bool {
 	return false
 }
 
-// RuleConfig defines a governance rule for tool calls.
+// RuleConfig defines a governance rule for tool or model calls.
 type RuleConfig struct {
+	RuleType       string             `yaml:"rule_type,omitempty" json:"rule_type,omitempty"`       // "mcp" (default) or "model"
 	Tool           string             `yaml:"tool" json:"tool"`
 	Action         string             `yaml:"action,omitempty" json:"action,omitempty"`             // single action (deprecated — use Actions)
 	Actions        map[string]string  `yaml:"actions,omitempty" json:"actions,omitempty"`           // per-archetype: autonomous, user_embedded, delegated → action

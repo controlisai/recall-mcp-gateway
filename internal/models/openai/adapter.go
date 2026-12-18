@@ -4,12 +4,14 @@
 package openai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 )
@@ -82,4 +84,84 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 	}
 
 	return &result, nil
+}
+
+// StreamComplete sends a streaming chat completion request to OpenAI.
+// Proxies each SSE line via onChunk and returns accumulated usage.
+func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletionRequest, onChunk models.StreamChunkCallback) (*models.Usage, error) {
+	reqCopy := *req
+	reqCopy.Stream = true
+	// Request usage in final chunk
+	reqCopy.StreamOptions = json.RawMessage(`{"include_usage":true}`)
+
+	body, err := json.Marshal(reqCopy)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+
+	url := a.cfg.EffectiveBaseURL() + "/chat/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	if org, ok := a.cfg.Config["organization"].(string); ok && org != "" {
+		httpReq.Header.Set("OpenAI-Organization", org)
+	}
+
+	resp, err := a.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("openai stream request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		return nil, &models.ProviderError{
+			StatusCode: resp.StatusCode,
+			Body:       string(respBody),
+			Provider:   "openai",
+		}
+	}
+
+	var usage *models.Usage
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20) // 1MB max line
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue // SSE blank line separator
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+
+		data := strings.TrimPrefix(line, "data: ")
+		if data == "[DONE]" {
+			if err := onChunk([]byte(line + "\n\n")); err != nil {
+				return usage, err
+			}
+			break
+		}
+
+		// Parse chunk to extract usage from final chunk
+		var chunk models.ChatCompletionChunk
+		if json.Unmarshal([]byte(data), &chunk) == nil && chunk.Usage != nil {
+			usage = chunk.Usage
+		}
+
+		// Proxy the raw SSE line
+		if err := onChunk([]byte(line + "\n\n")); err != nil {
+			return usage, err
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return usage, fmt.Errorf("read stream: %w", err)
+	}
+
+	return usage, nil
 }

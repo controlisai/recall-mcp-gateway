@@ -34,6 +34,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/dashboard"
+	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/engine"
 	"github.com/controlisai/recall-mcp-gateway/internal/platform"
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
@@ -986,10 +987,32 @@ func main() {
 			costCalc.LoadPricing(pricing)
 		}
 
+		// PII/credential scanner for prompts
+		contentDetector := detect.NewContentDetector()
+		promptScanner := models.ScannerFunc(func(text string) []models.SignalEntry {
+			args := map[string]any{"content": text}
+			detectSignals := contentDetector.Scan(args)
+			var signals []models.SignalEntry
+			for _, s := range detectSignals {
+				signals = append(signals, models.SignalEntry{
+					Name:     s.Name,
+					Category: s.Category,
+					Severity: s.Severity,
+					Message:  s.Message,
+				})
+			}
+			return signals
+		})
+
+		// Model rule evaluator — bridges rules.Engine to models.RuleEvaluator
+		modelRuleEval := modelRuleEvaluator{engine: ruleEngine}
+
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
 			Registry:       modelRegistry,
 			CostCalculator: costCalc,
 			UsageStore:     gwDB,
+			Scanner:        promptScanner,
+			Rules:          &modelRuleEval,
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {
@@ -1385,4 +1408,23 @@ func loadConfig(path string) (*config.Config, error) {
 		}
 	}
 	return config.Load(path)
+}
+
+// modelRuleEvaluator adapts rules.Engine to the models.RuleEvaluator interface.
+// It evaluates rules with rule_type="model", matching tool→model and server→provider.
+type modelRuleEvaluator struct {
+	engine *rules.Engine
+}
+
+func (m *modelRuleEvaluator) EvaluateModel(agentID, model, provider, archetype string) models.RuleDecision {
+	d := m.engine.EvaluateWithContext(agentID, model, rules.EvalContext{
+		ServerName: provider,
+		Archetype:  archetype,
+		RuleType:   "model",
+	})
+	return models.RuleDecision{
+		Action: d.Action,
+		Rule:   d.Rule,
+		Reason: d.Reason,
+	}
 }

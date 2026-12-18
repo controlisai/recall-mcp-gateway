@@ -300,6 +300,8 @@ func (g *GatewayDB) createSchemaPG() error {
 
 	// Add call_type column to audit table if missing (migration for existing DBs).
 	g.addColumnIfMissing("audit", "call_type", "TEXT DEFAULT 'tool'")
+	// Add rule_type column to rules table if missing (Phase B migration).
+	g.addColumnIfMissing("rules", "rule_type", "TEXT DEFAULT 'mcp'")
 
 	return nil
 }
