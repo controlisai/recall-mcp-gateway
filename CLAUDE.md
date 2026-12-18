@@ -387,7 +387,31 @@ web/
 - **Card** (`web/src/components/ui/card.tsx`): Base card component — `border border-border` (no shadow). Used for general containment.
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
-- **ModelsPlaceholder**: "Coming soon" page for future LLM model proxy feature.
+- **ModelsPage** (`web/src/components/ModelsPage.tsx`): Full Models page with 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers with Config/Ops sub-tabs.
+
+### Standardized UI Primitives
+
+Three shared components enforce visual consistency across all dashboard pages. **Always use these** — never inline equivalent styles.
+
+**SubTab** (`web/src/components/ui/sub-tab.tsx`): Underline-style tab buttons.
+- `SubTabBar` — container with `border-b border-border px-5 bg-card`. Accepts `trailing` slot for right-aligned controls.
+- `SubTab` — individual tab: `text-sm font-medium`, icon `size={14}`, active = `border-b-primary font-semibold`.
+- `DetailTabBar` — variant for master-detail right panels (adds `-mx-5 px-5 mb-5` to span full panel width).
+- Used by: Activity (Live/Audit/Sequences), Rules (MCP Tools/Models), Models (Providers/Aliases/Pricing), Agent detail (Config/Ops), Provider detail (Config/Ops).
+
+**DataTable** (`web/src/components/ui/data-table.tsx`): Flat table primitives — no outer border, no rounded corners.
+- `TableHeader` — grid header: `text-[11px] font-medium text-muted-foreground uppercase tracking-wider`, `px-5 py-2.5`, `border-b border-border`.
+- `TableRow` — grid row: `fontSize: 13px`, `px-5 py-3`, `border-t border-border`, `hover:bg-muted/30`.
+- `TableAction` — inline action button: `text-xs font-medium`, variants: `default` (muted), `primary` (blue), `danger` (red on hover). Icon size `14px`.
+- `CellPrimary` — `font-mono font-medium text-foreground truncate` (identifiers, first column).
+- `CellSecondary` — `font-mono text-muted-foreground truncate` (supporting data).
+- Both accept `template` (CSS grid `gridTemplateColumns` string) for column layout.
+- Used by: Rules table, Pricing table, Aliases table.
+
+**StatsStrip** (page-level): Rendered by `Layout.tsx` via `usePageStats` hook + `PageStatsStrip`.
+- All pages with stats use `variant: 'detailed'` (large number, icon, label, description line).
+- Stats data fetched in the hook, not in the page component. Pages that need stats add a case in `use-page-stats.ts`.
+- Never render an inline stats strip inside a page — always go through the hook.
 
 ## Agent Authentication
 

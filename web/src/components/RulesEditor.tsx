@@ -3,6 +3,8 @@ import { Scale, Cpu, Wrench } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { PageHeader } from '@/components/ui/page-header'
+import { SubTabBar, SubTab } from '@/components/ui/sub-tab'
+import { TableHeader } from '@/components/ui/data-table'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -259,51 +261,42 @@ export function RulesEditor() {
         </PageHeader>
       </div>
 
-      {/* Rule type tabs */}
-      <div className="flex items-center gap-1 px-4 pb-3">
-        <Button
-          variant={ruleTab === 'mcp' ? 'default' : 'outline'}
-          size="sm"
-          className="h-7 text-xs gap-1.5"
-          onClick={() => setRuleTab('mcp')}
-        >
-          <Wrench size={12} />
-          MCP Tools
-        </Button>
-        <Button
-          variant={ruleTab === 'model' ? 'default' : 'outline'}
-          size="sm"
-          className="h-7 text-xs gap-1.5"
-          onClick={() => setRuleTab('model')}
-        >
-          <Cpu size={12} />
-          Models
-        </Button>
-      </div>
-
-      {/* Default action toggle (MCP tab only) */}
-      {!isModelTab && <div className="flex items-center gap-3 px-4 pb-3">
-        <div className="flex rounded-md overflow-hidden border border-border">
-          <button onClick={() => handleDefaultToggle('allow')}
-            className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none"
-            style={{
-              background: defaultAction === 'allow' ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'transparent',
-              color: defaultAction === 'allow' ? 'var(--green)' : 'var(--muted)',
-            }}>
-            Allow
-          </button>
-          <button onClick={() => handleDefaultToggle('block')}
-            className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none border-l border-border"
-            style={{
-              borderLeft: '1px solid var(--border)',
-              background: defaultAction === 'block' ? 'color-mix(in srgb, var(--red) 20%, transparent)' : 'transparent',
-              color: defaultAction === 'block' ? 'var(--red)' : 'var(--muted)',
-            }}>
-            Block
-          </button>
+      {/* Rule type tabs + default action */}
+      <SubTabBar trailing={
+        <div className="flex items-center gap-2.5">
+          <span className="text-xs text-muted-foreground">Default:</span>
+          <div className="flex rounded-md overflow-hidden border border-border">
+            <button onClick={() => handleDefaultToggle('allow')}
+              className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none"
+              style={{
+                background: defaultAction === 'allow' ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'transparent',
+                color: defaultAction === 'allow' ? 'var(--green)' : 'var(--muted)',
+              }}>
+              Allow
+            </button>
+            <button onClick={() => handleDefaultToggle('block')}
+              className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none"
+              style={{
+                borderLeft: '1px solid var(--border)',
+                background: defaultAction === 'block' ? 'color-mix(in srgb, var(--red) 20%, transparent)' : 'transparent',
+                color: defaultAction === 'block' ? 'var(--red)' : 'var(--muted)',
+              }}>
+              Block
+            </button>
+          </div>
         </div>
-        <span className="text-xs text-muted-foreground">Default action for unmatched tools</span>
-      </div>}
+      }>
+        <SubTab active={ruleTab === 'mcp'} onClick={() => setRuleTab('mcp')}>
+          <Wrench size={14} />
+          MCP Tools
+          {!isModelTab && displayRules.length > 0 && <span className="text-[11px] font-semibold ml-0.5 text-muted-foreground">({displayRules.length})</span>}
+        </SubTab>
+        <SubTab active={ruleTab === 'model'} onClick={() => setRuleTab('model')}>
+          <Cpu size={14} />
+          Models
+          {isModelTab && displayRules.length > 0 && <span className="text-[11px] font-semibold ml-0.5 text-muted-foreground">({displayRules.length})</span>}
+        </SubTab>
+      </SubTabBar>
 
       {/* Add/Edit rule sheet */}
       <Sheet open={showForm} onOpenChange={open => { if (!open) resetForm() }}>
@@ -447,18 +440,12 @@ export function RulesEditor() {
 
       {/* Rules table */}
       {displayRules.length > 0 ? (
-        <div className="flex-1 overflow-auto border-t border-border bg-card">
+        <div className="flex-1 overflow-auto bg-card">
           {/* Table header */}
-          <div className="grid text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider px-5 py-3" style={{
-            gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',
-          }}>
-            <span>{isModelTab ? 'Model' : 'Tool'}</span>
-            <span>Action</span>
-            <span>{isModelTab ? 'Provider' : 'Server'}</span>
-            <span>Agent</span>
-            <span>Reason</span>
-            <span></span>
-          </div>
+          <TableHeader
+            columns={[isModelTab ? 'Model' : 'Tool', 'Action', isModelTab ? 'Provider' : 'Server', 'Agent', 'Reason', '']}
+            template="22% 16% 16% 16% 1fr 60px"
+          />
 
           {/* Table rows */}
           {displayRules.map((rule, i) => (
@@ -466,7 +453,7 @@ export function RulesEditor() {
           ))}
         </div>
       ) : (
-        <div className="flex-1 border-t border-border bg-card py-10 text-center text-sm text-muted-foreground">
+        <div className="flex-1 bg-card py-10 text-center text-sm text-muted-foreground">
           {isModelTab
             ? 'No model rules configured — click + Add Model Rule to create your first.'
             : 'No rules configured — click + Add Rule to create your first.'}
@@ -491,7 +478,7 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
 
   return (
     <div
-      className="border-t border-border hover:bg-muted/30 transition-colors px-5 py-3.5"
+      className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5"
       style={{
         display: 'grid',
         gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',

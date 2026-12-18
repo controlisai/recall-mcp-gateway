@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Download, Lightbulb, ShieldCheck } from 'lucide-react'
+import { Download, Lightbulb, ShieldCheck, Cpu } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
+import { useFeedStore } from '@/stores/feed-store'
 import { Button } from '@/components/ui/button'
 import {
   fetchRecommendations,
@@ -38,6 +39,23 @@ export function InsightsPage() {
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [recFilter, setRecFilter] = useState<string | null>(null)
+  const entries = useFeedStore(s => s.entries)
+
+  // PII signals from model calls in the feed
+  const piiSignals = (() => {
+    const counts: Record<string, number> = {}
+    let total = 0
+    for (const e of entries) {
+      if (e.callType !== 'model' || !e.signals) continue
+      for (const s of e.signals) {
+        if (s.category === 'pii') {
+          counts[s.name] = (counts[s.name] || 0) + 1
+          total++
+        }
+      }
+    }
+    return { counts, total }
+  })()
 
   const loadData = useCallback(async () => {
     try {
@@ -173,6 +191,33 @@ export function InsightsPage() {
 
           <div className="flex-1 min-h-0 overflow-auto p-5">
             <ComplianceSection compliance={compliance} />
+
+            {/* PII in Prompts card */}
+            <div className="mt-5 rounded-lg border border-border p-4">
+              <div className="flex items-center gap-1.5 mb-2">
+                <Cpu size={14} className="text-muted-foreground" />
+                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">PII in Prompts (session)</span>
+              </div>
+              {piiSignals.total > 0 ? (
+                <>
+                  <div className="flex items-baseline gap-1.5 mb-1.5">
+                    <span className="text-lg font-bold font-mono" style={{ color: 'var(--amber)' }}>{piiSignals.total}</span>
+                    <span className="text-xs text-muted-foreground">detection{piiSignals.total !== 1 ? 's' : ''}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground mb-2">
+                    {Object.entries(piiSignals.counts).sort((a, b) => b[1] - a[1]).map(([name, count]) => (
+                      <span key={name}>{name}: <span className="font-semibold">{count}</span></span>
+                    ))}
+                  </div>
+                  <button onClick={() => { window.location.hash = 'activity' }}
+                    className="text-xs text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">
+                    View in Activity →
+                  </button>
+                </>
+              ) : (
+                <div className="text-xs text-muted-foreground">No PII detected in model prompts this session.</div>
+              )}
+            </div>
           </div>
         </div>
       </div>

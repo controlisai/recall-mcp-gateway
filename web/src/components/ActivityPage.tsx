@@ -4,6 +4,7 @@ import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchSequences, assertWorkflow, type SequenceAlert } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { SubTabBar, SubTab } from '@/components/ui/sub-tab'
 import { StatsStrip } from './StatsStrip'
 import { FeedList } from './FeedList'
 import { ContextDrawer } from './ContextDrawer'
@@ -35,34 +36,29 @@ export function ActivityPage() {
     <div className="flex flex-col h-full">
       <StatsStrip />
       {/* Sub-tab bar */}
-      <div className="flex items-center border-b border-border px-5 shrink-0 bg-card">
-        <SubTabButton active={subTab === 'live'} onClick={() => setSubTab('live')}>
+      <SubTabBar trailing={subTab === 'live' ? (
+        <button
+          onClick={toggleDrawer}
+          title="Toggle context drawer (])"
+          className="text-[11px] px-2 py-1 rounded-md border border-border bg-transparent text-muted-foreground cursor-pointer flex items-center gap-1 hover:text-foreground transition-colors"
+        >
+          {drawerCollapsed ? 'Show' : 'Hide'} panel
+          <kbd className="text-[10px] px-1 rounded border border-border text-muted-foreground font-mono">]</kbd>
+        </button>
+      ) : undefined}>
+        <SubTab active={subTab === 'live'} onClick={() => setSubTab('live')}>
           <Activity size={14} />
           Live{totalCount > 0 && <span className="text-[11px] font-semibold ml-0.5 text-muted-foreground">({totalCount})</span>}
-        </SubTabButton>
-        <SubTabButton active={subTab === 'audit'} onClick={() => setSubTab('audit')}>
+        </SubTab>
+        <SubTab active={subTab === 'audit'} onClick={() => setSubTab('audit')}>
           <ClockArrowDown size={14} />
           Audit History
-        </SubTabButton>
-        <SubTabButton active={subTab === 'sequences'} onClick={() => setSubTab('sequences')}>
+        </SubTab>
+        <SubTab active={subTab === 'sequences'} onClick={() => setSubTab('sequences')}>
           <Link2 size={14} />
           Sequences{visibleSeqs.length > 0 && <span className="text-[11px] font-semibold ml-0.5" style={{ color: 'var(--red)' }}>({visibleSeqs.length})</span>}
-        </SubTabButton>
-
-        <div className="flex-1" />
-
-        {/* Drawer toggle (only on Live) */}
-        {subTab === 'live' && (
-          <button
-            onClick={toggleDrawer}
-            title="Toggle context drawer (])"
-            className="text-[11px] px-2 py-1 rounded-md border border-border bg-transparent text-muted-foreground cursor-pointer flex items-center gap-1 hover:text-foreground transition-colors"
-          >
-            {drawerCollapsed ? 'Show' : 'Hide'} panel
-            <kbd className="text-[10px] px-1 rounded border border-border text-muted-foreground font-mono">]</kbd>
-          </button>
-        )}
-      </div>
+        </SubTab>
+      </SubTabBar>
 
       {/* Content */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -199,24 +195,5 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
         )
       })}
     </div>
-  )
-}
-
-function SubTabButton({
-  active, onClick, children,
-}: {
-  active: boolean; onClick: () => void; children: React.ReactNode
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 cursor-pointer transition-colors bg-transparent border-0 ${
-        active
-          ? 'text-foreground border-b-primary font-semibold'
-          : 'text-muted-foreground border-b-transparent hover:text-foreground'
-      }`}
-    >
-      {children}
-    </button>
   )
 }

@@ -144,6 +144,130 @@ export function fetchRulesConfig(ruleType?: string) {
   return apiFetch<{ rules: RuleEntry[]; count: number }>(`/admin/v1/rules${params}`)
 }
 
+// --- Providers ---
+
+export interface ProviderConfig {
+  name: string
+  type: string // openai, anthropic, ollama, azure, bedrock, google
+  base_url?: string
+  credential_set?: string // "configured" or empty
+  allowed_models?: string[]
+  is_default: boolean
+  priority: number
+  enabled: boolean
+  timeout_ms: number
+  max_retries: number
+  config?: Record<string, unknown>
+  updated_at?: string
+}
+
+export function fetchProviders() {
+  return apiFetch<{ providers: ProviderConfig[] }>('/admin/v1/providers')
+}
+
+export function addProvider(cfg: Partial<ProviderConfig> & { api_key?: string }) {
+  return apiFetch<ProviderConfig>('/admin/v1/providers', {
+    method: 'POST',
+    body: JSON.stringify(cfg),
+  })
+}
+
+export function updateProvider(name: string, cfg: Partial<ProviderConfig> & { api_key?: string }) {
+  return apiFetch<ProviderConfig>(`/admin/v1/providers/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify(cfg),
+  })
+}
+
+export function deleteProvider(name: string) {
+  return apiFetch<{ status: string; name: string }>(
+    `/admin/v1/providers/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function testProvider(name: string) {
+  return apiFetch<{ name: string; status: string; type: string; enabled: boolean }>(
+    `/admin/v1/providers/${encodeURIComponent(name)}/test`,
+    { method: 'POST' },
+  )
+}
+
+// --- Model Aliases ---
+
+export interface ModelAlias {
+  alias: string
+  provider: string
+  model: string
+  fallback_provider?: string
+  fallback_model?: string
+  enabled: boolean
+  updated_at?: string
+}
+
+export function fetchAliases() {
+  return apiFetch<{ aliases: ModelAlias[] }>('/admin/v1/models/aliases')
+}
+
+export function addAlias(alias: ModelAlias) {
+  return apiFetch<ModelAlias>('/admin/v1/models/aliases', {
+    method: 'POST',
+    body: JSON.stringify(alias),
+  })
+}
+
+export function updateAlias(name: string, alias: Partial<ModelAlias>) {
+  return apiFetch<ModelAlias>(`/admin/v1/models/aliases/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify(alias),
+  })
+}
+
+export function deleteAlias(name: string) {
+  return apiFetch<{ status: string; alias: string }>(
+    `/admin/v1/models/aliases/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  )
+}
+
+// --- Model Pricing ---
+
+export interface ModelPricing {
+  model: string
+  provider_type: string
+  input_per_million: number
+  output_per_million: number
+  cached_per_million: number
+  source: string // "builtin" or "custom"
+  updated_at?: string
+}
+
+export function fetchPricing() {
+  return apiFetch<{ pricing: ModelPricing[] }>('/admin/v1/models/pricing')
+}
+
+export function updatePricing(entries: ModelPricing[]) {
+  return apiFetch<{ status: string }>('/admin/v1/models/pricing', {
+    method: 'PUT',
+    body: JSON.stringify(entries),
+  })
+}
+
+// --- Usage Trend ---
+
+export interface UsageTrendPoint {
+  date: string
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+}
+
+export function fetchUsageTrend(period?: string) {
+  const q = period ? `?period=${period}` : ''
+  return apiFetch<{ trend: UsageTrendPoint[]; period: string }>(`/admin/v1/models/usage/trend${q}`)
+}
+
 // --- Model Usage ---
 
 export interface ModelUsageSummary {

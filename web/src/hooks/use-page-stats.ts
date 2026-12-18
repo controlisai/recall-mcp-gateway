@@ -4,9 +4,15 @@ import {
   fetchAgentConfigs,
   fetchRulesConfig,
   fetchInsights,
+  fetchProviders,
+  fetchAliases,
+  fetchModelUsageSummary,
   type AgentConfig,
   type RuleEntry,
   type CompliancePreview,
+  type ProviderConfig,
+  type ModelAlias,
+  type ModelUsageSummary,
 } from '@/lib/api'
 import type { PageId } from '@/lib/types'
 
@@ -31,14 +37,22 @@ interface StatsData {
   compliance: CompliancePreview | null
 }
 
+interface ModelStatsData {
+  providers: ProviderConfig[]
+  aliases: ModelAlias[]
+  summary: ModelUsageSummary | null
+}
+
 export function usePageStats(page: PageId): PageStats | null {
   const servers = useGatewayStore(s => s.servers)
   const tools = useGatewayStore(s => s.tools)
   const defaultAction = useGatewayStore(s => s.defaultAction)
 
   const [data, setData] = useState<StatsData>({ agents: [], rules: [], compliance: null })
+  const [modelData, setModelData] = useState<ModelStatsData>({ providers: [], aliases: [], summary: null })
 
   const needsData = page === 'servers' || page === 'agents' || page === 'rules' || page === 'insights'
+  const needsModelData = page === 'models'
 
   const loadData = useCallback(async () => {
     if (!needsData) return
@@ -56,6 +70,22 @@ export function usePageStats(page: PageId): PageStats | null {
     } catch { /* ignore */ }
   }, [needsData])
 
+  const loadModelData = useCallback(async () => {
+    if (!needsModelData) return
+    try {
+      const [providersRes, aliasesRes, summaryRes] = await Promise.all([
+        fetchProviders(),
+        fetchAliases(),
+        fetchModelUsageSummary(),
+      ])
+      setModelData({
+        providers: providersRes.providers || [],
+        aliases: aliasesRes.aliases || [],
+        summary: summaryRes,
+      })
+    } catch { /* ignore */ }
+  }, [needsModelData])
+
   useEffect(() => {
     loadData()
     if (!needsData) return
@@ -63,7 +93,14 @@ export function usePageStats(page: PageId): PageStats | null {
     return () => clearInterval(interval)
   }, [loadData, needsData])
 
-  if (page === 'activity' || page === 'settings' || page === 'docs' || page === 'models') {
+  useEffect(() => {
+    loadModelData()
+    if (!needsModelData) return
+    const interval = setInterval(loadModelData, 15000)
+    return () => clearInterval(interval)
+  }, [loadModelData, needsModelData])
+
+  if (page === 'activity' || page === 'settings' || page === 'docs') {
     return null
   }
 
@@ -120,6 +157,26 @@ export function usePageStats(page: PageId): PageStats | null {
       if (approvalCount > 0) items.push({ icon: 'shield-check', label: 'approval', value: approvalCount, color: 'var(--purple)', description: 'Tools requiring approval or consent' })
       if (rateLimitCount > 0) items.push({ icon: 'clock', label: 'rate limited', value: rateLimitCount, color: 'var(--amber)', description: 'Tools with rate limits' })
       return { items, trailing: { defaultAction: defaultAction || 'allow' }, variant: 'detailed' }
+    }
+
+    case 'models': {
+      const { providers, aliases, summary } = modelData
+      const enabledCount = providers.filter(p => p.enabled).length
+      const totalCalls = summary?.total_calls ?? 0
+      const totalTokens = (summary?.total_input_tokens ?? 0) + (summary?.total_output_tokens ?? 0)
+      const totalCost = summary?.total_cost_usd ?? 0
+      const fmtTokens = totalTokens >= 1_000_000 ? `${(totalTokens / 1_000_000).toFixed(1)}M`
+        : totalTokens >= 1_000 ? `${(totalTokens / 1_000).toFixed(1)}K` : String(totalTokens)
+      const fmtCost = totalCost < 0.01 && totalCost > 0 ? '<$0.01' : `$${totalCost.toFixed(2)}`
+      return {
+        items: [
+          { icon: 'cpu', label: 'providers', value: enabledCount, description: `${providers.length} total, ${enabledCount} enabled` },
+          { icon: 'arrow-right-left', label: 'aliases', value: aliases.length, description: 'Virtual model names' },
+          { icon: 'hash', label: 'calls (24h)', value: totalCalls.toLocaleString(), color: totalCalls > 0 ? 'var(--green)' : undefined, description: 'Model calls in last 24 hours' },
+          { icon: 'dollar-sign', label: 'cost (24h)', value: fmtCost, color: totalCost > 0 ? 'var(--amber)' : undefined, description: `${fmtTokens} tokens` },
+        ],
+        variant: 'detailed',
+      }
     }
 
     case 'insights': {

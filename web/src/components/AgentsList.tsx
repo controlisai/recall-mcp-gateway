@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react'
 import { Bot, Pencil, Settings2, BarChart3, Cpu } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
+import { DetailTabBar, SubTab } from '@/components/ui/sub-tab'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -498,26 +499,14 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
       </div>
 
       {/* Config / Operations tabs */}
-      <div className="flex items-center gap-1 mb-5">
-        <Button
-          variant={detailTab === 'config' ? 'default' : 'outline'}
-          size="sm"
-          className="h-7 text-xs gap-1.5"
-          onClick={() => setDetailTab('config')}
-        >
-          <Settings2 size={12} />
-          Configuration
-        </Button>
-        <Button
-          variant={detailTab === 'operations' ? 'default' : 'outline'}
-          size="sm"
-          className="h-7 text-xs gap-1.5"
-          onClick={() => setDetailTab('operations')}
-        >
-          <BarChart3 size={12} />
-          Operations
-        </Button>
-      </div>
+      <DetailTabBar>
+        <SubTab active={detailTab === 'config'} onClick={() => setDetailTab('config')}>
+          <Settings2 size={14} /> Configuration
+        </SubTab>
+        <SubTab active={detailTab === 'operations'} onClick={() => setDetailTab('operations')}>
+          <BarChart3 size={14} /> Operations
+        </SubTab>
+      </DetailTabBar>
 
       {/* Operations tab */}
       {detailTab === 'operations' && (
