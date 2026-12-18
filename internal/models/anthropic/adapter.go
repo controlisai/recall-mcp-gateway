@@ -180,8 +180,8 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 				model, _ = msg["model"].(string)
 				// Extract input tokens from message_start usage
 				if u, ok := msg["usage"].(map[string]any); ok {
-					inputTokens := int(u["input_tokens"].(float64))
-					usage = &models.Usage{PromptTokens: inputTokens}
+					inputTokens, _ := u["input_tokens"].(float64)
+					usage = &models.Usage{PromptTokens: int(inputTokens)}
 				}
 			}
 
@@ -231,12 +231,12 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 				}
 				// Extract output tokens
 				if u, ok := event["usage"].(map[string]any); ok {
-					outputTokens := int(u["output_tokens"].(float64))
+					outputTokens, _ := u["output_tokens"].(float64)
 					if usage == nil {
 						usage = &models.Usage{}
 					}
-					usage.CompletionTokens = outputTokens
-					usage.TotalTokens = usage.PromptTokens + outputTokens
+					usage.CompletionTokens = int(outputTokens)
+					usage.TotalTokens = usage.PromptTokens + int(outputTokens)
 					chunk.Usage = usage
 				}
 				chunkJSON, _ := json.Marshal(chunk)
