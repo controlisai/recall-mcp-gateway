@@ -136,10 +136,12 @@ export interface RuleEntry {
   consentForm?: { title?: string; description?: string; fields?: string[] }
   delegationNotify?: string
   requiredScopes?: string[]
+  rule_type?: string  // "mcp" (default) or "model"
 }
 
-export function fetchRulesConfig() {
-  return apiFetch<{ rules: RuleEntry[]; count: number }>('/admin/v1/rules')
+export function fetchRulesConfig(ruleType?: string) {
+  const params = ruleType ? `?rule_type=${ruleType}` : ''
+  return apiFetch<{ rules: RuleEntry[]; count: number }>(`/admin/v1/rules${params}`)
 }
 
 // --- Audit Stats (dashboard) ---

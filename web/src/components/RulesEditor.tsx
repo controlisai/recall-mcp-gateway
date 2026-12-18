@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Scale } from 'lucide-react'
+import { Scale, Cpu, Wrench } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { PageHeader } from '@/components/ui/page-header'
@@ -59,11 +59,14 @@ const emptyRuleForm: RuleFormState = {
   consentTitle: '', consentDescription: '', consentFields: '',
 }
 
+type RuleTab = 'mcp' | 'model'
+
 export function RulesEditor() {
   const sseDefaultAction = useGatewayStore(s => s.defaultAction)
   const toolProfiles = useGatewayStore(s => s.tools)
   const servers = useGatewayStore(s => s.servers)
   const serverNames = useMemo(() => new Set(servers.map(sv => sv.name)), [servers])
+  const [ruleTab, setRuleTab] = useState<RuleTab>('mcp')
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [showForm, setShowForm] = useState(false)
@@ -73,25 +76,28 @@ export function RulesEditor() {
   const [error, setError] = useState<string | null>(null)
   const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
+  const isModelTab = ruleTab === 'model'
+
   const loadData = useCallback(async () => {
     try {
-      const [rulesData, agentsData] = await Promise.all([fetchRulesConfig(), fetchAgentConfigs()])
+      const [rulesData, agentsData] = await Promise.all([fetchRulesConfig(ruleTab), fetchAgentConfigs()])
       setRules(rulesData.rules || [])
       setAgents(agentsData.agents || [])
     } catch (e) {
       console.error('Failed to load rules data:', e)
     }
-  }, [])
+  }, [ruleTab])
 
   useEffect(() => { loadData() }, [loadData])
 
-  // Check for prefilled rule from recommendations
+  // Check for prefilled rule from recommendations / FeedRow hover actions
   useEffect(() => {
     const prefill = sessionStorage.getItem('prefillRule')
     if (prefill) {
       sessionStorage.removeItem('prefillRule')
       try {
         const data = JSON.parse(prefill)
+        if (data.rule_type === 'model') setRuleTab('model')
         setForm(f => ({
           ...f,
           tool: data.tool || '', server: data.server || '',
@@ -127,9 +133,10 @@ export function RulesEditor() {
     return map
   }, [toolProfiles])
 
-  // Get archetype of selected agent
-  // All governance actions always visible
-  const availableActions = ['allow', 'block', 'rate_limit', 'hide', 'require_consent', 'require_approval']
+  // Available actions differ by rule type
+  const availableActions = isModelTab
+    ? ['allow', 'block', 'rate_limit', 'require_approval']
+    : ['allow', 'block', 'rate_limit', 'hide', 'require_consent', 'require_approval']
 
   const onToolChange = (tool: string) => {
     const server = toolServerMap[tool] || ''
@@ -164,6 +171,7 @@ export function RulesEditor() {
       const payload: Record<string, unknown> = {
         tool: form.tool,
         action: form.action,
+        rule_type: ruleTab,
       }
       if (form.server) payload.server = form.server
       if (form.agent) payload.agents = [form.agent]
@@ -240,15 +248,41 @@ export function RulesEditor() {
         <PageHeader
           title="Rules"
           icon={<Scale className="w-5 h-5 text-primary" />}
-          description="First-match-wins governance rules. Tools without a matching rule use the default action."
+          description={isModelTab
+            ? 'Model governance rules. First-match-wins evaluation on LLM calls.'
+            : 'First-match-wins governance rules. Tools without a matching rule use the default action.'}
           badge={displayRules.length}
         >
-          <Button onClick={() => { resetForm(); setShowForm(true) }}>+ Add Rule</Button>
+          <Button onClick={() => { resetForm(); setShowForm(true) }}>
+            {isModelTab ? '+ Add Model Rule' : '+ Add Rule'}
+          </Button>
         </PageHeader>
       </div>
 
-      {/* Default action toggle */}
-      <div className="flex items-center gap-3 px-4 pb-3">
+      {/* Rule type tabs */}
+      <div className="flex items-center gap-1 px-4 pb-3">
+        <Button
+          variant={ruleTab === 'mcp' ? 'default' : 'outline'}
+          size="sm"
+          className="h-7 text-xs gap-1.5"
+          onClick={() => setRuleTab('mcp')}
+        >
+          <Wrench size={12} />
+          MCP Tools
+        </Button>
+        <Button
+          variant={ruleTab === 'model' ? 'default' : 'outline'}
+          size="sm"
+          className="h-7 text-xs gap-1.5"
+          onClick={() => setRuleTab('model')}
+        >
+          <Cpu size={12} />
+          Models
+        </Button>
+      </div>
+
+      {/* Default action toggle (MCP tab only) */}
+      {!isModelTab && <div className="flex items-center gap-3 px-4 pb-3">
         <div className="flex rounded-md overflow-hidden border border-border">
           <button onClick={() => handleDefaultToggle('allow')}
             className="px-3 py-1 text-[11px] font-semibold cursor-pointer border-none"
@@ -269,33 +303,52 @@ export function RulesEditor() {
           </button>
         </div>
         <span className="text-xs text-muted-foreground">Default action for unmatched tools</span>
-      </div>
+      </div>}
 
       {/* Add/Edit rule sheet */}
       <Sheet open={showForm} onOpenChange={open => { if (!open) resetForm() }}>
         <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
           <SheetHeader className="px-6 pt-6 pb-4">
-            <SheetTitle>{editingIndex !== null ? 'Edit Rule' : 'Add Rule'}</SheetTitle>
+            <SheetTitle>{editingIndex !== null ? 'Edit Rule' : isModelTab ? 'Add Model Rule' : 'Add Rule'}</SheetTitle>
             <SheetDescription>
-              {editingIndex !== null ? 'Update this governance rule.' : 'Create a new governance rule for a tool.'}
+              {editingIndex !== null
+                ? 'Update this governance rule.'
+                : isModelTab
+                  ? 'Create a governance rule for LLM model calls.'
+                  : 'Create a new governance rule for a tool.'}
             </SheetDescription>
           </SheetHeader>
           <div className="px-6 pb-4 space-y-4">
             <div className="space-y-2">
-              <Label className="text-xs font-medium">Tool</Label>
-              <Select value={form.tool || '_none'} onValueChange={v => onToolChange(v === '_none' ? '' : v)}>
-                <SelectTrigger className="h-9 text-sm font-mono"><SelectValue placeholder="Select tool..." /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="_none">Select tool...</SelectItem>
-                  {discoveredTools.map(t => (
-                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label className="text-xs font-medium">{isModelTab ? 'Model' : 'Tool'}</Label>
+              {isModelTab ? (
+                <Input
+                  value={form.tool}
+                  placeholder="gpt-*, claude-*, or * for all models"
+                  className="h-9 text-sm font-mono"
+                  onChange={e => setForm(f => ({ ...f, tool: e.target.value }))}
+                />
+              ) : (
+                <Select value={form.tool || '_none'} onValueChange={v => onToolChange(v === '_none' ? '' : v)}>
+                  <SelectTrigger className="h-9 text-sm font-mono"><SelectValue placeholder="Select tool..." /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="_none">Select tool...</SelectItem>
+                    {discoveredTools.map(t => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
             <div className="space-y-2">
-              <Label className="text-xs font-medium">Server</Label>
-              <Input value={form.server} readOnly className="h-9 text-sm font-mono opacity-70" placeholder="Auto-filled from tool" />
+              <Label className="text-xs font-medium">{isModelTab ? 'Provider' : 'Server'}</Label>
+              <Input
+                value={form.server}
+                readOnly={!isModelTab}
+                className={`h-9 text-sm font-mono ${!isModelTab ? 'opacity-70' : ''}`}
+                placeholder={isModelTab ? 'openai, anthropic, or leave empty for all' : 'Auto-filled from tool'}
+                onChange={isModelTab ? e => setForm(f => ({ ...f, server: e.target.value })) : undefined}
+              />
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-medium">Agent (optional)</Label>
@@ -399,9 +452,9 @@ export function RulesEditor() {
           <div className="grid text-[10px] font-medium text-muted-foreground/60 uppercase tracking-wider px-5 py-3" style={{
             gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',
           }}>
-            <span>Tool</span>
+            <span>{isModelTab ? 'Model' : 'Tool'}</span>
             <span>Action</span>
-            <span>Server</span>
+            <span>{isModelTab ? 'Provider' : 'Server'}</span>
             <span>Agent</span>
             <span>Reason</span>
             <span></span>
@@ -414,7 +467,9 @@ export function RulesEditor() {
         </div>
       ) : (
         <div className="flex-1 border-t border-border bg-card py-10 text-center text-sm text-muted-foreground">
-          No rules configured — click + Add Rule to create your first.
+          {isModelTab
+            ? 'No model rules configured — click + Add Model Rule to create your first.'
+            : 'No rules configured — click + Add Rule to create your first.'}
         </div>
       )}
       {confirmModal}
