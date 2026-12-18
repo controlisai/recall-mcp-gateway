@@ -175,7 +175,7 @@ interface FeedRowProps {
 
 function navigateToRule(tool: string, server: string, action: string, agent?: string) {
   sessionStorage.setItem('prefillRule', JSON.stringify({ tool, server, action, reason: '', agent }))
-  window.location.hash = 'control'
+  window.location.hash = 'rules'
 }
 
 export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChild, showSensitive, onAgentClick }: FeedRowProps) {

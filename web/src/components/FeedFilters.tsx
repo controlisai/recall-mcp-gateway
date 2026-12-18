@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { Search } from 'lucide-react'
 import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export interface FeedFilterState {
   search: string
@@ -13,24 +15,6 @@ export interface FeedFilterState {
   showSystem: boolean
   showToolsList: boolean
   showSensitive: boolean
-}
-
-const inputStyle: React.CSSProperties = {
-  fontSize: '13px', padding: '6px 10px', paddingLeft: '30px',
-  borderRadius: '6px', border: '1px solid var(--border)',
-  background: 'var(--surface)', color: 'var(--text)',
-  width: '170px', outline: 'none',
-}
-
-const selectStyle: React.CSSProperties = {
-  fontSize: '13px', padding: '5px 10px', borderRadius: '4px',
-  border: '1px solid var(--border)', background: 'var(--surface)',
-  color: 'var(--text)', outline: 'none', cursor: 'pointer',
-}
-
-const checkboxLabelStyle: React.CSSProperties = {
-  fontSize: '13px', color: 'var(--muted)', display: 'flex',
-  alignItems: 'center', gap: '5px', cursor: 'pointer', userSelect: 'none',
 }
 
 interface FeedFiltersProps {
@@ -59,45 +43,40 @@ export function FeedFilters({ filters, onChange }: FeedFiltersProps) {
     onChange({ ...filters, ...partial })
 
   return (
-    <div style={{
-      display: 'flex', gap: '6px', padding: '8px 14px',
-      borderBottom: '1px solid var(--border)',
-      flexWrap: 'wrap', alignItems: 'center',
-    }}>
+    <div className="flex gap-1.5 px-3.5 py-2 border-b border-border flex-wrap items-center">
       {/* Search */}
-      <div style={{ position: 'relative' }}>
-        <Search size={13} style={{
-          position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)',
-          color: 'var(--muted)',
-        }} />
-        <input
+      <div className="relative">
+        <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <Input
           type="text"
           placeholder="Search tools..."
           value={filters.search}
           onChange={e => set({ search: e.target.value })}
-          style={inputStyle}
+          className="h-8 w-[170px] pl-[30px] text-[13px]"
         />
       </div>
 
       {/* Server dropdown */}
-      <select
-        value={filters.server}
-        onChange={e => set({ server: e.target.value })}
-        style={selectStyle}
-      >
-        <option value="">All servers</option>
-        {serverNames.map(s => <option key={s} value={s}>{s}</option>)}
-      </select>
+      <Select value={filters.server || '__all__'} onValueChange={v => set({ server: v === '__all__' ? '' : v })}>
+        <SelectTrigger className="h-8 w-auto min-w-[120px] text-[13px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">All servers</SelectItem>
+          {serverNames.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+        </SelectContent>
+      </Select>
 
       {/* Agent dropdown */}
-      <select
-        value={filters.agent}
-        onChange={e => set({ agent: e.target.value })}
-        style={selectStyle}
-      >
-        <option value="">All agents</option>
-        {agentNames.map(a => <option key={a} value={a}>{a}</option>)}
-      </select>
+      <Select value={filters.agent || '__all__'} onValueChange={v => set({ agent: v === '__all__' ? '' : v })}>
+        <SelectTrigger className="h-8 w-auto min-w-[120px] text-[13px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">All agents</SelectItem>
+          {agentNames.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+        </SelectContent>
+      </Select>
 
       {/* Pill toggles */}
       <PillToggle
@@ -120,30 +99,33 @@ export function FeedFilters({ filters, onChange }: FeedFiltersProps) {
       />
 
       {/* Spacer */}
-      <div style={{ flex: 1 }} />
+      <div className="flex-1" />
 
       {/* Checkboxes */}
-      <label style={checkboxLabelStyle}>
+      <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground cursor-pointer select-none">
         <input
           type="checkbox"
           checked={filters.showSystem}
           onChange={e => set({ showSystem: e.target.checked })}
+          className="accent-primary"
         />
         System events
       </label>
-      <label style={checkboxLabelStyle}>
+      <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground cursor-pointer select-none">
         <input
           type="checkbox"
           checked={filters.showToolsList}
           onChange={e => set({ showToolsList: e.target.checked })}
+          className="accent-primary"
         />
         tools/list
       </label>
-      <label style={checkboxLabelStyle}>
+      <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground cursor-pointer select-none">
         <input
           type="checkbox"
           checked={filters.showSensitive}
           onChange={e => set({ showSensitive: e.target.checked })}
+          className="accent-primary"
         />
         Show sensitive data
       </label>
@@ -163,9 +145,9 @@ function PillToggle({
   return (
     <button
       onClick={onClick}
+      className="text-[13px] px-3 py-1 rounded-md border font-medium cursor-pointer transition-all"
       style={{
-        fontSize: '13px', padding: '5px 12px', borderRadius: '4px',
-        border: `1px solid ${active ? colorVar : 'var(--border)'}`,
+        borderColor: active ? colorVar : 'var(--border)',
         background: active
           ? (activeColor === 'red' ? 'rgba(239,68,68,0.15)'
             : activeColor === 'amber' ? 'rgba(245,158,11,0.15)'
@@ -174,8 +156,6 @@ function PillToggle({
         color: active
           ? (activeColor ? colorVar : 'white')
           : 'var(--muted)',
-        cursor: 'pointer', transition: 'all 0.1s',
-        fontWeight: 500,
       }}
     >
       {label}

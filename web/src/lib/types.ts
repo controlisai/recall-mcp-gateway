@@ -113,4 +113,5 @@ export interface EntryMessage {
 
 export type SSEMessage = InitMessage | EntryMessage
 
-export type TabId = 'discover' | 'understand' | 'control' | 'docs' | 'settings'
+/** Sidebar page routing */
+export type PageId = 'activity' | 'insights' | 'servers' | 'models' | 'agents' | 'rules' | 'settings' | 'docs'

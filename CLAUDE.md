@@ -321,21 +321,30 @@ All runtime state survives restart via the database. On startup: open DB → see
 
 ## React Dashboard (web/)
 
-22 components, all 5 tabs (Discover, Control, Understand, Settings, Docs), ~118KB gzipped.
+Sidebar-based layout with 8 pages, shadcn/ui component library.
 
-**Stack:** Vite 6 + React 19 + TypeScript 5 + Tailwind 4 + Zustand 5 + Radix UI + Lucide icons
+**Stack:** Vite 6 + React 19 + TypeScript 5 + Tailwind 4 + Zustand 5 + shadcn/ui + Radix UI + Lucide icons
 
 **Architecture:**
 ```
 web/
   src/
-    components/   Shell.tsx, TopBar.tsx, StatsStrip.tsx (+ tab components)
+    components/
+      layout/     Layout.tsx (sidebar + content), Sidebar.tsx (collapsible nav)
+      ui/         shadcn components: Button, Badge, Card, Input, Label, Dialog, Tooltip, etc.
+      ActivityPage.tsx, InsightsPage.tsx, ServersList.tsx, AgentsList.tsx,
+      RulesEditor.tsx, ModelsPlaceholder.tsx, SettingsTab.tsx, DocsTab.tsx
     hooks/        use-sse.ts (EventSource + auto-reconnect), use-theme.ts (dark/light)
     stores/       gateway-store.ts (SSE init config), feed-store.ts (live entries), stats-store.ts (audit-backed 24h stats)
-    lib/          types.ts (Entry, Server, InitMessage), api.ts (typed fetch wrappers)
+    lib/          types.ts (Entry, Server, InitMessage, PageId), api.ts (typed fetch wrappers), utils.ts (cn() helper)
 ```
 
-**Routing:** Hash-based (`#discover`, `#control`, etc.) via Radix Tabs — no React Router.
+**Navigation:** Sidebar with 3 sections:
+- **OBSERVE:** Activity (#activity), Insights (#insights)
+- **GOVERN:** Servers (#servers), Models (#models), Agents (#agents), Rules (#rules)
+- **CONFIGURE:** Settings (#settings), Docs (#docs)
+
+**Routing:** Hash-based (`#activity`, `#servers`, etc.) via Layout.tsx page state — no React Router. Legacy hashes (#discover, #control, #understand) auto-redirect.
 
 **Data flow:** `useSSE()` → EventSource `/ws/audit` → `init` event hydrates stores → `entry` events prepend to feed (cap 500). Stats refreshed from `/admin/v1/audit/stats?from=24h` every 60s.
 
@@ -343,17 +352,32 @@ web/
 
 **Dev workflow:** Terminal 1: `make run`, Terminal 2: `make web-dev` (Vite on :5173 proxies API to :8090).
 
-**Styling rules:**
-- CSS custom properties for theme: `--bg`, `--surface`, `--border`, `--text`, `--muted`, `--accent`, `--green`, `--amber`, `--red`, `--purple`
-- Font: Outfit body, JetBrains Mono for code/numbers — use literal font stack `MONO` constant
-- All clickable elements: minimum 32px touch target, 15px font for navigation items
-- Badge text uses `--muted`, only icons get signature colors
+**Design system:**
+- **Tailwind-first:** All structural layout uses Tailwind classes — `bg-background`, `text-foreground`, `border-border`, `font-mono`, etc. These reference `--c-*` raw HSL triplet vars.
+- **Inline styles only for dynamic colors:** `color-mix()`, conditional `var(--red/green/amber)`, `rgba()` badge backgrounds. Never use inline styles for layout, spacing, or typography.
+- **Cards:** `border border-border` (no shadows). Shadows only on floating elements (popovers, dropdowns, action menus).
+- **Buttons:** Always shadcn `Button` with appropriate variant (`default`, `outline`, `ghost`, `destructive`). Never hand-style buttons.
+- **Inputs/Selects:** shadcn `Input` and `Select` components. No native `<select>` or `<input>` (except checkboxes).
+- **Page layout pattern:** Padded PageHeader on top → `border-t` separator → edge-to-edge content below. No wrapping card or margin on main content areas.
+- **Master-detail pages** (Servers, Agents): `bg-card border-t border-border` full-bleed, no rounded corners or margins.
+- **Sidebar:** 13rem width, `border-b` header separator, bg-only active state (no left border bar), `scrollbar-gutter: stable`.
+- Font: Inter body, JetBrains Mono for code/numbers (`font-mono` class, not inline `fontFamily`)
+- Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
+- Light + dark themes via `data-theme` attribute
+
+**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Servers and Agents use shadcn for forms/sheets but retain inline styles in detail panels. FeedRow, FeedList, AgentPanel, StatsStrip, ServersList detail still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
+
+**CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors. The `html, body { overflow: hidden }` prevents viewport-level scrollbar shifts.
 
 ## UI Components
 
-- **ConfirmModal** (`web/src/components/ConfirmModal.tsx`): Shared styled modal for all destructive confirmations. Never use native `confirm()`. Use the `useConfirmModal()` hook for simple confirm/cancel flows.
+- **ConfirmModal** (`web/src/components/ConfirmModal.tsx`): shadcn Dialog wrapper for destructive confirmations. Never use native `confirm()`. Use the `useConfirmModal()` hook for simple confirm/cancel flows.
+- **PageHeader** (`web/src/components/ui/page-header.tsx`): Shared page header with title, icon, and action slot. Used by all pages (Servers, Agents, Rules, Settings, Docs, Models).
+- **SectionCard** (`web/src/components/ui/section-card.tsx`): Bordered card (`border border-border`, no shadow) with optional title/icon/accent bar. `SectionRow` for key-value rows with `py-2` padding and border-t separators.
+- **Card** (`web/src/components/ui/card.tsx`): Base card component — `border border-border` (no shadow). Used for general containment.
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
+- **ModelsPlaceholder**: "Coming soon" page for future LLM model proxy feature.
 
 ## Agent Authentication
 

@@ -3,16 +3,16 @@ import { Activity, ClockArrowDown, Link2 } from 'lucide-react'
 import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchSequences, assertWorkflow, type SequenceAlert } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { StatsStrip } from './StatsStrip'
 import { FeedList } from './FeedList'
 import { ContextDrawer } from './ContextDrawer'
 import { AuditHistory } from './AuditHistory'
 import { AgentPanel } from './AgentPanel'
 
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
-
 type SubTab = 'live' | 'audit' | 'sequences'
 
-export function DiscoverTab() {
+export function ActivityPage() {
   const [subTab, setSubTab] = useState<SubTab>('live')
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
@@ -32,20 +32,13 @@ export function DiscoverTab() {
   const visibleSeqs = sequences.filter((s, i) => !dismissedSeqs.has(i) && !s.asserted)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div className="flex flex-col h-full">
+      <StatsStrip />
       {/* Sub-tab bar */}
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: '0',
-        borderBottom: '1px solid var(--border)',
-        padding: '0 16px', flexShrink: 0,
-        background: 'var(--bg)',
-      }}>
+      <div className="flex items-center border-b border-border px-5 shrink-0 bg-card">
         <SubTabButton active={subTab === 'live'} onClick={() => setSubTab('live')}>
           <Activity size={14} />
-          Live{totalCount > 0 && <span style={{
-            fontSize: '11px', fontWeight: 600, marginLeft: '2px',
-            color: 'var(--muted)',
-          }}>({totalCount})</span>}
+          Live{totalCount > 0 && <span className="text-[11px] font-semibold ml-0.5 text-muted-foreground">({totalCount})</span>}
         </SubTabButton>
         <SubTabButton active={subTab === 'audit'} onClick={() => setSubTab('audit')}>
           <ClockArrowDown size={14} />
@@ -53,54 +46,39 @@ export function DiscoverTab() {
         </SubTabButton>
         <SubTabButton active={subTab === 'sequences'} onClick={() => setSubTab('sequences')}>
           <Link2 size={14} />
-          Sequences{visibleSeqs.length > 0 && <span style={{
-            fontSize: '11px', fontWeight: 600, marginLeft: '2px',
-            color: 'var(--red)',
-          }}>({visibleSeqs.length})</span>}
+          Sequences{visibleSeqs.length > 0 && <span className="text-[11px] font-semibold ml-0.5" style={{ color: 'var(--red)' }}>({visibleSeqs.length})</span>}
         </SubTabButton>
 
-        <div style={{ flex: 1 }} />
+        <div className="flex-1" />
 
         {/* Drawer toggle (only on Live) */}
         {subTab === 'live' && (
           <button
             onClick={toggleDrawer}
             title="Toggle context drawer (])"
-            style={{
-              fontSize: '11px', padding: '3px 8px', borderRadius: '4px',
-              border: '1px solid var(--border)', background: 'transparent',
-              color: 'var(--muted)', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: '4px',
-            }}
+            className="text-[11px] px-2 py-1 rounded-md border border-border bg-transparent text-muted-foreground cursor-pointer flex items-center gap-1 hover:text-foreground transition-colors"
           >
             {drawerCollapsed ? 'Show' : 'Hide'} panel
-            <kbd style={{
-              fontSize: '10px', padding: '0 3px', borderRadius: '2px',
-              border: '1px solid var(--border)', color: 'var(--muted)',
-              fontFamily: "'JetBrains Mono', monospace",
-            }}>]</kbd>
+            <kbd className="text-[10px] px-1 rounded border border-border text-muted-foreground font-mono">]</kbd>
           </button>
         )}
       </div>
 
       {/* Content */}
-      <div style={{
-        flex: 1, minHeight: 0, display: 'flex',
-        overflow: 'hidden',
-      }}>
+      <div className="flex-1 min-h-0 flex overflow-hidden">
         {subTab === 'live' ? (
           <>
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <div className="flex-1 min-w-0 flex flex-col">
               <FeedList searchOverride={toolSearch} onAgentClick={setSelectedAgent} />
             </div>
             <ContextDrawer collapsed={drawerCollapsed} onToggle={toggleDrawer} onAgentClick={setSelectedAgent} onToolClick={name => setToolSearch(name)} />
           </>
         ) : subTab === 'audit' ? (
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="flex-1 min-w-0">
             <AuditHistory />
           </div>
         ) : (
-          <div style={{ flex: 1, minWidth: 0, overflow: 'auto' }}>
+          <div className="flex-1 min-w-0 overflow-auto">
             <SequencesList sequences={sequences} visibleSeqs={visibleSeqs}
               onAssert={async (agent, tools) => { await assertWorkflow(agent, tools); fetchSequences().then(d => setSequences(d.sequences || [])) }}
               onDismiss={i => setDismissedSeqs(prev => new Set(prev).add(i))}
@@ -142,10 +120,10 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
 
   if (visibleSeqs.length === 0) {
     return (
-      <div style={{ textAlign: 'center', padding: '60px 20px' }}>
-        <Link2 size={32} strokeWidth={1} style={{ color: 'var(--muted)', opacity: 0.3, display: 'block', margin: '0 auto 12px' }} />
-        <div style={{ fontSize: '13px', color: 'var(--muted)' }}>No suspicious sequences detected</div>
-        <div style={{ fontSize: '12px', color: 'var(--muted)', opacity: 0.7, marginTop: '4px' }}>
+      <div className="text-center py-16 px-5">
+        <Link2 size={32} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-3" />
+        <div className="text-[13px] text-muted-foreground">No suspicious sequences detected</div>
+        <div className="text-xs text-muted-foreground opacity-70 mt-1">
           Patterns are monitored as agents use tools — data exfiltration, bulk deletes, and privilege escalation
         </div>
       </div>
@@ -153,8 +131,8 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
   }
 
   return (
-    <div style={{ padding: '0 20px' }}>
-      <div style={{ padding: '12px 0 8px', fontSize: '11px', color: 'var(--muted)' }}>
+    <div className="px-5">
+      <div className="py-3 pb-2 text-[11px] text-muted-foreground">
         {visibleSeqs.length} suspicious {visibleSeqs.length === 1 ? 'pattern' : 'patterns'} detected
         {sequences.filter(s => s.asserted).length > 0 && (
           <span> · {sequences.filter(s => s.asserted).length} marked legitimate</span>
@@ -164,40 +142,35 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
         const idx = getIndex(seq)
         const color = patternColor[seq.pattern] || 'var(--accent)'
         return (
-          <div key={idx} style={{
-            padding: '12px 0 12px 12px', borderBottom: '1px solid var(--border)',
-            borderLeft: `3px solid ${color}`,
-          }}>
+          <div key={idx} className="py-3 pl-3 border-b border-border"
+            style={{ borderLeft: `3px solid ${color}` }}>
             {/* Pattern + agent */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-              <span style={{ fontSize: '13px', fontWeight: 500, color, textTransform: 'capitalize' }}>
+            <div className="flex items-center gap-1.5 mb-1">
+              <span className="text-[13px] font-medium capitalize" style={{ color }}>
                 {seq.pattern.replace(/_/g, ' ')}
               </span>
-              <span style={{ fontSize: '11px', color: 'var(--muted)', fontFamily: MONO }}>{seq.agent}</span>
-              <span style={{ fontSize: '10px', color: 'var(--muted)', marginLeft: 'auto' }}>
+              <span className="text-[11px] text-muted-foreground font-mono">{seq.agent}</span>
+              <span className="text-[10px] text-muted-foreground ml-auto">
                 {seq.count}× detected
               </span>
             </div>
 
             {/* Tool flow with classification badges */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginBottom: '6px' }}>
+            <div className="flex items-center gap-1 flex-wrap mb-1.5">
               {seq.tools.map((tool, i) => {
                 const cls = toolClassMap[tool] || 'READ_ONLY'
                 const clsLabel = classLabels[cls] || cls
                 const clsColor = classColors[cls] || 'var(--muted)'
                 return (
-                  <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    {i > 0 && <span style={{ color: 'var(--muted)', fontSize: '11px' }}>→</span>}
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: '3px',
-                      fontSize: '11px', fontFamily: MONO, padding: '2px 6px', borderRadius: '3px',
-                      background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)',
-                    }}>
+                  <span key={i} className="inline-flex items-center gap-1">
+                    {i > 0 && <span className="text-muted-foreground text-[11px]">→</span>}
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono px-1.5 py-0.5 rounded-sm border border-border bg-background text-foreground">
                       {tool}
-                      <span style={{
-                        fontSize: '9px', fontWeight: 700, padding: '1px 4px', borderRadius: '2px',
-                        background: `color-mix(in srgb, ${clsColor} 15%, transparent)`, color: clsColor,
-                      }}>
+                      <span className="text-[9px] font-bold px-1 py-px rounded-sm"
+                        style={{
+                          background: `color-mix(in srgb, ${clsColor} 15%, transparent)`,
+                          color: clsColor,
+                        }}>
                         {clsLabel}
                       </span>
                     </span>
@@ -208,25 +181,19 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
 
             {/* Message */}
             {seq.message && (
-              <div style={{ fontSize: '11px', color: 'var(--muted)', marginBottom: '6px' }}>{seq.message}</div>
+              <div className="text-[11px] text-muted-foreground mb-1.5">{seq.message}</div>
             )}
 
             {/* Actions */}
-            <div style={{ display: 'flex', gap: '6px' }}>
-              <button onClick={() => onAssert(seq.agent, seq.tools)} style={{
-                fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-                background: 'transparent', color: 'var(--green)', border: '1px solid color-mix(in srgb, var(--green) 30%, transparent)',
-                cursor: 'pointer', fontWeight: 500,
-              }}>
+            <div className="flex gap-1.5">
+              <Button variant="outline" size="sm" onClick={() => onAssert(seq.agent, seq.tools)}
+                className="text-xs font-medium" style={{ color: 'var(--green)', borderColor: 'color-mix(in srgb, var(--green) 30%, transparent)' }}>
                 Mark as Legitimate
-              </button>
-              <button onClick={() => onDismiss(idx)} style={{
-                fontSize: '12px', padding: '4px 12px', borderRadius: 'var(--radius)',
-                background: 'transparent', color: 'var(--muted)', border: '1px solid var(--border)',
-                cursor: 'pointer',
-              }}>
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => onDismiss(idx)}
+                className="text-xs text-muted-foreground">
                 Dismiss
-              </button>
+              </Button>
             </div>
           </div>
         )
@@ -243,15 +210,11 @@ function SubTabButton({
   return (
     <button
       onClick={onClick}
-      style={{
-        fontSize: '15px', fontWeight: active ? 600 : 500,
-        color: active ? 'var(--text)' : 'var(--muted)',
-        background: 'transparent', border: 'none',
-        borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
-        padding: '10px 16px', cursor: 'pointer',
-        transition: 'color 0.15s, border-color 0.15s',
-        display: 'inline-flex', alignItems: 'center', gap: '5px',
-      }}
+      className={`inline-flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 cursor-pointer transition-colors bg-transparent border-0 ${
+        active
+          ? 'text-foreground border-b-primary font-semibold'
+          : 'text-muted-foreground border-b-transparent hover:text-foreground'
+      }`}
     >
       {children}
     </button>

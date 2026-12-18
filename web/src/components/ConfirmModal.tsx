@@ -1,4 +1,14 @@
 import { useCallback, useState } from 'react'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  DialogClose,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
 
 interface ConfirmModalProps {
   title: string
@@ -12,34 +22,26 @@ interface ConfirmModalProps {
 
 export function ConfirmModal({ title, message, confirmLabel = 'Confirm', variant = 'default', children, onConfirm, onCancel }: ConfirmModalProps) {
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex',
-      alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-    }} onClick={onCancel}>
-      <div onClick={e => e.stopPropagation()} style={{
-        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px',
-        padding: '24px', maxWidth: '420px', width: '90%',
-      }}>
-        <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text)', marginBottom: '12px' }}>
-          {title}
-        </div>
-        <div style={{ fontSize: '13px', color: 'var(--muted)', marginBottom: '16px' }}>
-          {message}
-        </div>
+    <Dialog open onOpenChange={(open) => { if (!open) onCancel() }}>
+      <DialogContent className="sm:max-w-[420px]">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{message}</DialogDescription>
+        </DialogHeader>
         {children}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
-          <button onClick={onCancel} style={{
-            padding: '6px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500,
-            background: 'transparent', border: '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer',
-          }}>Cancel</button>
-          <button onClick={onConfirm} style={{
-            padding: '6px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 500,
-            background: variant === 'danger' ? 'var(--red)' : 'var(--accent)',
-            border: 'none', color: '#fff', cursor: 'pointer',
-          }}>{confirmLabel}</button>
-        </div>
-      </div>
-    </div>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline" onClick={onCancel}>Cancel</Button>
+          </DialogClose>
+          <Button
+            variant={variant === 'danger' ? 'destructive' : 'default'}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

@@ -2,33 +2,9 @@ import { useState, useCallback, useEffect } from 'react'
 import { Search, Download } from 'lucide-react'
 import { fetchAuditSearch, type AuditSearchParams } from '@/lib/api'
 import type { Entry } from '@/lib/types'
-
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
-
-const inputStyle: React.CSSProperties = {
-  fontSize: '12px', padding: '5px 10px', borderRadius: '6px',
-  border: '1px solid var(--border)', background: 'var(--surface)',
-  color: 'var(--text)', outline: 'none', width: '140px',
-}
-
-const selectStyle: React.CSSProperties = {
-  fontSize: '12px', padding: '5px 10px', borderRadius: '6px',
-  border: '1px solid var(--border)', background: 'var(--surface)',
-  color: 'var(--text)', outline: 'none', cursor: 'pointer',
-}
-
-const thStyle: React.CSSProperties = {
-  padding: '6px 16px', textAlign: 'left', fontSize: '12px',
-  fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase',
-  letterSpacing: '0.04em', background: 'rgba(255,255,255,0.03)',
-  position: 'sticky', top: 0, zIndex: 1,
-}
-
-const tdStyle: React.CSSProperties = {
-  padding: '10px 16px', borderBottom: '1px solid var(--border)',
-  verticalAlign: 'middle', whiteSpace: 'nowrap',
-  overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '13px',
-}
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type TimeRange = '1h' | '6h' | '24h' | '7d' | '30d'
 
@@ -73,7 +49,6 @@ export function AuditHistory() {
       const resp = await fetchAuditSearch(params)
       let entries = resp.entries || []
 
-      // Client-side filters for system/tools-list
       if (!showSystem) {
         entries = entries.filter(e => e.agentId !== 'system' && e.tool !== '(server-lifecycle)')
       }
@@ -89,7 +64,6 @@ export function AuditHistory() {
     }
   }, [agent, tool, decision, server, range, showSystem, showToolsList])
 
-  // Auto-search on mount
   useEffect(() => { runSearch() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportCSV = useCallback(() => {
@@ -110,92 +84,77 @@ export function AuditHistory() {
     URL.revokeObjectURL(url)
   }, [results])
 
-  const checkboxLabel: React.CSSProperties = {
-    fontSize: '12px', color: 'var(--muted)', display: 'flex',
-    alignItems: 'center', gap: '4px', cursor: 'pointer', userSelect: 'none',
-  }
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div className="flex flex-col h-full min-h-0">
       {/* Search bar */}
-      <div style={{
-        flexShrink: 0, padding: '10px 14px',
-        borderBottom: '1px solid var(--border)',
-        display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center',
-      }}>
-        <input style={inputStyle} placeholder="Agent" value={agent}
+      <div className="shrink-0 px-3.5 py-2.5 border-b border-border flex gap-2 flex-wrap items-center">
+        <Input className="h-8 w-[140px] text-xs" placeholder="Agent" value={agent}
           onChange={e => setAgent(e.target.value)} />
-        <input style={inputStyle} placeholder="Tool (glob)" value={tool}
+        <Input className="h-8 w-[140px] text-xs" placeholder="Tool (glob)" value={tool}
           onChange={e => setTool(e.target.value)} />
-        <select style={selectStyle} value={decision}
-          onChange={e => setDecision(e.target.value)}>
-          <option value="">All decisions</option>
-          <option value="allow">allow</option>
-          <option value="block">block</option>
-          <option value="rate_limited">rate_limited</option>
-          <option value="pending_approval">pending_approval</option>
-          <option value="pending_consent">pending_consent</option>
-        </select>
-        <input style={inputStyle} placeholder="Server" value={server}
+
+        <Select value={decision || '__all__'} onValueChange={v => setDecision(v === '__all__' ? '' : v)}>
+          <SelectTrigger className="h-8 w-auto min-w-[130px] text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all__">All decisions</SelectItem>
+            <SelectItem value="allow">allow</SelectItem>
+            <SelectItem value="block">block</SelectItem>
+            <SelectItem value="rate_limited">rate_limited</SelectItem>
+            <SelectItem value="pending_approval">pending_approval</SelectItem>
+            <SelectItem value="pending_consent">pending_consent</SelectItem>
+          </SelectContent>
+        </Select>
+
+        <Input className="h-8 w-[140px] text-xs" placeholder="Server" value={server}
           onChange={e => setServer(e.target.value)} />
-        <select style={selectStyle} value={range}
-          onChange={e => setRange(e.target.value as TimeRange)}>
-          <option value="1h">Last 1h</option>
-          <option value="6h">Last 6h</option>
-          <option value="24h">Last 24h</option>
-          <option value="7d">Last 7d</option>
-          <option value="30d">Last 30d</option>
-        </select>
-        <button
-          onClick={runSearch}
-          disabled={loading}
-          style={{
-            fontSize: '12px', padding: '5px 14px', borderRadius: '6px',
-            border: 'none', background: 'var(--accent)', color: 'white',
-            cursor: loading ? 'wait' : 'pointer', fontWeight: 600,
-            display: 'flex', alignItems: 'center', gap: '4px',
-          }}
-        >
+
+        <Select value={range} onValueChange={v => setRange(v as TimeRange)}>
+          <SelectTrigger className="h-8 w-auto min-w-[110px] text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="1h">Last 1h</SelectItem>
+            <SelectItem value="6h">Last 6h</SelectItem>
+            <SelectItem value="24h">Last 24h</SelectItem>
+            <SelectItem value="7d">Last 7d</SelectItem>
+            <SelectItem value="30d">Last 30d</SelectItem>
+          </SelectContent>
+        </Select>
+
+        <Button size="sm" onClick={runSearch} disabled={loading} className="gap-1">
           <Search size={12} />
           {loading ? 'Searching...' : 'Search'}
-        </button>
+        </Button>
+
         {results !== null && (
-          <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
+          <span className="text-[13px] text-muted-foreground">
             {results.length} results
           </span>
         )}
-        <label style={checkboxLabel}>
-          <input type="checkbox" checked={showSystem}
-            onChange={e => setShowSystem(e.target.checked)} />
+
+        <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer select-none">
+          <input type="checkbox" checked={showSystem} onChange={e => setShowSystem(e.target.checked)} className="accent-primary" />
           System
         </label>
-        <label style={checkboxLabel}>
-          <input type="checkbox" checked={showToolsList}
-            onChange={e => setShowToolsList(e.target.checked)} />
+        <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer select-none">
+          <input type="checkbox" checked={showToolsList} onChange={e => setShowToolsList(e.target.checked)} className="accent-primary" />
           tools/list
         </label>
 
-        {/* Export */}
         {results && results.length > 0 && (
           <>
-            <div style={{ flex: 1 }} />
-            <button
-              onClick={exportCSV}
-              style={{
-                fontSize: '12px', padding: '5px 10px', borderRadius: '6px',
-                border: '1px solid var(--border)', background: 'transparent',
-                color: 'var(--muted)', cursor: 'pointer',
-                display: 'flex', alignItems: 'center', gap: '4px',
-              }}
-            >
+            <div className="flex-1" />
+            <Button variant="outline" size="sm" onClick={exportCSV} className="gap-1">
               <Download size={12} />
               Export CSV
-            </button>
+            </Button>
           </>
         )}
       </div>
 
-      {/* Stats bar — matching vanilla: Total badge, avg latency, decision breakdown, agent breakdown */}
+      {/* Stats bar */}
       {results !== null && results.length > 0 && (() => {
         const avgLat = results.length > 0
           ? (results.reduce((s, e) => s + (e.latencyMs || 0), 0) / results.length).toFixed(1)
@@ -211,28 +170,19 @@ export function AuditHistory() {
           pending_approval: 'var(--purple)', pending_consent: 'var(--purple)',
         }
         return (
-          <div style={{
-            flexShrink: 0, padding: '8px 14px',
-            borderBottom: '1px solid var(--border)',
-            fontSize: '13px', color: 'var(--muted)',
-            display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap',
-          }}>
-            <span style={{
-              fontWeight: 600, fontSize: '12px', padding: '2px 8px',
-              borderRadius: '4px', border: '1px solid var(--border)',
-              color: 'var(--text)',
-            }}>
+          <div className="shrink-0 px-3.5 py-2 border-b border-border text-[13px] text-muted-foreground flex gap-3 items-center flex-wrap">
+            <span className="font-semibold text-xs px-2 py-0.5 rounded border border-border text-foreground">
               Total: {results.length}
             </span>
-            <span>Avg latency: <strong style={{ color: 'var(--text)' }}>{avgLat} ms</strong></span>
-            <span style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <span>Avg latency: <strong className="text-foreground">{avgLat} ms</strong></span>
+            <span className="flex gap-1.5 items-center">
               Decisions:
               {Object.entries(decisions).map(([d, c]) => (
-                <span key={d} style={{
-                  fontSize: '12px', padding: '1px 6px', borderRadius: '3px',
-                  background: `color-mix(in srgb, ${decColors[d] || 'var(--muted)'} 15%, transparent)`,
-                  color: decColors[d] || 'var(--muted)', fontWeight: 500,
-                }}>
+                <span key={d} className="text-xs px-1.5 py-0.5 rounded font-medium"
+                  style={{
+                    background: `color-mix(in srgb, ${decColors[d] || 'var(--muted)'} 15%, transparent)`,
+                    color: decColors[d] || 'var(--muted)',
+                  }}>
                   {d}({c})
                 </span>
               ))}
@@ -251,68 +201,45 @@ export function AuditHistory() {
 
       {/* Error */}
       {error && (
-        <div style={{
-          padding: '10px 14px', color: 'var(--red)', fontSize: '13px',
-          borderBottom: '1px solid var(--border)',
-        }}>
+        <div className="px-3.5 py-2.5 text-[13px] border-b border-border" style={{ color: 'var(--red)' }}>
           {error}
         </div>
       )}
 
       {/* Results table */}
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <div className="flex-1 min-h-0 overflow-auto">
         {results === null ? (
-          <div style={{
-            color: 'var(--muted)', fontSize: '13px', padding: '20px',
-          }}>
-            <div style={{
-              textAlign: 'center', padding: '32px 20px',
-              border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-              width: '100%',
-            }}>
+          <div className="p-5">
+            <div className="text-center py-8 px-5 border border-dashed border-border rounded-md w-full text-[13px] text-muted-foreground">
               Use the search bar above to query audit history
             </div>
           </div>
         ) : results.length === 0 ? (
-          <div style={{
-            color: 'var(--muted)', fontSize: '13px', padding: '20px',
-          }}>
-            <div style={{
-              textAlign: 'center', padding: '32px 20px',
-              border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-              width: '100%',
-            }}>
+          <div className="p-5">
+            <div className="text-center py-8 px-5 border border-dashed border-border rounded-md w-full text-[13px] text-muted-foreground">
               No results found
             </div>
           </div>
         ) : (
-          <table style={{
-            width: '100%', borderCollapse: 'collapse',
-            fontSize: '13px',
-          }}>
+          <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
                 {[
-                  { key: 'timestamp', label: 'Time', pl: '40px' },
+                  { key: 'timestamp', label: 'Time', pl: true },
                   { key: 'agentId', label: 'Agent' },
                   { key: 'userId', label: 'User' },
                   { key: 'tool', label: 'Tool' },
                   { key: 'server', label: 'Server' },
                   { key: 'decision', label: 'Decision' },
                   { key: 'latencyMs', label: 'Latency' },
-                  { key: 'isError', label: 'Error', pr: '40px' },
+                  { key: 'isError', label: 'Error', pr: true },
                 ].map(col => (
                   <th key={col.key}
                     onClick={() => { setSortAsc(sortCol === col.key ? !sortAsc : false); setSortCol(col.key) }}
-                    style={{
-                      ...thStyle,
-                      ...(col.pl ? { paddingLeft: col.pl } : {}),
-                      ...(col.pr ? { paddingRight: col.pr } : {}),
-                      cursor: 'pointer', userSelect: 'none',
-                    }}
+                    className={`px-4 py-1.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-card sticky top-0 z-[1] border-b border-border cursor-pointer select-none ${col.pl ? 'pl-10' : ''} ${col.pr ? 'pr-10' : ''}`}
                   >
                     {col.label}
-                    {sortCol === col.key && <span style={{ marginLeft: '4px', fontSize: '10px' }}>{sortAsc ? '▲' : '▼'}</span>}
+                    {sortCol === col.key && <span className="ml-1 text-[10px]">{sortAsc ? '▲' : '▼'}</span>}
                   </th>
                 ))}
               </tr>
@@ -352,26 +279,34 @@ function AuditRow({ entry }: { entry: Entry }) {
 
   return (
     <tr className="audit-row">
-      <td style={{ ...tdStyle, paddingLeft: '40px', fontFamily: MONO, fontSize: '12px' }}>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] pl-10 font-mono text-xs">
         {time}
       </td>
-      <td style={{ ...tdStyle, fontWeight: 500 }}>{entry.agentId}</td>
-      <td style={{ ...tdStyle, color: 'var(--muted)' }}>{entry.userId || ''}</td>
-      <td style={{ ...tdStyle, fontFamily: MONO }}>{entry.tool}</td>
-      <td style={tdStyle}>{entry.server}</td>
-      <td style={tdStyle}>
-        <span style={{
-          fontSize: '12px', padding: '1px 6px', borderRadius: '3px',
-          background: `color-mix(in srgb, ${dc} 15%, transparent)`,
-          color: dc, fontWeight: 500,
-        }}>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] font-medium">
+        {entry.agentId}
+      </td>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] text-muted-foreground">
+        {entry.userId || ''}
+      </td>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] font-mono">
+        {entry.tool}
+      </td>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px]">
+        {entry.server}
+      </td>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px]">
+        <span className="text-xs px-1.5 py-0.5 rounded font-medium"
+          style={{
+            background: `color-mix(in srgb, ${dc} 15%, transparent)`,
+            color: dc,
+          }}>
           {entry.decision}
         </span>
       </td>
-      <td style={{ ...tdStyle, fontFamily: MONO, textAlign: 'right' }}>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] font-mono text-right">
         {entry.latencyMs || 0} ms
       </td>
-      <td style={{ ...tdStyle, paddingRight: '40px', color: 'var(--red)', fontSize: '12px' }}>
+      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] pr-10 text-xs" style={{ color: 'var(--red)' }}>
         {entry.isError ? (entry.errorMessage || 'error') : ''}
       </td>
     </tr>

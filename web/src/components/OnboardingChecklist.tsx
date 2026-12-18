@@ -68,7 +68,7 @@ export function OnboardingChecklist() {
       label: 'Add your first rule',
       doneLabel: 'Rules configured',
       done: hasRules,
-      action: { label: 'Add rule', hash: '#control' },
+      action: { label: 'Add rule', hash: '#rules' },
       icon: <Shield size={14} />,
     },
     {
@@ -76,7 +76,7 @@ export function OnboardingChecklist() {
       label: 'Create an agent with token',
       doneLabel: 'Agent with token created',
       done: hasAgentToken,
-      action: { label: 'Create agent', hash: '#control' },
+      action: { label: 'Create agent', hash: '#agents' },
       icon: <Bot size={14} />,
     },
   ]

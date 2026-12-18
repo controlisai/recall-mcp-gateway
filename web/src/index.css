@@ -1,7 +1,183 @@
 @import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
-/* Theme tokens — matches existing vanilla dashboard exactly */
-:root, [data-theme="dark"] {
+/*
+ * Recall Gateway — Design System
+ *
+ * Merged theme: platform (Inter + HSL semantic tokens) + gateway (decision colors).
+ *
+ * Token architecture:
+ *   --c-*       Raw HSL triplets for Tailwind/shadcn (e.g. "220 14% 9%")
+ *   --bg, --surface, --border, etc.  Full HSL values for inline styles (e.g. "hsl(220 14% 9%)")
+ *
+ * Existing components use the full-value vars (--bg, --border, etc.) via inline styles.
+ * New shadcn/ui components use Tailwind classes that reference --color-* via @theme.
+ * Both systems draw from the same HSL triplets.
+ */
+
+/* ── Tailwind v4 theme integration ───────────────────────────── */
+@theme inline {
+  --spacing: 0.25rem;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  /* Map semantic Tailwind colors to raw HSL triplet vars */
+  --color-background: hsl(var(--c-background));
+  --color-foreground: hsl(var(--c-foreground));
+  --color-card: hsl(var(--c-card));
+  --color-card-foreground: hsl(var(--c-card-foreground));
+  --color-popover: hsl(var(--c-popover));
+  --color-popover-foreground: hsl(var(--c-popover-foreground));
+  --color-primary: hsl(var(--c-primary));
+  --color-primary-foreground: hsl(var(--c-primary-foreground));
+  --color-secondary: hsl(var(--c-secondary));
+  --color-secondary-foreground: hsl(var(--c-secondary-foreground));
+  --color-muted: hsl(var(--c-muted));
+  --color-muted-foreground: hsl(var(--c-muted-foreground));
+  --color-accent: hsl(var(--c-accent));
+  --color-accent-foreground: hsl(var(--c-accent-foreground));
+  --color-destructive: hsl(var(--c-destructive));
+  --color-destructive-foreground: hsl(var(--c-destructive-foreground));
+  --color-border: hsl(var(--c-border));
+  --color-input: hsl(var(--c-input));
+  --color-ring: hsl(var(--c-ring));
+
+  /* Sidebar */
+  --color-sidebar: hsl(var(--c-sidebar));
+  --color-sidebar-foreground: hsl(var(--c-sidebar-foreground));
+  --color-sidebar-border: hsl(var(--c-sidebar-border));
+  --color-sidebar-primary: hsl(var(--c-sidebar-primary));
+  --color-sidebar-primary-foreground: hsl(var(--c-sidebar-primary-foreground));
+  --color-sidebar-accent: hsl(var(--c-sidebar-accent));
+  --color-sidebar-accent-foreground: hsl(var(--c-sidebar-accent-foreground));
+  --color-sidebar-ring: hsl(var(--c-sidebar-ring));
+
+  /* Decision colors (gateway-specific) */
+  --color-decision-allow: hsl(var(--c-decision-allow));
+  --color-decision-block: hsl(var(--c-decision-block));
+  --color-decision-defer: hsl(var(--c-decision-defer));
+  --color-decision-rate-limited: hsl(var(--c-decision-rate-limited));
+
+  /* Status */
+  --color-success: hsl(var(--c-success));
+  --color-warning: hsl(var(--c-warning));
+  --color-danger: hsl(var(--c-danger));
+}
+
+/* ── Light theme (default) ───────────────────────────────────── */
+:root, [data-theme="light"] {
+  --radius: 0.5rem;
+
+  /* Raw HSL triplets for Tailwind/shadcn */
+  --c-background: 225 20% 98.5%;
+  --c-foreground: 220 14% 9%;
+  --c-card: 0 0% 100%;
+  --c-card-foreground: 220 14% 9%;
+  --c-popover: 0 0% 100%;
+  --c-popover-foreground: 220 14% 9%;
+  --c-primary: 215 70% 50%;
+  --c-primary-foreground: 0 0% 100%;
+  --c-secondary: 220 14% 91%;
+  --c-secondary-foreground: 220 14% 9%;
+  --c-muted: 220 14% 93%;
+  --c-muted-foreground: 220 8% 38%;
+  --c-accent: 220 14% 95%;
+  --c-accent-foreground: 220 14% 9%;
+  --c-destructive: 0 84% 35%;
+  --c-destructive-foreground: 0 0% 100%;
+  --c-input: 220 10% 88%;
+  --c-ring: 215 70% 50%;
+  --c-border: 220 13% 90%;
+
+  /* Sidebar */
+  --c-sidebar: 0 0% 100%;
+  --c-sidebar-foreground: 220 14% 9%;
+  --c-sidebar-border: 220 13% 88%;
+  --c-sidebar-primary: 217 91% 35%;
+  --c-sidebar-primary-foreground: 0 0% 100%;
+  --c-sidebar-accent: 220 14% 95%;
+  --c-sidebar-accent-foreground: 220 14% 9%;
+  --c-sidebar-ring: 217 91% 35%;
+
+  /* Decision colors */
+  --c-decision-allow: 152 72% 30%;
+  --c-decision-block: 4 80% 44%;
+  --c-decision-defer: 268 58% 46%;
+  --c-decision-rate-limited: 36 92% 40%;
+
+  /* Status */
+  --c-success: 142 71% 45%;
+  --c-warning: 38 92% 50%;
+  --c-danger: 0 84% 50%;
+
+  /* Full-value vars for legacy inline styles */
+  --bg: hsl(220 14% 96%);
+  --surface: hsl(0 0% 100%);
+  --border: hsl(220 12% 89%);
+  --text: hsl(222 32% 8%);
+  --muted: hsl(220 8% 44%);
+  --accent: hsl(217 82% 44%);
+  --green: hsl(152 72% 30%);
+  --amber: hsl(36 92% 40%);
+  --red: hsl(4 80% 44%);
+  --purple: hsl(268 58% 46%);
+  --radius-legacy: 8px;
+  --surface-hover: rgba(0,0,0,0.025);
+  --code-bg: hsl(220 12% 94%);
+  --mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace;
+}
+
+/* ── Dark theme ──────────────────────────────────────────────── */
+[data-theme="dark"] {
+  --radius: 0.375rem;
+
+  /* Raw HSL triplets for Tailwind/shadcn */
+  --c-background: 0 0% 8%;
+  --c-foreground: 0 0% 98%;
+  --c-card: 0 0% 10%;
+  --c-card-foreground: 0 0% 98%;
+  --c-popover: 0 0% 14%;
+  --c-popover-foreground: 0 0% 98%;
+  --c-primary: 217 91% 45%;
+  --c-primary-foreground: 0 0% 100%;
+  --c-secondary: 0 0% 18%;
+  --c-secondary-foreground: 0 0% 98%;
+  --c-muted: 0 0% 16%;
+  --c-muted-foreground: 0 0% 65%;
+  --c-accent: 217 15% 18%;
+  --c-accent-foreground: 217 15% 92%;
+  --c-destructive: 0 84% 45%;
+  --c-destructive-foreground: 0 0% 100%;
+  --c-input: 0 0% 30%;
+  --c-ring: 217 91% 45%;
+  --c-border: 0 0% 18%;
+
+  /* Sidebar */
+  --c-sidebar: 0 0% 12%;
+  --c-sidebar-foreground: 0 0% 98%;
+  --c-sidebar-border: 0 0% 16%;
+  --c-sidebar-primary: 217 91% 45%;
+  --c-sidebar-primary-foreground: 0 0% 100%;
+  --c-sidebar-accent: 0 0% 16%;
+  --c-sidebar-accent-foreground: 0 0% 98%;
+  --c-sidebar-ring: 217 91% 45%;
+
+  /* Decision colors */
+  --c-decision-allow: 152 82% 42%;
+  --c-decision-block: 4 90% 55%;
+  --c-decision-defer: 268 65% 60%;
+  --c-decision-rate-limited: 40 95% 52%;
+
+  /* Status */
+  --c-success: 142 71% 55%;
+  --c-warning: 38 92% 60%;
+  --c-danger: 0 84% 60%;
+
+  /* Full-value vars for legacy inline styles */
   --bg: hsl(222 33% 5%);
   --surface: hsl(222 22% 9%);
   --border: hsl(222 16% 14%);
@@ -12,50 +188,65 @@
   --amber: hsl(40 95% 52%);
   --red: hsl(4 90% 55%);
   --purple: hsl(268 65% 60%);
-  --radius: 6px;
+  --radius-legacy: 6px;
   --surface-hover: rgba(255,255,255,0.035);
   --code-bg: rgba(255,255,255,0.04);
   --mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace;
 }
 
-[data-theme="light"] {
-  --bg: hsl(220 14% 97%);
-  --surface: hsl(0 0% 100%);
-  --border: hsl(220 12% 89%);
-  --text: hsl(222 32% 8%);
-  --muted: hsl(220 8% 44%);
-  --accent: hsl(217 82% 44%);
-  --green: hsl(152 72% 30%);
-  --amber: hsl(36 92% 40%);
-  --red: hsl(4 80% 44%);
-  --purple: hsl(268 58% 46%);
-  --radius: 8px;
-  --surface-hover: rgba(0,0,0,0.025);
-  --code-bg: hsl(220 12% 94%);
+/* ── Base reset & typography ─────────────────────────────────── */
+@layer base {
+  *, *::before, *::after { margin: 0; box-sizing: border-box; }
 }
 
-* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  overflow: hidden;
+  height: 100%;
+}
 
 body {
-  font-family: 'Outfit', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  background: var(--bg);
-  color: var(--text);
-  min-height: 100vh;
+  font-family: var(--font-sans);
+  background: hsl(var(--c-background));
+  color: hsl(var(--c-foreground));
   font-size: 14px;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   line-height: 1.5;
 }
 
-a { color: var(--accent); text-decoration: none; }
+a { color: hsl(var(--c-primary)); text-decoration: none; }
 a:hover { text-decoration: underline; }
-::selection { background: rgba(59,130,246,0.25); color: var(--text); }
+::selection { background: hsl(var(--c-primary) / 0.25); color: hsl(var(--c-foreground)); }
+
+/* Scrollbar */
 ::-webkit-scrollbar { width: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+::-webkit-scrollbar-thumb { background: hsl(var(--c-border)); border-radius: 2px; }
 
-/* Reset button styles */
+/* Reset button font inheritance */
 button { font-family: inherit; }
+
+/* ── Card containment (matching tenant visual weight) ───────── */
+.gw-card {
+  background: hsl(var(--c-card));
+  border-radius: var(--radius-lg);
+  box-shadow: 0 1px 6px rgba(0,0,0,0.06);
+}
+[data-theme="dark"] .gw-card {
+  box-shadow: 0 1px 8px rgba(0,0,0,0.2);
+}
+
+.gw-section-header {
+  font-size: 11px;
+  font-weight: 600;
+  color: hsl(var(--c-muted-foreground));
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 20px 24px 12px 24px;
+}
+
+/* ── Gateway-specific utility classes ────────────────────────── */
 
 /* Feed hover actions — shown on row hover */
 .feed-hover-actions { display: none !important; }
@@ -71,4 +262,4 @@ button { font-family: inherit; }
 }
 
 /* Audit table row hover */
-.audit-row:hover { background: rgba(255,255,255,0.03); }
+.audit-row:hover { background: hsl(var(--c-muted) / 0.15); }

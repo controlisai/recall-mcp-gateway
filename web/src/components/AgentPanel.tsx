@@ -1,10 +1,9 @@
 import { useMemo, useState, useEffect } from 'react'
 import { X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { fetchAgentConfigs, fetchBaselines, fetchRulesConfig, type AgentConfig, type BaselineEntry, type RuleEntry } from '@/lib/api'
-
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
 
 const archDescriptions: Record<string, string> = {
   autonomous: 'Autonomous — M2M, admin approves',
@@ -41,7 +40,6 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
       setBaselines(d.baselines.filter(b => b.agentId === agentId))
     }).catch(() => {})
     fetchRulesConfig().then(d => {
-      // Rules that apply to this agent: either no agents filter, or includes this agent
       setRules((d.rules || []).filter(r =>
         r.tool !== '*' && (!r.agents || r.agents.length === 0 || r.agents.includes(agentId))
       ))
@@ -65,7 +63,6 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
     return { count, lastSeen, topTools, errors }
   }, [entries, agentId])
 
-  // Group tools by server for Effective Permissions
   const toolsByServer = useMemo(() => {
     const map = new Map<string, typeof tools>()
     for (const t of tools) {
@@ -85,30 +82,18 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
 
   return (
     <>
-      <div onClick={onClose} style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 100,
-      }} />
-      <div style={{
-        position: 'fixed', top: 0, right: 0, bottom: 0, width: '420px',
-        background: 'var(--surface)', borderLeft: '1px solid var(--border)',
-        zIndex: 101, display: 'flex', flexDirection: 'column',
-        boxShadow: '-4px 0 24px rgba(0,0,0,0.3)', overflow: 'hidden',
-      }}>
+      <div onClick={onClose} className="fixed inset-0 bg-black/40 z-[100]" />
+      <div className="fixed top-0 right-0 bottom-0 w-[420px] bg-card border-l border-border z-[101] flex flex-col shadow-[-4px_0_24px_rgba(0,0,0,0.3)] overflow-hidden">
         {/* Header */}
-        <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '16px 20px', borderBottom: '1px solid var(--border)', flexShrink: 0,
-        }}>
-          <h2 style={{ fontSize: '16px', fontWeight: 600, fontFamily: MONO }}>{agentId}</h2>
-          <button onClick={onClose} style={{
-            background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '4px',
-          }}>
-            <X size={18} />
-          </button>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
+          <h2 className="text-base font-semibold font-mono">{agentId}</h2>
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose}>
+            <X size={16} />
+          </Button>
         </div>
 
         {/* Content */}
-        <div style={{ flex: 1, overflow: 'auto' }}>
+        <div className="flex-1 overflow-auto">
           <Section title="Identity">
             <Row label="Agent ID" value={agentId} />
             <Row label="Archetype" value={archDescriptions[archetype] || archetype} />
@@ -148,31 +133,21 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
 
           <Section title={`Effective Permissions (${tools.length} tools)`}>
             {Array.from(toolsByServer.entries()).map(([srv, srvTools]) => (
-              <div key={srv} style={{ marginBottom: '10px' }}>
-                <div style={{
-                  fontSize: '12px', fontWeight: 600, color: 'var(--accent)',
-                  marginBottom: '4px',
-                }}>
+              <div key={srv} className="mb-2.5">
+                <div className="text-xs font-semibold mb-1" style={{ color: 'var(--accent)' }}>
                   {srv}
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                <div className="flex flex-wrap gap-1">
                   {srvTools.map(t => {
                     const lc = t.classification.toLowerCase()
                     const cls = classColors[lc] || { bg: 'rgba(255,255,255,0.06)', color: 'var(--muted)', label: t.classification }
                     const isHigh = ['critical', 'high', 'destructive', 'external_comm', 'write'].includes(lc)
                     return (
-                      <span key={t.name} style={{
-                        display: 'inline-flex', alignItems: 'center', gap: '4px',
-                        fontSize: '11px', fontFamily: MONO, padding: '3px 8px',
-                        borderRadius: '4px', border: '1px solid var(--border)',
-                        background: 'var(--surface)',
-                      }}>
-                        {isHigh && <span style={{ color: 'var(--amber)', fontSize: '10px' }}>&#9650;</span>}
+                      <span key={t.name} className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded border border-border bg-background">
+                        {isHigh && <span className="text-[10px]" style={{ color: 'var(--amber)' }}>&#9650;</span>}
                         {t.name}
-                        <span style={{
-                          fontSize: '9px', fontWeight: 700, padding: '1px 4px',
-                          borderRadius: '2px', background: cls.bg, color: cls.color,
-                        }}>
+                        <span className="text-[9px] font-bold px-1 py-px rounded-sm"
+                          style={{ background: cls.bg, color: cls.color }}>
                           {cls.label}
                         </span>
                       </span>
@@ -193,26 +168,17 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
                   allow: 'var(--green)', hide: 'var(--muted)',
                 }
                 return (
-                  <div key={i} style={{
-                    display: 'flex', alignItems: 'center', gap: '8px',
-                    padding: '5px 0', fontSize: '13px',
-                  }}>
-                    <span style={{ fontFamily: MONO, fontWeight: 500, color: 'var(--text)' }}>
-                      {r.tool}
-                    </span>
+                  <div key={i} className="flex items-center gap-2 py-1 text-[13px]">
+                    <span className="font-mono font-medium text-foreground">{r.tool}</span>
                     {r.server && (
-                      <span style={{ fontSize: '12px', color: 'var(--accent)' }}>{r.server}</span>
+                      <span className="text-xs" style={{ color: 'var(--accent)' }}>{r.server}</span>
                     )}
-                    <span style={{
-                      fontSize: '12px', fontWeight: 600,
-                      color: actionColors[r.action] || 'var(--text)',
-                    }}>
+                    <span className="text-xs font-semibold"
+                      style={{ color: actionColors[r.action] || 'var(--text)' }}>
                       {r.action}
                     </span>
                     {r.action === 'rate_limit' && r.rate_limit && (
-                      <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                        {r.rate_limit}
-                      </span>
+                      <span className="text-[11px] text-muted-foreground">{r.rate_limit}</span>
                     )}
                   </div>
                 )
@@ -221,12 +187,9 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
           )}
 
           {/* Platform disclaimer */}
-          <div style={{
-            padding: '16px 20px', borderTop: '1px solid var(--border)',
-            display: 'flex', gap: '8px', alignItems: 'flex-start',
-          }}>
-            <span style={{ color: 'var(--muted)', fontSize: '14px', flexShrink: 0, marginTop: '1px' }}>&#9201;</span>
-            <span style={{ fontSize: '12px', color: 'var(--muted)', lineHeight: 1.4 }}>
+          <div className="px-5 py-4 border-t border-border flex gap-2 items-start">
+            <span className="text-muted-foreground text-sm shrink-0 mt-px">&#9201;</span>
+            <span className="text-xs text-muted-foreground leading-snug">
               With Recall Platform: trust levels, compliance bands, cross-product governance
             </span>
           </div>
@@ -238,27 +201,20 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div style={{ borderBottom: '1px solid var(--border)' }}>
-      <div style={{
-        fontSize: '12px', fontWeight: 600, textTransform: 'uppercase',
-        letterSpacing: '0.05em', color: 'var(--muted)', padding: '12px 20px 6px',
-      }}>
+    <div className="border-b border-border">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground px-5 pt-3 pb-1.5">
         {title}
       </div>
-      <div style={{ padding: '0 20px 12px' }}>{children}</div>
+      <div className="px-5 pb-3">{children}</div>
     </div>
   )
 }
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{
-      display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
-      padding: '4px 0', fontSize: '13px', gap: '12px',
-      borderBottom: '1px solid rgba(128,128,128,0.1)',
-    }}>
-      <span style={{ color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
-      <span style={{ color: 'var(--text)', textAlign: 'right', wordBreak: 'break-all' }}>{value}</span>
+    <div className="flex justify-between items-baseline py-1 text-[13px] gap-3 border-b border-border/40 last:border-b-0">
+      <span className="text-muted-foreground shrink-0">{label}</span>
+      <span className="text-foreground text-right break-all">{value}</span>
     </div>
   )
 }
