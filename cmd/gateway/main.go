@@ -966,33 +966,14 @@ func main() {
 			return modelollama.New(cfg, client)
 		})
 
-		// Load providers from DB
+		// Load providers from DB (returns []models.ProviderConfig directly)
 		dbProviders, err := gwDB.LoadProviders()
 		if err != nil {
 			slog.Error("failed to load providers from DB", "error", err)
 		} else {
-			// Convert store providers to model providers
-			var modelProviders []models.ProviderConfig
-			for _, p := range dbProviders {
-				modelProviders = append(modelProviders, models.ProviderConfig{
-					Name:          p.Name,
-					Type:          models.ProviderType(p.Type),
-					BaseURL:       p.BaseURL,
-					APIKey:        p.APIKey,
-					CredentialHash: p.CredentialHash,
-					AllowedModels: p.AllowedModels,
-					IsDefault:     p.IsDefault,
-					Priority:      p.Priority,
-					Enabled:       p.Enabled,
-					TimeoutMs:     p.TimeoutMs,
-					MaxRetries:    p.MaxRetries,
-					Config:        p.Config,
-					UpdatedAt:     p.UpdatedAt,
-				})
-			}
-			modelRegistry.LoadProviders(modelProviders)
-			if len(modelProviders) > 0 {
-				slog.Info("model proxy providers loaded", "count", len(modelProviders))
+			modelRegistry.LoadProviders(dbProviders)
+			if len(dbProviders) > 0 {
+				slog.Info("model proxy providers loaded", "count", len(dbProviders))
 			}
 		}
 
@@ -1002,19 +983,7 @@ func main() {
 		if err != nil {
 			slog.Error("failed to load model pricing", "error", err)
 		} else {
-			var modelPricing []models.ModelPricing
-			for _, p := range pricing {
-				modelPricing = append(modelPricing, models.ModelPricing{
-					Model:            p.Model,
-					ProviderType:     p.ProviderType,
-					InputPerMillion:  p.InputPerMillion,
-					OutputPerMillion: p.OutputPerMillion,
-					CachedPerMillion: p.CachedPerMillion,
-					Source:           p.Source,
-					UpdatedAt:        p.UpdatedAt,
-				})
-			}
-			costCalc.LoadPricing(modelPricing)
+			costCalc.LoadPricing(pricing)
 		}
 
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{

@@ -3,11 +3,15 @@ package admin
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 )
+
+// validProviderName rejects path traversal, injection, and control characters.
+var validProviderName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_\-\.]{0,62}$`)
 
 // ProviderHandlerDeps holds dependencies for provider admin handlers.
 type ProviderHandlerDeps struct {
@@ -81,6 +85,11 @@ func (h *ProviderHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 	if cfg.Name == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "name is required"})
+		return
+	}
+	if !validProviderName.MatchString(cfg.Name) {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid provider name: must be alphanumeric with hyphens/underscores/dots, 1-63 chars"})
 		return
 	}
 	if !models.ValidProviderTypes[cfg.Type] {

@@ -122,7 +122,12 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			recordFailedModelCall(deps, requestID, agentID, resolved.Model,
 				resolved.RequestedModel, resolved.Provider.Name, start, status, err.Error(), identitySource)
 
-			writeError(w, httpStatus, "provider error: "+err.Error())
+			// Sanitize: don't expose raw provider error body to client
+			clientMsg := "model provider returned an error"
+			if pe, ok := err.(*ProviderError); ok {
+				clientMsg = fmt.Sprintf("model provider returned HTTP %d", pe.StatusCode)
+			}
+			writeError(w, httpStatus, clientMsg)
 			return
 		}
 

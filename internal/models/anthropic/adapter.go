@@ -89,7 +89,7 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20)) // 10MB response limit
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Registry manages providers and resolves model names to adapters.
@@ -224,14 +223,3 @@ func (r *Registry) checkModelAllowed(cfg *ProviderConfig, model string) error {
 	return nil
 }
 
-// ProviderHealth holds runtime health state for a provider. Not persisted.
-type ProviderHealth struct {
-	Provider         string    `json:"provider"`
-	Status           string    `json:"status"` // healthy, degraded, down
-	LatencyEWMA      float64   `json:"latency_ewma"`
-	ErrorRate        float64   `json:"error_rate"`
-	LastSuccess      time.Time `json:"last_success"`
-	LastError        time.Time `json:"last_error"`
-	LastErrorMsg     string    `json:"last_error_msg"`
-	ConsecutiveFails int       `json:"consecutive_fails"`
-}
