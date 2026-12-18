@@ -1,0 +1,321 @@
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/controlisai/recall-mcp-gateway/internal/models"
+)
+
+// LoadProviders returns all providers from the providers table.
+func (g *GatewayDB) LoadProviders() ([]models.ProviderConfig, error) {
+	rows, err := g.db.Query(`SELECT name, provider_type, base_url,
+		credential_encrypted, credential_hash, allowed_models,
+		is_default, priority, enabled, timeout_ms, max_retries, config, updated_at
+		FROM providers ORDER BY priority, name`)
+	if err != nil {
+		return nil, fmt.Errorf("query providers: %w", err)
+	}
+	defer rows.Close()
+
+	var providers []models.ProviderConfig
+	for rows.Next() {
+		var (
+			p                models.ProviderConfig
+			provType         string
+			allowedJSON      string
+			configJSON       string
+			isDefault        int
+			enabled          int
+			updatedAt        string
+		)
+		if err := rows.Scan(&p.Name, &provType, &p.BaseURL,
+			&p.APIKey, &p.CredentialHash, &allowedJSON,
+			&isDefault, &p.Priority, &enabled, &p.TimeoutMs, &p.MaxRetries,
+			&configJSON, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan provider: %w", err)
+		}
+		p.Type = models.ProviderType(provType)
+		p.IsDefault = isDefault != 0
+		p.Enabled = enabled != 0
+		if allowedJSON != "" && allowedJSON != "[]" {
+			json.Unmarshal([]byte(allowedJSON), &p.AllowedModels)
+		}
+		if configJSON != "" && configJSON != "{}" {
+			json.Unmarshal([]byte(configJSON), &p.Config)
+		}
+		if t, err := time.Parse(time.RFC3339, updatedAt); err == nil {
+			p.UpdatedAt = t
+		}
+		providers = append(providers, p)
+	}
+	return providers, rows.Err()
+}
+
+// SaveProvider upserts a provider configuration.
+func (g *GatewayDB) SaveProvider(cfg *models.ProviderConfig) error {
+	allowedJSON, _ := json.Marshal(cfg.AllowedModels)
+	if cfg.AllowedModels == nil {
+		allowedJSON = []byte("[]")
+	}
+	configJSON, _ := json.Marshal(cfg.Config)
+	if cfg.Config == nil {
+		configJSON = []byte("{}")
+	}
+	isDefault := 0
+	if cfg.IsDefault {
+		isDefault = 1
+	}
+	enabled := 0
+	if cfg.Enabled {
+		enabled = 1
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	_, err := ExecDialect(g.db,
+		`INSERT INTO providers (name, provider_type, base_url, credential_encrypted, credential_hash,
+			allowed_models, is_default, priority, enabled, timeout_ms, max_retries, config, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			provider_type=excluded.provider_type, base_url=excluded.base_url,
+			credential_encrypted=excluded.credential_encrypted, credential_hash=excluded.credential_hash,
+			allowed_models=excluded.allowed_models, is_default=excluded.is_default,
+			priority=excluded.priority, enabled=excluded.enabled,
+			timeout_ms=excluded.timeout_ms, max_retries=excluded.max_retries,
+			config=excluded.config, updated_at=excluded.updated_at`,
+		`INSERT INTO providers (name, provider_type, base_url, credential_encrypted, credential_hash,
+			allowed_models, is_default, priority, enabled, timeout_ms, max_retries, config, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT(name) DO UPDATE SET
+			provider_type=EXCLUDED.provider_type, base_url=EXCLUDED.base_url,
+			credential_encrypted=EXCLUDED.credential_encrypted, credential_hash=EXCLUDED.credential_hash,
+			allowed_models=EXCLUDED.allowed_models, is_default=EXCLUDED.is_default,
+			priority=EXCLUDED.priority, enabled=EXCLUDED.enabled,
+			timeout_ms=EXCLUDED.timeout_ms, max_retries=EXCLUDED.max_retries,
+			config=EXCLUDED.config, updated_at=EXCLUDED.updated_at`,
+		cfg.Name, string(cfg.Type), cfg.BaseURL, cfg.APIKey, cfg.CredentialHash,
+		string(allowedJSON), isDefault, cfg.Priority, enabled,
+		cfg.TimeoutMs, cfg.MaxRetries, string(configJSON), now,
+	)
+	return err
+}
+
+// DeleteProvider removes a provider by name.
+func (g *GatewayDB) DeleteProvider(name string) error {
+	_, err := ExecDialect(g.db,
+		"DELETE FROM providers WHERE name = ?",
+		"DELETE FROM providers WHERE name = $1",
+		name)
+	return err
+}
+
+// RecordModelUsage inserts a model usage record.
+func (g *GatewayDB) RecordModelUsage(r *models.ModelUsageRecord) error {
+	streaming := 0
+	if r.Streaming {
+		streaming = 1
+	}
+	ts := r.Timestamp.UTC().Format(time.RFC3339)
+
+	_, err := ExecDialect(g.db,
+		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
+			requested_model, input_tokens, output_tokens, cached_tokens,
+			estimated_cost_usd, latency_ms, streaming, status, error_message)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
+			requested_model, input_tokens, output_tokens, cached_tokens,
+			estimated_cost_usd, latency_ms, streaming, status, error_message)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		ts, r.RequestID, r.AgentID, r.Provider, r.Model,
+		r.RequestedModel, r.InputTokens, r.OutputTokens, r.CachedTokens,
+		r.EstimatedCostUSD, r.LatencyMs, streaming, r.Status, r.ErrorMessage,
+	)
+	return err
+}
+
+// QueryModelUsage returns usage records filtered by optional agent, model, provider, and time range.
+func (g *GatewayDB) QueryModelUsage(agentID, model, provider, from string, limit int) ([]models.ModelUsageRecord, error) {
+	query := "SELECT id, timestamp, request_id, agent_id, provider, model, requested_model, input_tokens, output_tokens, cached_tokens, estimated_cost_usd, latency_ms, streaming, status, error_message FROM model_usage WHERE 1=1"
+	var args []any
+	argN := 0
+
+	addFilter := func(col, val string) {
+		if val == "" {
+			return
+		}
+		argN++
+		if g.isPostgres {
+			query += fmt.Sprintf(" AND %s = $%d", col, argN)
+		} else {
+			query += fmt.Sprintf(" AND %s = ?", col)
+		}
+		args = append(args, val)
+	}
+
+	addFilter("agent_id", agentID)
+	addFilter("model", model)
+	addFilter("provider", provider)
+
+	if from != "" {
+		argN++
+		if g.isPostgres {
+			query += fmt.Sprintf(" AND timestamp >= $%d", argN)
+		} else {
+			query += " AND timestamp >= ?"
+		}
+		args = append(args, from)
+	}
+
+	query += " ORDER BY id DESC"
+	if limit > 0 {
+		argN++
+		if g.isPostgres {
+			query += fmt.Sprintf(" LIMIT $%d", argN)
+		} else {
+			query += " LIMIT ?"
+		}
+		args = append(args, limit)
+	}
+
+	rows, err := g.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query model_usage: %w", err)
+	}
+	defer rows.Close()
+
+	var records []models.ModelUsageRecord
+	for rows.Next() {
+		var r models.ModelUsageRecord
+		var ts string
+		var streaming int
+		if err := rows.Scan(&r.ID, &ts, &r.RequestID, &r.AgentID, &r.Provider,
+			&r.Model, &r.RequestedModel, &r.InputTokens, &r.OutputTokens, &r.CachedTokens,
+			&r.EstimatedCostUSD, &r.LatencyMs, &streaming, &r.Status, &r.ErrorMessage); err != nil {
+			return nil, fmt.Errorf("scan model_usage: %w", err)
+		}
+		r.Streaming = streaming != 0
+		if t, err := time.Parse(time.RFC3339, ts); err == nil {
+			r.Timestamp = t
+		}
+		records = append(records, r)
+	}
+	return records, rows.Err()
+}
+
+// LoadModelPricing returns all pricing entries.
+func (g *GatewayDB) LoadModelPricing() ([]models.ModelPricing, error) {
+	rows, err := g.db.Query(`SELECT model, provider_type, input_per_million, output_per_million, cached_per_million, source, updated_at FROM model_pricing ORDER BY provider_type, model`)
+	if err != nil {
+		return nil, fmt.Errorf("query model_pricing: %w", err)
+	}
+	defer rows.Close()
+
+	var pricing []models.ModelPricing
+	for rows.Next() {
+		var p models.ModelPricing
+		var updatedAt string
+		if err := rows.Scan(&p.Model, &p.ProviderType, &p.InputPerMillion, &p.OutputPerMillion, &p.CachedPerMillion, &p.Source, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan model_pricing: %w", err)
+		}
+		if t, err := time.Parse(time.RFC3339, updatedAt); err == nil {
+			p.UpdatedAt = t
+		}
+		pricing = append(pricing, p)
+	}
+	return pricing, rows.Err()
+}
+
+// SaveModelPricing upserts a pricing entry.
+func (g *GatewayDB) SaveModelPricing(p *models.ModelPricing) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := ExecDialect(g.db,
+		`INSERT INTO model_pricing (model, provider_type, input_per_million, output_per_million, cached_per_million, source, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(model, provider_type) DO UPDATE SET
+			input_per_million=excluded.input_per_million, output_per_million=excluded.output_per_million,
+			cached_per_million=excluded.cached_per_million, source=excluded.source, updated_at=excluded.updated_at`,
+		`INSERT INTO model_pricing (model, provider_type, input_per_million, output_per_million, cached_per_million, source, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT(model, provider_type) DO UPDATE SET
+			input_per_million=EXCLUDED.input_per_million, output_per_million=EXCLUDED.output_per_million,
+			cached_per_million=EXCLUDED.cached_per_million, source=EXCLUDED.source, updated_at=EXCLUDED.updated_at`,
+		p.Model, p.ProviderType, p.InputPerMillion, p.OutputPerMillion, p.CachedPerMillion, p.Source, now,
+	)
+	return err
+}
+
+// ModelUsageSummary returns aggregated usage stats for the given time range.
+func (g *GatewayDB) ModelUsageSummary(from string) (*models.UsageSummary, error) {
+	summary := &models.UsageSummary{
+		ByAgent:    make(map[string]*models.AgentUsageSummary),
+		ByModel:    make(map[string]*models.ModelUsageSummary),
+		ByProvider: make(map[string]*models.ProviderUsageSummary),
+	}
+
+	var query string
+	var args []any
+	if from != "" {
+		if g.isPostgres {
+			query = `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
+				FROM model_usage WHERE timestamp >= $1 GROUP BY agent_id, provider, model`
+		} else {
+			query = `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
+				FROM model_usage WHERE timestamp >= ? GROUP BY agent_id, provider, model`
+		}
+		args = append(args, from)
+	} else {
+		query = `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
+			FROM model_usage GROUP BY agent_id, provider, model`
+	}
+
+	rows, err := g.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query usage summary: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var agentID, provider, model string
+		var calls int
+		var inputTokens, outputTokens int64
+		var costUSD float64
+		if err := rows.Scan(&agentID, &provider, &model, &calls, &inputTokens, &outputTokens, &costUSD); err != nil {
+			return nil, fmt.Errorf("scan usage summary: %w", err)
+		}
+
+		summary.TotalCalls += calls
+		summary.TotalInputTokens += inputTokens
+		summary.TotalOutputTokens += outputTokens
+		summary.TotalCostUSD += costUSD
+
+		if _, ok := summary.ByAgent[agentID]; !ok {
+			summary.ByAgent[agentID] = &models.AgentUsageSummary{}
+		}
+		a := summary.ByAgent[agentID]
+		a.Calls += calls
+		a.InputTokens += inputTokens
+		a.OutputTokens += outputTokens
+		a.CostUSD += costUSD
+
+		if _, ok := summary.ByModel[model]; !ok {
+			summary.ByModel[model] = &models.ModelUsageSummary{}
+		}
+		m := summary.ByModel[model]
+		m.Calls += calls
+		m.InputTokens += inputTokens
+		m.OutputTokens += outputTokens
+		m.CostUSD += costUSD
+
+		if _, ok := summary.ByProvider[provider]; !ok {
+			summary.ByProvider[provider] = &models.ProviderUsageSummary{}
+		}
+		pr := summary.ByProvider[provider]
+		pr.Calls += calls
+		pr.InputTokens += inputTokens
+		pr.OutputTokens += outputTokens
+		pr.CostUSD += costUSD
+	}
+
+	return summary, rows.Err()
+}

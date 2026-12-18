@@ -12,16 +12,40 @@ import (
 
 // Config is the top-level proxy configuration.
 type Config struct {
-	Proxy    ProxyConfig    `yaml:"proxy"`
-	Servers  []ServerConfig `yaml:"servers"`
-	Products []ProductConfig `yaml:"products,omitempty"`
-	Agents   []AgentConfig  `yaml:"agents,omitempty"`
-	Rules    []RuleConfig        `yaml:"rules,omitempty"`
-	Alerts   []AlertConfig       `yaml:"alerts,omitempty"`
-	LLM      *LLMConfig          `yaml:"llm,omitempty"`
-	AuthServer *AuthServerConfig  `yaml:"auth_server,omitempty"`
-	Redis    *RedisConfig         `yaml:"redis,omitempty"`
-	Postgres *PostgresConfig      `yaml:"postgres,omitempty"`
+	Proxy     ProxyConfig          `yaml:"proxy"`
+	Servers   []ServerConfig       `yaml:"servers"`
+	Providers []ModelProviderConfig `yaml:"providers,omitempty"`
+	Products  []ProductConfig      `yaml:"products,omitempty"`
+	Agents    []AgentConfig        `yaml:"agents,omitempty"`
+	Rules     []RuleConfig         `yaml:"rules,omitempty"`
+	Alerts    []AlertConfig        `yaml:"alerts,omitempty"`
+	LLM       *LLMConfig           `yaml:"llm,omitempty"`
+	AuthServer *AuthServerConfig   `yaml:"auth_server,omitempty"`
+	Redis     *RedisConfig         `yaml:"redis,omitempty"`
+	Postgres  *PostgresConfig      `yaml:"postgres,omitempty"`
+}
+
+// ModelProviderConfig defines an upstream LLM provider in YAML config.
+type ModelProviderConfig struct {
+	Name          string         `yaml:"name" json:"name"`
+	Type          string         `yaml:"type" json:"type"`                                    // openai, anthropic, google, bedrock, azure, ollama
+	BaseURL       string         `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	APIKey        string         `yaml:"api_key,omitempty" json:"-"`                          // supports ${ENV_VAR}, never in JSON
+	AllowedModels []string       `yaml:"allowed_models,omitempty" json:"allowed_models,omitempty"`
+	IsDefault     bool           `yaml:"is_default,omitempty" json:"is_default,omitempty"`
+	Priority      int            `yaml:"priority,omitempty" json:"priority,omitempty"`
+	Enabled       *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty"`          // pointer: nil = true (default enabled)
+	TimeoutMs     int            `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
+	MaxRetries    int            `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
+	Config        map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
+}
+
+// IsEnabled returns true if the provider is enabled (default: true).
+func (m *ModelProviderConfig) IsEnabled() bool {
+	if m.Enabled == nil {
+		return true
+	}
+	return *m.Enabled
 }
 
 // PostgresConfig configures optional PostgreSQL for shared durable state.
@@ -344,6 +368,9 @@ func expandSecrets(cfg *Config) {
 	cfg.Proxy.Approval.SlackSigningSecret = os.ExpandEnv(cfg.Proxy.Approval.SlackSigningSecret)
 	if cfg.Postgres != nil {
 		cfg.Postgres.URL = os.ExpandEnv(cfg.Postgres.URL)
+	}
+	for i := range cfg.Providers {
+		cfg.Providers[i].APIKey = os.ExpandEnv(cfg.Providers[i].APIKey)
 	}
 }
 

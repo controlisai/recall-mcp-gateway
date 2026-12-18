@@ -40,6 +40,10 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
 	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/models"
+	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
+	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"
+	modelopenai "github.com/controlisai/recall-mcp-gateway/internal/models/openai"
 	"github.com/controlisai/recall-mcp-gateway/internal/store"
 	"github.com/controlisai/recall-mcp-gateway/internal/tracing"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
@@ -946,6 +950,115 @@ func main() {
 		mux.Handle("/mcp", authChallengeMiddleware(prmURL, mcpHandler))
 	} else {
 		mux.Handle("/mcp", mcpHandler)
+	}
+
+	// Model proxy — /v1/chat/completions
+	modelRegistry := models.NewRegistry()
+	var costCalc *models.CostCalculator
+	{
+		modelRegistry.RegisterFactory(models.ProviderOpenAI, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
+			return modelopenai.New(cfg, client)
+		})
+		modelRegistry.RegisterFactory(models.ProviderAnthropic, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
+			return modelanthropic.New(cfg, client)
+		})
+		modelRegistry.RegisterFactory(models.ProviderOllama, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
+			return modelollama.New(cfg, client)
+		})
+
+		// Load providers from DB
+		dbProviders, err := gwDB.LoadProviders()
+		if err != nil {
+			slog.Error("failed to load providers from DB", "error", err)
+		} else {
+			// Convert store providers to model providers
+			var modelProviders []models.ProviderConfig
+			for _, p := range dbProviders {
+				modelProviders = append(modelProviders, models.ProviderConfig{
+					Name:          p.Name,
+					Type:          models.ProviderType(p.Type),
+					BaseURL:       p.BaseURL,
+					APIKey:        p.APIKey,
+					CredentialHash: p.CredentialHash,
+					AllowedModels: p.AllowedModels,
+					IsDefault:     p.IsDefault,
+					Priority:      p.Priority,
+					Enabled:       p.Enabled,
+					TimeoutMs:     p.TimeoutMs,
+					MaxRetries:    p.MaxRetries,
+					Config:        p.Config,
+					UpdatedAt:     p.UpdatedAt,
+				})
+			}
+			modelRegistry.LoadProviders(modelProviders)
+			if len(modelProviders) > 0 {
+				slog.Info("model proxy providers loaded", "count", len(modelProviders))
+			}
+		}
+
+		// Cost calculator
+		costCalc = models.NewCostCalculator()
+		pricing, err := gwDB.LoadModelPricing()
+		if err != nil {
+			slog.Error("failed to load model pricing", "error", err)
+		} else {
+			var modelPricing []models.ModelPricing
+			for _, p := range pricing {
+				modelPricing = append(modelPricing, models.ModelPricing{
+					Model:            p.Model,
+					ProviderType:     p.ProviderType,
+					InputPerMillion:  p.InputPerMillion,
+					OutputPerMillion: p.OutputPerMillion,
+					CachedPerMillion: p.CachedPerMillion,
+					Source:           p.Source,
+					UpdatedAt:        p.UpdatedAt,
+				})
+			}
+			costCalc.LoadPricing(modelPricing)
+		}
+
+		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
+			Registry:       modelRegistry,
+			CostCalculator: costCalc,
+			UsageStore:     gwDB,
+			AgentResolver: func(r *http.Request) (string, string) {
+				res := auth.AuthenticateWithClaims(r)
+				if !res.OK {
+					return "anonymous", "anonymous"
+				}
+				return res.AgentID, res.Source
+			},
+			OnModelCall: func(event models.ModelCallEvent) {
+				entry := audit.Entry{
+					Timestamp:      event.Timestamp,
+					RequestID:      event.RequestID,
+					AgentID:        event.AgentID,
+					Tool:           event.Model,
+					Server:         event.Provider,
+					Decision:       event.Decision,
+					DecisionReason: event.DecisionReason,
+					LatencyMs:      int64(event.LatencyMs),
+					CostPerCall:    event.CostUSD,
+					IsError:        event.IsError,
+					ErrorMessage:   event.ErrorMessage,
+					IdentitySource: event.IdentitySource,
+					CallType:       "model",
+				}
+				auditor.Log(entry)
+			},
+		})
+
+		mux.Handle("/v1/chat/completions", modelHandler)
+		slog.Info("model proxy endpoint registered", "path", "/v1/chat/completions")
+
+		// Admin API for providers/usage/pricing
+		admin.NewProviderHandlers(admin.ProviderHandlerDeps{
+			Store:    gwDB,
+			Registry: modelRegistry,
+			Cost:     costCalc,
+			Usage:    gwDB,
+			Pricing:  gwDB,
+		}).RegisterRoutes(mux)
 	}
 
 	// Dashboard (with optional basic auth)

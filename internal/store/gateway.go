@@ -63,6 +63,41 @@ func (g *GatewayDB) Close() error {
 	return nil
 }
 
+// addColumnIfMissing adds a column to a table if it doesn't already exist.
+// Works on both SQLite and PostgreSQL. Silently succeeds if the column exists.
+func (g *GatewayDB) addColumnIfMissing(table, column, colDef string) {
+	if g.isPostgres {
+		// PostgreSQL: use DO block for conditional ADD COLUMN
+		_, err := g.db.Exec(fmt.Sprintf(
+			`DO $$ BEGIN ALTER TABLE %s ADD COLUMN %s %s; EXCEPTION WHEN duplicate_column THEN NULL; END $$`,
+			table, column, colDef))
+		if err != nil {
+			slog.Warn("failed to add column (pg)", "table", table, "column", column, "error", err)
+		}
+		return
+	}
+	// SQLite: PRAGMA table_info to check, then ALTER TABLE
+	rows, err := g.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notNull, pk int
+		var dflt *string
+		rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk)
+		if name == column {
+			return // already exists
+		}
+	}
+	_, err = g.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colDef))
+	if err != nil {
+		slog.Warn("failed to add column (sqlite)", "table", table, "column", column, "error", err)
+	}
+}
+
 func (g *GatewayDB) createSchema() error {
 	schema := `
 	CREATE TABLE IF NOT EXISTS audit (
@@ -211,7 +246,64 @@ func (g *GatewayDB) createSchema() error {
 		version INTEGER PRIMARY KEY,
 		applied_at TEXT NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS providers (
+		name               TEXT PRIMARY KEY,
+		provider_type      TEXT NOT NULL,
+		base_url           TEXT DEFAULT '',
+		credential_encrypted TEXT DEFAULT '',
+		credential_hash    TEXT DEFAULT '',
+		allowed_models     TEXT DEFAULT '[]',
+		is_default         INTEGER DEFAULT 0,
+		priority           INTEGER DEFAULT 0,
+		enabled            INTEGER DEFAULT 1,
+		timeout_ms         INTEGER DEFAULT 30000,
+		max_retries        INTEGER DEFAULT 2,
+		config             TEXT DEFAULT '{}',
+		updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+	);
+	CREATE INDEX IF NOT EXISTS idx_providers_type ON providers(provider_type);
+
+	CREATE TABLE IF NOT EXISTS model_pricing (
+		model              TEXT NOT NULL,
+		provider_type      TEXT NOT NULL,
+		input_per_million  REAL DEFAULT 0,
+		output_per_million REAL DEFAULT 0,
+		cached_per_million REAL DEFAULT 0,
+		source             TEXT DEFAULT 'builtin',
+		updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+		PRIMARY KEY (model, provider_type)
+	);
+
+	CREATE TABLE IF NOT EXISTS model_usage (
+		id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+		timestamp          TEXT NOT NULL,
+		request_id         TEXT NOT NULL,
+		agent_id           TEXT NOT NULL DEFAULT '',
+		provider           TEXT NOT NULL,
+		model              TEXT NOT NULL,
+		requested_model    TEXT DEFAULT '',
+		input_tokens       INTEGER DEFAULT 0,
+		output_tokens      INTEGER DEFAULT 0,
+		cached_tokens      INTEGER DEFAULT 0,
+		estimated_cost_usd REAL DEFAULT 0,
+		latency_ms         INTEGER DEFAULT 0,
+		streaming          INTEGER DEFAULT 0,
+		status             TEXT DEFAULT 'success',
+		error_message      TEXT DEFAULT ''
+	);
+	CREATE INDEX IF NOT EXISTS idx_model_usage_timestamp ON model_usage(timestamp);
+	CREATE INDEX IF NOT EXISTS idx_model_usage_agent ON model_usage(agent_id);
+	CREATE INDEX IF NOT EXISTS idx_model_usage_model ON model_usage(model);
+	CREATE INDEX IF NOT EXISTS idx_model_usage_provider ON model_usage(provider);
 	`
 	_, err := g.db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Add call_type column to audit table if missing (migration for existing DBs).
+	g.addColumnIfMissing("audit", "call_type", "TEXT DEFAULT 'tool'")
+
+	return nil
 }

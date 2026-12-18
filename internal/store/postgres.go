@@ -236,6 +236,56 @@ func (g *GatewayDB) createSchemaPG() error {
 			version INTEGER PRIMARY KEY,
 			applied_at TEXT NOT NULL
 		)`,
+
+		`CREATE TABLE IF NOT EXISTS providers (
+			name               TEXT PRIMARY KEY,
+			provider_type      TEXT NOT NULL,
+			base_url           TEXT DEFAULT '',
+			credential_encrypted TEXT DEFAULT '',
+			credential_hash    TEXT DEFAULT '',
+			allowed_models     TEXT DEFAULT '[]',
+			is_default         INTEGER DEFAULT 0,
+			priority           INTEGER DEFAULT 0,
+			enabled            INTEGER DEFAULT 1,
+			timeout_ms         INTEGER DEFAULT 30000,
+			max_retries        INTEGER DEFAULT 2,
+			config             TEXT DEFAULT '{}',
+			updated_at         TEXT NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_providers_type ON providers(provider_type)`,
+
+		`CREATE TABLE IF NOT EXISTS model_pricing (
+			model              TEXT NOT NULL,
+			provider_type      TEXT NOT NULL,
+			input_per_million  DOUBLE PRECISION DEFAULT 0,
+			output_per_million DOUBLE PRECISION DEFAULT 0,
+			cached_per_million DOUBLE PRECISION DEFAULT 0,
+			source             TEXT DEFAULT 'builtin',
+			updated_at         TEXT NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT,
+			PRIMARY KEY (model, provider_type)
+		)`,
+
+		`CREATE TABLE IF NOT EXISTS model_usage (
+			id                 BIGSERIAL PRIMARY KEY,
+			timestamp          TEXT NOT NULL,
+			request_id         TEXT NOT NULL,
+			agent_id           TEXT NOT NULL DEFAULT '',
+			provider           TEXT NOT NULL,
+			model              TEXT NOT NULL,
+			requested_model    TEXT DEFAULT '',
+			input_tokens       INTEGER DEFAULT 0,
+			output_tokens      INTEGER DEFAULT 0,
+			cached_tokens      INTEGER DEFAULT 0,
+			estimated_cost_usd DOUBLE PRECISION DEFAULT 0,
+			latency_ms         INTEGER DEFAULT 0,
+			streaming          INTEGER DEFAULT 0,
+			status             TEXT DEFAULT 'success',
+			error_message      TEXT DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_usage_timestamp ON model_usage(timestamp)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_usage_agent ON model_usage(agent_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_usage_model ON model_usage(model)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_usage_provider ON model_usage(provider)`,
 	}
 
 	for _, stmt := range stmts {
@@ -247,5 +297,9 @@ func (g *GatewayDB) createSchemaPG() error {
 			return fmt.Errorf("exec %q: %w", stmt[:min(60, len(stmt))], err)
 		}
 	}
+
+	// Add call_type column to audit table if missing (migration for existing DBs).
+	g.addColumnIfMissing("audit", "call_type", "TEXT DEFAULT 'tool'")
+
 	return nil
 }
