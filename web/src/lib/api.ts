@@ -62,6 +62,11 @@ export interface AgentConfig {
   allowedModels?: string[]
   modelAccessRestricted?: boolean
   defaultModel?: string
+  budget?: {
+    dailyUsd: number
+    monthlyUsd: number
+    action: string // "defer" or "block"
+  }
 }
 
 export interface ServerConfig {

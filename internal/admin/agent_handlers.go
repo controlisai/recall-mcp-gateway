@@ -319,9 +319,10 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			Source                 string   `json:"source,omitempty"`
 			AuthRiskAccepted       bool     `json:"authRiskAccepted,omitempty"`
 			AuthMethod             string   `json:"authMethod,omitempty"`
-			AllowedModels          []string `json:"allowedModels"`
-			ModelAccessRestricted  bool     `json:"modelAccessRestricted"`
-			DefaultModel           string   `json:"defaultModel,omitempty"`
+			AllowedModels          []string            `json:"allowedModels"`
+			ModelAccessRestricted  bool                `json:"modelAccessRestricted"`
+			DefaultModel           string              `json:"defaultModel,omitempty"`
+			Budget                 *config.ModelBudget `json:"budget,omitempty"`
 		}
 		agents := make([]agentResponse, len(h.agents))
 		for i, a := range h.agents {
@@ -362,6 +363,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				AllowedModels:          allowedModels,
 				ModelAccessRestricted:  a.ModelAccessRestricted,
 				DefaultModel:           a.DefaultModel,
+				Budget:                 a.Budget,
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{
@@ -529,6 +531,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					"allowedModels":         allowedModels,
 					"modelAccessRestricted": a.ModelAccessRestricted,
 					"defaultModel":          a.DefaultModel,
+					"budget":                a.Budget,
 				})
 				return
 			}
@@ -571,9 +574,10 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			Archetype            *string   `json:"archetype,omitempty"`
 			AuthRiskAccepted     *bool     `json:"authRiskAccepted,omitempty"`
 			AuthMethod           *string   `json:"authMethod,omitempty"`
-			AllowedModels        *[]string `json:"allowedModels,omitempty"`
-			ModelAccessRestricted *bool    `json:"modelAccessRestricted,omitempty"`
-			DefaultModel         *string   `json:"defaultModel,omitempty"`
+			AllowedModels        *[]string          `json:"allowedModels,omitempty"`
+			ModelAccessRestricted *bool             `json:"modelAccessRestricted,omitempty"`
+			DefaultModel         *string            `json:"defaultModel,omitempty"`
+			Budget               *config.ModelBudget `json:"budget,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -650,6 +654,13 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				}
 				if body.DefaultModel != nil {
 					h.agents[i].DefaultModel = *body.DefaultModel
+				}
+				if body.Budget != nil {
+					if body.Budget.DailyUSD == 0 && body.Budget.MonthlyUSD == 0 {
+						h.agents[i].Budget = nil // clear budget
+					} else {
+						h.agents[i].Budget = body.Budget
+					}
 				}
 				found = true
 				break

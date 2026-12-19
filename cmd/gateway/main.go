@@ -762,15 +762,6 @@ func main() {
 	// Wire agent provider so recommendation engine and insights consider blockedTools
 	recEngine.SetAgentProvider(agentHandlers.Agents)
 	insightsAgentProvider = agentHandlers.Agents
-	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
-		Tracker: tracker, Profiler: proxyServer.Profiler(),
-		RuleEngine: ruleEngine, Auditor: auditor,
-		ReviewStore:     reviewStore,
-		AgentProvider:   insightsAgentProvider,
-		AuditPersistent: auditPersistent,
-		MetricsEnabled:  metricsOn,
-		TracingEnabled:  tracingOn,
-	}))
 	agentHandlers.RegisterRoutes(mux)
 
 	// Subscribe to config changes from other pods.
@@ -955,6 +946,7 @@ func main() {
 
 	// Model proxy — /v1/chat/completions
 	modelRegistry := models.NewRegistry()
+	providerCircuits := models.NewProviderCircuitManager()
 	var costCalc *models.CostCalculator
 	{
 		modelRegistry.RegisterFactory(models.ProviderOpenAI, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
@@ -1015,7 +1007,9 @@ func main() {
 
 		// Model rule evaluator — bridges rules.Engine to models.RuleEvaluator
 		modelRuleEval := modelRuleEvaluator{engine: ruleEngine}
-		providerCircuits := models.NewProviderCircuitManager()
+		budgetChecker := models.NewBudgetChecker(func(agentID string) (*models.BudgetSpend, error) {
+			return gwDB.AgentSpend(agentID)
+		})
 
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
 			Registry:       modelRegistry,
@@ -1024,6 +1018,7 @@ func main() {
 			Scanner:        promptScanner,
 			Rules:          &modelRuleEval,
 			CircuitManager: providerCircuits,
+			BudgetChecker:  budgetChecker,
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {
@@ -1076,6 +1071,18 @@ func main() {
 					})
 				}
 				auditor.Log(entry)
+
+				// Record model baseline observation
+				if tracker != nil && !event.IsError {
+					tracker.RecordModelCall(baseline.ModelObservation{
+						AgentID:     event.AgentID,
+						Model:       event.Model,
+						Tokens:      event.InputTokens + event.OutputTokens,
+						CostUSD:     event.CostUSD,
+						SignalCount: len(event.Signals),
+						Timestamp:   event.Timestamp,
+					})
+				}
 			},
 		})
 
@@ -1114,8 +1121,23 @@ func main() {
 			Aliases:        gwDB,
 			ModelConfig:    gwDB,
 			CircuitManager: providerCircuits,
+			BudgetChecker:  budgetChecker,
+			AgentProvider:  insightsAgentProvider,
 		}).RegisterRoutes(mux)
 	}
+
+	// Insights handler — after model proxy setup so modelRegistry and providerCircuits are available
+	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
+		Tracker: tracker, Profiler: proxyServer.Profiler(),
+		RuleEngine: ruleEngine, Auditor: auditor,
+		ReviewStore:     reviewStore,
+		AgentProvider:   insightsAgentProvider,
+		AuditPersistent: auditPersistent,
+		MetricsEnabled:  metricsOn,
+		TracingEnabled:  tracingOn,
+		ModelRegistry:       modelRegistry,
+		ModelCircuitManager: providerCircuits,
+	}))
 
 	// Dashboard (with optional basic auth)
 	if cfg.Proxy.Dashboard {

@@ -477,6 +477,15 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gatew
 
 **Provider circuit breaker:** `ProviderCircuitManager` in `internal/models/circuit.go`. Per-provider, 3 consecutive failures → open, 30s probe. `AllowRequest()` filters chain before provider call. Circuit states exposed in `GET /admin/v1/providers` response (`circuit_states` field). Dashboard shows circuit state indicator on provider Operations tab.
 
+**Budget enforcement (Phase 2A):** `ModelBudget` on `AgentConfig` with `DailyUSD`, `MonthlyUSD`, `Action` (defer/block). `BudgetChecker` in `internal/models/budget.go` caches agent spend (60s TTL) via `AgentSpend()` query. Enforced in handler before model resolution — 429 (defer) or 403 (block) with `X-Budget-Remaining` header. `GET /admin/v1/models/budget/status?agent=X` returns spend vs limits. Budget config saved via agent update endpoint.
+
+**Model baselines (Phase 2B):** `RecordModelCall()` and `ModelObservation` in `internal/baseline/tracker.go`. Tracks per (agent, model) EWMA for tokens per call, cost per call, call rate. Key format: `"agent:model:{modelName}"`. `ModelAnomalies()` detects 3x-mean spikes in tokens or cost. Recorded in OnModelCall callback alongside audit.
+
+**Model compliance scoring (Phase 2C):** Extends 3 existing pillars in `internal/admin/insights_handlers.go`:
+- Tool Governance (400): model rules count alongside tool rules (governed = has `rule_type:"model"` rule)
+- Signal Safety (300): PII from model calls already in audit pipeline (no change)
+- Ops Readiness (300): 4 model checks in checklist: `provider_credentials`, `circuits_healthy`, `fallbacks_configured`, `budgets_configured`
+
 ## Rate Limiting
 
 Format: `N/period` where period is `s`, `m`, or `h`. Leading digits in period are stripped (`1m` → `m`).

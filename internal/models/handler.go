@@ -80,6 +80,7 @@ type HandlerDeps struct {
 	AgentLookup         AgentLookup               // optional: per-agent model access control
 	DefaultModelLookup  DefaultModelResolver       // optional: global default model
 	CircuitManager      *ProviderCircuitManager    // optional: provider circuit breakers
+	BudgetChecker       *BudgetChecker             // optional: per-agent spend caps
 	OnModelCall         EventCallback              // optional: audit + SSE
 	Scanner             ContentScanner             // optional: PII detection on prompts
 	Rules               RuleEvaluator              // optional: model governance rules
@@ -143,6 +144,42 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 					recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "blocked", "model not allowed for agent", identitySource)
 					writeError(w, http.StatusForbidden, "model not allowed for agent")
 					return
+				}
+			}
+		}
+
+		// Per-agent budget enforcement
+		if deps.BudgetChecker != nil && deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil && ac.Budget != nil {
+				budget := ac.Budget
+				if budget.DailyUSD > 0 || budget.MonthlyUSD > 0 {
+					spend, err := deps.BudgetChecker.GetSpend(agentID)
+					if err == nil && spend != nil {
+						exceeded := false
+						reason := ""
+						if budget.DailyUSD > 0 && spend.DailyUSD >= budget.DailyUSD {
+							exceeded = true
+							reason = fmt.Sprintf("daily budget exceeded ($%.2f/$%.2f)", spend.DailyUSD, budget.DailyUSD)
+						} else if budget.MonthlyUSD > 0 && spend.MonthlyUSD >= budget.MonthlyUSD {
+							exceeded = true
+							reason = fmt.Sprintf("monthly budget exceeded ($%.2f/$%.2f)", spend.MonthlyUSD, budget.MonthlyUSD)
+						}
+						if exceeded {
+							action := budget.Action
+							if action == "" {
+								action = "defer"
+							}
+							decision := "budget_exceeded"
+							httpStatus := http.StatusTooManyRequests // 429 for defer
+							if action == "block" {
+								httpStatus = http.StatusForbidden
+							}
+							// Audit gets detailed reason; agent gets generic message
+							recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, decision, reason, identitySource)
+							writeError(w, httpStatus, "budget exceeded for agent")
+							return
+						}
+					}
 				}
 			}
 		}

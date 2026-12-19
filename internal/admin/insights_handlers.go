@@ -9,6 +9,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
+	"github.com/controlisai/recall-mcp-gateway/internal/models"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
 	"github.com/controlisai/recall-mcp-gateway/internal/rules"
 )
@@ -28,6 +29,9 @@ type InsightsDeps struct {
 	AuditPersistent bool         // true if audit uses sqlite/jsonl (not memory)
 	MetricsEnabled  bool         // true if Prometheus /metrics is enabled
 	TracingEnabled  bool         // true if OTel tracing is configured
+	// Model governance inputs (Phase 2C)
+	ModelRegistry      *models.Registry               // provider + alias data
+	ModelCircuitManager *models.ProviderCircuitManager  // circuit breaker states
 }
 
 // InsightsHandler serves GET /admin/v1/insights — upgrade-relevant insights.
@@ -264,9 +268,32 @@ func InsightsHandler(deps InsightsDeps) http.HandlerFunc {
 				toolDetails = append(toolDetails, detail)
 			}
 		}
+		// Model governance: count models with explicit rule_type:"model" rules
+		totalModelsInUse := 0
+		governedModels := 0
+		if deps.ModelRegistry != nil {
+			allModels := deps.ModelRegistry.ListModels()
+			totalModelsInUse = len(allModels)
+			modelRules := deps.RuleEngine.Rules()
+			for _, m := range allModels {
+				for _, r := range modelRules {
+					if r.RuleType != "model" {
+						continue
+					}
+					if r.Tool == "*" || rules.MatchToolGlob(r.Tool, m.ID) {
+						governedModels++
+						break
+					}
+				}
+			}
+		}
+
+		// Combined Tool Governance score: weight tools (HIGH/CRITICAL) and models equally
 		toolGovScore := 0
-		if totalHighCritical > 0 {
-			toolGovScore = int(float64(governedHighCritical) / float64(totalHighCritical) * 400)
+		totalGovernable := totalHighCritical + totalModelsInUse
+		totalGoverned := governedHighCritical + governedModels
+		if totalGovernable > 0 {
+			toolGovScore = int(float64(totalGoverned) / float64(totalGovernable) * 400)
 		}
 
 		// Component 2: Signal Safety (300 pts) — adjusted signal rate (excluding acknowledged)
@@ -332,6 +359,55 @@ func InsightsHandler(deps InsightsDeps) http.HandlerFunc {
 			}
 		}
 
+		// Model-specific ops readiness checks (informational — bonus toward ops score)
+		if deps.ModelRegistry != nil {
+			providers := deps.ModelRegistry.Providers()
+			// Check: provider credentials configured
+			allCredsSet := len(providers) > 0
+			for _, p := range providers {
+				if p.Enabled && p.CredentialHash == "" {
+					allCredsSet = false
+					break
+				}
+			}
+			opsChecklist["provider_credentials"] = allCredsSet
+
+			// Check: circuit breakers healthy (all closed)
+			allCircuitsClosed := true
+			if deps.ModelCircuitManager != nil {
+				for _, state := range deps.ModelCircuitManager.States() {
+					if state != "closed" {
+						allCircuitsClosed = false
+						break
+					}
+				}
+			}
+			opsChecklist["circuits_healthy"] = allCircuitsClosed
+
+			// Check: fallback providers configured for aliases
+			aliases := deps.ModelRegistry.Aliases()
+			hasFallbacks := false
+			for _, a := range aliases {
+				if a.Enabled && (a.FallbackProvider != "" || len(a.Fallbacks) > 0) {
+					hasFallbacks = true
+					break
+				}
+			}
+			opsChecklist["fallbacks_configured"] = hasFallbacks
+
+			// Check: agent budgets configured (any agent with budget set)
+			budgetConfigured := false
+			if deps.AgentProvider != nil {
+				for _, a := range deps.AgentProvider() {
+					if a.Budget != nil && (a.Budget.DailyUSD > 0 || a.Budget.MonthlyUSD > 0) {
+						budgetConfigured = true
+						break
+					}
+				}
+			}
+			opsChecklist["budgets_configured"] = budgetConfigured
+		}
+
 		// Optional items (informational, no score impact)
 		for _, r := range deps.RuleEngine.Rules() {
 			if r.Notify != "" || r.StatusWebhook != "" {
@@ -390,6 +466,8 @@ func InsightsHandler(deps InsightsDeps) http.HandlerFunc {
 					"totalAgents":            len(govAgents),
 					"toolDetails":            toolDetails,
 					"opsChecklist":           opsChecklist,
+					"totalModelsInUse":       totalModelsInUse,
+					"governedModels":         governedModels,
 				},
 			},
 		})

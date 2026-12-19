@@ -445,3 +445,26 @@ func (g *GatewayDB) ModelUsageSummary(from string) (*models.UsageSummary, error)
 
 	return summary, rows.Err()
 }
+
+// AgentSpend returns accumulated cost for an agent (daily and monthly).
+func (g *GatewayDB) AgentSpend(agentID string) (*models.BudgetSpend, error) {
+	now := time.Now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+
+	spend := &models.BudgetSpend{FetchedAt: now}
+
+	// Daily spend
+	dailyQ := RebindQuery(g.db, "SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM model_usage WHERE agent_id = ? AND timestamp >= ?")
+	if err := g.db.QueryRow(dailyQ, agentID, dayStart).Scan(&spend.DailyUSD); err != nil {
+		return nil, fmt.Errorf("query daily spend: %w", err)
+	}
+
+	// Monthly spend
+	monthlyQ := RebindQuery(g.db, "SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM model_usage WHERE agent_id = ? AND timestamp >= ?")
+	if err := g.db.QueryRow(monthlyQ, agentID, monthStart).Scan(&spend.MonthlyUSD); err != nil {
+		return nil, fmt.Errorf("query monthly spend: %w", err)
+	}
+
+	return spend, nil
+}

@@ -38,6 +38,8 @@ type ProviderHandlerDeps struct {
 	Aliases        AliasStore
 	ModelConfig    ModelConfigStore             // optional: global model config
 	CircuitManager *models.ProviderCircuitManager // optional: provider circuit breakers
+	BudgetChecker  *models.BudgetChecker          // optional: budget spend queries
+	AgentProvider  AgentProvider                   // optional: agent configs for budget status
 }
 
 // AliasStore manages model aliases in the database.
@@ -76,6 +78,7 @@ func (h *ProviderHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/models/usage/summary", h.handleUsageSummary)
 	mux.HandleFunc("/admin/v1/models/usage/trend", h.handleUsageTrend)
 	mux.HandleFunc("/admin/v1/models/config", h.handleModelConfig)
+	mux.HandleFunc("/admin/v1/models/budget/status", h.handleBudgetStatus)
 }
 
 func (h *ProviderHandlers) handleProviders(w http.ResponseWriter, r *http.Request) {
@@ -522,4 +525,61 @@ func (h *ProviderHandlers) handleModelConfig(w http.ResponseWriter, r *http.Requ
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// handleBudgetStatus handles GET /admin/v1/models/budget/status?agent=X.
+func (h *ProviderHandlers) handleBudgetStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	agentID := r.URL.Query().Get("agent")
+	if agentID == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "agent parameter required"})
+		return
+	}
+
+	if h.deps.BudgetChecker == nil {
+		json.NewEncoder(w).Encode(map[string]any{
+			"agent": agentID, "daily_spend": 0, "monthly_spend": 0,
+			"daily_limit": 0, "monthly_limit": 0,
+		})
+		return
+	}
+
+	spend, err := h.deps.BudgetChecker.GetSpend(agentID)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query spend"})
+		return
+	}
+
+	resp := map[string]any{
+		"agent":         agentID,
+		"daily_spend":   spend.DailyUSD,
+		"monthly_spend": spend.MonthlyUSD,
+	}
+
+	// Look up budget limits from agent config
+	if h.deps.AgentProvider != nil {
+		for _, a := range h.deps.AgentProvider() {
+			if a.ID == agentID && a.Budget != nil {
+				resp["daily_limit"] = a.Budget.DailyUSD
+				resp["monthly_limit"] = a.Budget.MonthlyUSD
+				resp["action"] = a.Budget.Action
+				if a.Budget.DailyUSD > 0 {
+					resp["daily_pct"] = spend.DailyUSD / a.Budget.DailyUSD * 100
+				}
+				if a.Budget.MonthlyUSD > 0 {
+					resp["monthly_pct"] = spend.MonthlyUSD / a.Budget.MonthlyUSD * 100
+				}
+				break
+			}
+		}
+	}
+
+	json.NewEncoder(w).Encode(resp)
 }

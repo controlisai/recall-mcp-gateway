@@ -243,6 +243,16 @@ type AgentConfig struct {
 	AllowedModels         []string `yaml:"allowed_models,omitempty" json:"allowedModels,omitempty"`          // glob patterns (e.g., "claude-*", "gpt-4o")
 	ModelAccessRestricted bool     `yaml:"model_access_restricted,omitempty" json:"modelAccessRestricted,omitempty"` // true = explicitly configured; empty AllowedModels means no access
 	DefaultModel          string   `yaml:"default_model,omitempty" json:"defaultModel,omitempty"`            // used when request has no model specified
+
+	// Budget enforcement (Phase 2A)
+	Budget *ModelBudget `yaml:"budget,omitempty" json:"budget,omitempty"`
+}
+
+// ModelBudget defines per-agent daily/monthly spend caps for model calls.
+type ModelBudget struct {
+	DailyUSD   float64 `json:"dailyUsd" yaml:"daily_usd"`
+	MonthlyUSD float64 `json:"monthlyUsd" yaml:"monthly_usd"`
+	Action     string  `json:"action" yaml:"action"` // "defer" (429) or "block" (403)
 }
 
 // Auth method constants for agent authentication preference.
