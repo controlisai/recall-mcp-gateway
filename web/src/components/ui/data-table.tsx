@@ -16,15 +16,17 @@ import type { ReactNode } from 'react'
  *   </TableRow>
  */
 
-export function TableHeader({ columns, template, align }: {
+export function TableHeader({ columns, template, align, borderTop = true }: {
   columns: string[]
   template: string
   /** Per-column text alignment. Defaults to 'left'. Sparse — undefined entries stay left-aligned. */
   align?: (('left' | 'right') | undefined)[]
+  /** Show top border. Set false when table sits directly below a bordered element (tabs, search bar). Default true. */
+  borderTop?: boolean
 }) {
   return (
     <div
-      className="grid gap-3 text-[11px] font-medium text-muted-foreground uppercase tracking-wider px-5 py-2 border-b border-border bg-muted/40"
+      className={`grid gap-3 text-[11px] font-medium text-muted-foreground uppercase tracking-wider px-5 py-2 border-b border-border bg-muted/30 ${borderTop ? 'border-t' : ''}`}
       style={{ gridTemplateColumns: template, alignItems: 'center' }}
     >
       {columns.map((col, i) => (
@@ -41,7 +43,7 @@ export function TableRow({ children, template, onClick }: {
 }) {
   return (
     <div
-      className="grid items-center gap-3 border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5"
+      className="grid items-center gap-3 border-b border-border bg-card hover:bg-muted/30/30 transition-colors px-5 py-2.5"
       style={{ gridTemplateColumns: template, fontSize: '13px' }}
       onClick={onClick}
     >
@@ -70,10 +72,43 @@ export function TableAction({ onClick, variant = 'default', disabled, children }
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`text-xs font-medium cursor-pointer bg-transparent border-0 px-1.5 py-0.5 rounded transition-colors hover:bg-muted/50 ${colorClass} ${disabled ? 'opacity-50 cursor-default' : ''}`}
+      className={`text-xs font-medium cursor-pointer bg-transparent border-0 px-1.5 py-0.5 rounded transition-colors hover:bg-muted/30/50 ${colorClass} ${disabled ? 'opacity-50 cursor-default' : ''}`}
     >
       {children}
     </button>
+  )
+}
+
+/**
+ * Sortable table header — same visual style as TableHeader but with click-to-sort.
+ * Used by AuditHistory and any table with sortable columns.
+ */
+export function SortableTableHeader({ columns, template, sortCol, sortAsc, onSort, align, borderTop = true }: {
+  columns: { key: string; label: string }[]
+  template: string
+  sortCol: string
+  sortAsc: boolean
+  onSort: (key: string) => void
+  align?: (('left' | 'right') | undefined)[]
+  borderTop?: boolean
+}) {
+  return (
+    <div
+      className={`grid gap-3 text-[11px] font-medium text-muted-foreground uppercase tracking-wider px-5 py-2 border-b border-border bg-muted/30 sticky top-0 z-[1] ${borderTop ? 'border-t' : ''}`}
+      style={{ gridTemplateColumns: template, alignItems: 'center' }}
+    >
+      {columns.map((col, i) => (
+        <span
+          key={col.key}
+          onClick={() => onSort(col.key)}
+          className="cursor-pointer select-none hover:text-foreground transition-colors"
+          style={align?.[i] === 'right' ? { textAlign: 'right' } : undefined}
+        >
+          {col.label}
+          {sortCol === col.key && <span className="ml-1 text-[10px]">{sortAsc ? '▲' : '▼'}</span>}
+        </span>
+      ))}
+    </div>
   )
 }
 

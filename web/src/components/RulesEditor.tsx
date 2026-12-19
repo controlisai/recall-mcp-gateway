@@ -445,6 +445,7 @@ export function RulesEditor() {
           <TableHeader
             columns={[isModelTab ? 'Model' : 'Tool', 'Action', isModelTab ? 'Provider' : 'Server', 'Agent', 'Reason', '']}
             template="22% 16% 16% 16% 1fr 60px"
+            borderTop={false}
           />
 
           {/* Table rows */}
