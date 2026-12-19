@@ -14,6 +14,14 @@ import (
 // validProviderName rejects path traversal, injection, and control characters.
 var validProviderName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_\-\.]{0,62}$`)
 
+// providerRequest wraps ProviderConfig to capture api_key from JSON requests.
+// ProviderConfig uses json:"-" on APIKey to prevent leaking in responses,
+// but we need to read it from create/update request bodies.
+type providerRequest struct {
+	models.ProviderConfig
+	APIKeyField string `json:"api_key"`
+}
+
 // ProviderHandlerDeps holds dependencies for provider admin handlers.
 type ProviderHandlerDeps struct {
 	Store    models.ProviderStore
@@ -89,12 +97,14 @@ func (h *ProviderHandlers) listProviders(w http.ResponseWriter, _ *http.Request)
 }
 
 func (h *ProviderHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
-	var cfg models.ProviderConfig
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+	var req providerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON: " + err.Error()})
 		return
 	}
+	cfg := req.ProviderConfig
+	cfg.APIKey = req.APIKeyField
 
 	if cfg.Name == "" {
 		w.WriteHeader(http.StatusBadRequest)
@@ -163,12 +173,14 @@ func (h *ProviderHandlers) handleProviderByName(w http.ResponseWriter, r *http.R
 }
 
 func (h *ProviderHandlers) updateProvider(w http.ResponseWriter, r *http.Request, name string) {
-	var updates models.ProviderConfig
-	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
+	var req providerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON: " + err.Error()})
 		return
 	}
+	updates := req.ProviderConfig
+	updates.APIKey = req.APIKeyField
 
 	updates.Name = name
 	updates.UpdatedAt = time.Now().UTC()
