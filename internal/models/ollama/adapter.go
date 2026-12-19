@@ -50,8 +50,12 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 
 	httpReq.Header.Set("Content-Type", "application/json")
 	// Ollama doesn't require auth by default, but support it if configured
-	if a.cfg.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	if apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
 	resp, err := a.client.Do(httpReq)
@@ -100,8 +104,12 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	if a.cfg.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	if apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
 	resp, err := a.client.Do(httpReq)

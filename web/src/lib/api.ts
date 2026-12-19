@@ -255,6 +255,40 @@ export function deleteAlias(name: string) {
   )
 }
 
+// --- Provider Credentials ---
+
+export interface ProviderCredential {
+  id: string
+  provider_name: string
+  label: string
+  key_set: string  // presence indicator hash
+  weight: number
+  enabled: boolean
+  created_at?: string
+  updated_at?: string
+  call_count?: number
+}
+
+export function fetchProviderCredentials(providerName: string) {
+  return apiFetch<{ credentials: ProviderCredential[]; count: number }>(
+    `/admin/v1/providers/credentials/${encodeURIComponent(providerName)}`,
+  )
+}
+
+export function addProviderCredential(providerName: string, cred: { label: string; api_key: string; weight: number }) {
+  return apiFetch<ProviderCredential>(
+    `/admin/v1/providers/credentials/${encodeURIComponent(providerName)}`,
+    { method: 'POST', body: JSON.stringify(cred) },
+  )
+}
+
+export function deleteProviderCredential(providerName: string, credID: string) {
+  return apiFetch<{ status: string; id: string }>(
+    `/admin/v1/providers/credentials/${encodeURIComponent(providerName)}/${encodeURIComponent(credID)}`,
+    { method: 'DELETE' },
+  )
+}
+
 // --- Model Config ---
 
 export function fetchModelConfig() {

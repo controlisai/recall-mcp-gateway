@@ -307,6 +307,8 @@ Dynamic server lifecycle management via dashboard and API:
 | `model_pricing` | Per-model token pricing (input/output/cached per 1M, builtin or custom) |
 | `model_usage` | Per-call LLM usage records (tokens, cost, latency, status) |
 | `model_aliases` | Virtual model names → provider + model resolution |
+| `model_config` | Key-value global model proxy settings (default_model, selection_strategy) |
+| `provider_credentials` | Multiple API keys per provider (weighted rotation, rate-limit tracking) |
 
 ### Multi-Pod Sync (PostgreSQL + LISTEN/NOTIFY)
 
@@ -485,6 +487,12 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gatew
 - Tool Governance (400): model rules count alongside tool rules (governed = has `rule_type:"model"` rule)
 - Signal Safety (300): PII from model calls already in audit pipeline (no change)
 - Ops Readiness (300): 4 model checks in checklist: `provider_credentials`, `circuits_healthy`, `fallbacks_configured`, `budgets_configured`
+
+**Routing policies (Phase 3A):** `GET /admin/v1/models/routing` returns agent→model default mapping. `PUT /admin/v1/models/routing/bulk` assigns default model to agents (empty `agent_ids` = all). `UpdateDefaultModel()` on `AgentHandlers`.
+
+**Cost-aware provider selection (Phase 3B):** `SelectionStrategy` on `Registry` — `priority` (default), `cost`, `latency`. `ProviderMetrics` with `CostPerMillion` and `AvgLatencyMs`. `findBestProvider()` extended to compare by selected strategy with priority fallback on ties. Latency tracked via EWMA (alpha 0.3) in OnModelCall callback. Cost seeded from pricing table on startup. Strategy configurable via `model_config` key `selection_strategy`.
+
+**Multiple keys per provider (Phase 3C):** `ProviderCredential` model with ID, label, weight, enabled. `CredentialPool` in `internal/models/credentials.go` — weighted round-robin selection, 429 rate-limit marking (60s cooldown), per-key call counts. `CredentialFromContext` injects override API key via `context.Context`. All 3 adapters (openai, anthropic, ollama) check context before using stored key. `provider_credentials` table (SQLite + PostgreSQL). Admin API: `GET/POST/DELETE /admin/v1/providers/credentials/{name}[/{credID}]`. Credentials loaded from DB on startup, reloaded on CRUD operations.
 
 ## Rate Limiting
 

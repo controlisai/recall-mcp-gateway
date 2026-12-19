@@ -947,6 +947,7 @@ func main() {
 	// Model proxy — /v1/chat/completions
 	modelRegistry := models.NewRegistry()
 	providerCircuits := models.NewProviderCircuitManager()
+	credentialPool := models.NewCredentialPool()
 	var costCalc *models.CostCalculator
 	{
 		modelRegistry.RegisterFactory(models.ProviderOpenAI, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
@@ -968,6 +969,14 @@ func main() {
 			if len(dbProviders) > 0 {
 				slog.Info("model proxy providers loaded", "count", len(dbProviders))
 			}
+
+			// Load provider credentials for multi-key rotation
+			if allCreds, err := gwDB.LoadCredentials(); err != nil {
+				slog.Warn("failed to load provider credentials", "error", err)
+			} else if len(allCreds) > 0 {
+				credentialPool.LoadAll(allCreds)
+				slog.Info("provider credentials loaded", "count", len(allCreds))
+			}
 		}
 
 		// Load model aliases from DB
@@ -986,6 +995,22 @@ func main() {
 			slog.Error("failed to load model pricing", "error", err)
 		} else {
 			costCalc.LoadPricing(pricing)
+			// Seed provider cost metrics from pricing table
+			for _, p := range pricing {
+				for _, prov := range modelRegistry.Providers() {
+					if string(prov.Type) == p.ProviderType && prov.Enabled {
+						modelRegistry.UpdateProviderMetrics(prov.Name, &models.ProviderMetrics{
+							CostPerMillion: p.InputPerMillion,
+						})
+						break
+					}
+				}
+			}
+		}
+
+		// Selection strategy from model config
+		if strategy, _ := gwDB.GetModelConfig("selection_strategy"); strategy != "" {
+			modelRegistry.SetSelectionStrategy(models.SelectionStrategy(strategy))
 		}
 
 		// PII/credential scanner for prompts
@@ -1019,6 +1044,7 @@ func main() {
 			Rules:          &modelRuleEval,
 			CircuitManager: providerCircuits,
 			BudgetChecker:  budgetChecker,
+			CredentialPool: credentialPool,
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {
@@ -1072,6 +1098,11 @@ func main() {
 				}
 				auditor.Log(entry)
 
+				// Update provider latency metrics for cost-aware selection
+				if !event.IsError && event.Provider != "" {
+					modelRegistry.UpdateProviderLatency(event.Provider, float64(event.LatencyMs))
+				}
+
 				// Record model baseline observation
 				if tracker != nil && !event.IsError {
 					tracker.RecordModelCall(baseline.ModelObservation{
@@ -1121,8 +1152,34 @@ func main() {
 			Aliases:        gwDB,
 			ModelConfig:    gwDB,
 			CircuitManager: providerCircuits,
-			BudgetChecker:  budgetChecker,
-			AgentProvider:  insightsAgentProvider,
+			BudgetChecker:   budgetChecker,
+			AgentProvider:   insightsAgentProvider,
+			CredentialStore: gwDB,
+			CredentialPool:  credentialPool,
+			AgentUpdater: func(agentIDs []string, defaultModel string) int {
+				agents := agentHandlers.Agents()
+				updated := 0
+				for _, a := range agents {
+					if a.ID == "system" || a.ID == "unauthorized" || a.ID == "anonymous" {
+						continue
+					}
+					if len(agentIDs) > 0 {
+						found := false
+						for _, id := range agentIDs {
+							if id == a.ID {
+								found = true
+								break
+							}
+						}
+						if !found {
+							continue
+						}
+					}
+					agentHandlers.UpdateDefaultModel(a.ID, defaultModel)
+					updated++
+				}
+				return updated
+			},
 		}).RegisterRoutes(mux)
 	}
 

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -40,6 +41,16 @@ type ProviderHandlerDeps struct {
 	CircuitManager *models.ProviderCircuitManager // optional: provider circuit breakers
 	BudgetChecker  *models.BudgetChecker          // optional: budget spend queries
 	AgentProvider  AgentProvider                   // optional: agent configs for budget status
+	AgentUpdater    func(agentIDs []string, defaultModel string) int  // optional: bulk update agent default models
+	CredentialStore CredentialStore                                   // optional: multi-key credential management
+	CredentialPool  *models.CredentialPool                            // optional: runtime credential pool
+}
+
+// CredentialStore manages provider credentials in the database.
+type CredentialStore interface {
+	LoadCredentialsForProvider(providerName string) ([]models.ProviderCredential, error)
+	SaveCredential(c *models.ProviderCredential) error
+	DeleteCredential(id string) error
 }
 
 // AliasStore manages model aliases in the database.
@@ -79,6 +90,9 @@ func (h *ProviderHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/models/usage/trend", h.handleUsageTrend)
 	mux.HandleFunc("/admin/v1/models/config", h.handleModelConfig)
 	mux.HandleFunc("/admin/v1/models/budget/status", h.handleBudgetStatus)
+	mux.HandleFunc("/admin/v1/models/routing", h.handleRouting)
+	mux.HandleFunc("/admin/v1/models/routing/bulk", h.handleRoutingBulk)
+	mux.HandleFunc("/admin/v1/providers/credentials/", h.handleProviderCredentials)
 }
 
 func (h *ProviderHandlers) handleProviders(w http.ResponseWriter, r *http.Request) {
@@ -582,4 +596,194 @@ func (h *ProviderHandlers) handleBudgetStatus(w http.ResponseWriter, r *http.Req
 	}
 
 	json.NewEncoder(w).Encode(resp)
+}
+
+// handleRouting handles GET /admin/v1/models/routing — agent→model mapping.
+func (h *ProviderHandlers) handleRouting(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if h.deps.AgentProvider == nil {
+		json.NewEncoder(w).Encode(map[string]any{"routing": []any{}, "count": 0})
+		return
+	}
+
+	type routeEntry struct {
+		AgentID      string `json:"agent_id"`
+		DefaultModel string `json:"default_model"`
+		Archetype    string `json:"archetype,omitempty"`
+	}
+	var routes []routeEntry
+	for _, a := range h.deps.AgentProvider() {
+		if a.ID == "system" || a.ID == "unauthorized" || a.ID == "anonymous" {
+			continue
+		}
+		routes = append(routes, routeEntry{
+			AgentID:      a.ID,
+			DefaultModel: a.DefaultModel,
+			Archetype:    a.Archetype,
+		})
+	}
+	json.NewEncoder(w).Encode(map[string]any{"routing": routes, "count": len(routes)})
+}
+
+// handleRoutingBulk handles PUT /admin/v1/models/routing/bulk — bulk assign default model.
+func (h *ProviderHandlers) handleRoutingBulk(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPut {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body struct {
+		DefaultModel string   `json:"default_model"`
+		AgentIDs     []string `json:"agent_ids"` // empty = all agents
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if body.DefaultModel == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "default_model is required"})
+		return
+	}
+
+	if h.deps.AgentUpdater == nil {
+		w.WriteHeader(http.StatusNotImplemented)
+		json.NewEncoder(w).Encode(map[string]string{"error": "agent updater not available"})
+		return
+	}
+
+	updated := h.deps.AgentUpdater(body.AgentIDs, body.DefaultModel)
+	json.NewEncoder(w).Encode(map[string]any{"status": "ok", "updated": updated})
+}
+
+// handleProviderCredentials handles GET/POST/DELETE /admin/v1/providers/credentials/{providerName}[/{credID}].
+func (h *ProviderHandlers) handleProviderCredentials(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if h.deps.CredentialStore == nil {
+		w.WriteHeader(http.StatusNotImplemented)
+		json.NewEncoder(w).Encode(map[string]string{"error": "credential management not available"})
+		return
+	}
+
+	// Parse path: /admin/v1/providers/credentials/{providerName}[/{credID}]
+	path := strings.TrimPrefix(r.URL.Path, "/admin/v1/providers/credentials/")
+	parts := strings.SplitN(path, "/", 2)
+	providerName := parts[0]
+	credID := ""
+	if len(parts) > 1 {
+		credID = parts[1]
+	}
+
+	if providerName == "" || !validProviderName.MatchString(providerName) {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid provider name"})
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		// Return credentials for provider (redacted)
+		if h.deps.CredentialPool != nil {
+			creds := h.deps.CredentialPool.CredentialsForProvider(providerName)
+			callCounts := h.deps.CredentialPool.CallCounts()
+			type credResp struct {
+				models.ProviderCredential
+				CallCount int64 `json:"call_count"`
+			}
+			resp := make([]credResp, len(creds))
+			for i, c := range creds {
+				resp[i] = credResp{ProviderCredential: c, CallCount: callCounts[c.ID]}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"credentials": resp, "count": len(resp)})
+		} else {
+			creds, err := h.deps.CredentialStore.LoadCredentialsForProvider(providerName)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				json.NewEncoder(w).Encode(map[string]string{"error": "failed to load credentials"})
+				return
+			}
+			for i := range creds {
+				creds[i].APIKey = ""
+			}
+			json.NewEncoder(w).Encode(map[string]any{"credentials": creds, "count": len(creds)})
+		}
+
+	case http.MethodPost:
+		var body struct {
+			Label  string `json:"label"`
+			APIKey string `json:"api_key"`
+			Weight int    `json:"weight"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if body.APIKey == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "api_key required"})
+			return
+		}
+		if body.Weight <= 0 {
+			body.Weight = 1
+		}
+
+		cred := &models.ProviderCredential{
+			ID:           fmt.Sprintf("%s-%d", providerName, time.Now().UnixNano()),
+			ProviderName: providerName,
+			Label:        body.Label,
+			APIKey:       body.APIKey,
+			Weight:       body.Weight,
+			Enabled:      true,
+		}
+		if err := h.deps.CredentialStore.SaveCredential(cred); err != nil {
+			slog.Error("failed to save credential", "error", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to save"})
+			return
+		}
+
+		// Reload into pool
+		h.reloadCredentials(providerName)
+
+		cred.APIKey = ""
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(cred)
+
+	case http.MethodDelete:
+		if credID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "credential ID required"})
+			return
+		}
+		if err := h.deps.CredentialStore.DeleteCredential(credID); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to delete"})
+			return
+		}
+		h.reloadCredentials(providerName)
+		json.NewEncoder(w).Encode(map[string]string{"status": "deleted", "id": credID})
+
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (h *ProviderHandlers) reloadCredentials(providerName string) {
+	if h.deps.CredentialStore == nil || h.deps.CredentialPool == nil {
+		return
+	}
+	creds, err := h.deps.CredentialStore.LoadCredentialsForProvider(providerName)
+	if err != nil {
+		slog.Error("failed to reload credentials", "provider", providerName, "error", err)
+		return
+	}
+	h.deps.CredentialPool.LoadCredentials(providerName, creds)
 }

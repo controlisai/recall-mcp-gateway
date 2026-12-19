@@ -297,6 +297,19 @@ func (h *AgentHandlers) Agents() []config.AgentConfig {
 	return copied
 }
 
+// UpdateDefaultModel sets the default model for an agent (thread-safe).
+func (h *AgentHandlers) UpdateDefaultModel(agentID, defaultModel string) {
+	h.mu.Lock()
+	for i := range h.agents {
+		if h.agents[i].ID == agentID {
+			h.agents[i].DefaultModel = defaultModel
+			break
+		}
+	}
+	h.persist()
+	h.mu.Unlock()
+}
+
 func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 

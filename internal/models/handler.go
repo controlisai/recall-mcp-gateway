@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,6 +82,7 @@ type HandlerDeps struct {
 	DefaultModelLookup  DefaultModelResolver       // optional: global default model
 	CircuitManager      *ProviderCircuitManager    // optional: provider circuit breakers
 	BudgetChecker       *BudgetChecker             // optional: per-agent spend caps
+	CredentialPool      *CredentialPool            // optional: multi-key rotation
 	OnModelCall         EventCallback              // optional: audit + SSE
 	Scanner             ContentScanner             // optional: PII detection on prompts
 	Rules               RuleEvaluator              // optional: model governance rules
@@ -254,9 +256,24 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		var usedProvider *ResolveResult
 		for i, candidate := range availableChain {
 			req.Model = candidate.Model
-			resp, lastErr = candidate.Adapter.Complete(r.Context(), &req)
+
+			// Inject credential from pool if available
+			callCtx := r.Context()
+			var usedCredID string
+			if deps.CredentialPool != nil && deps.CredentialPool.HasCredentials(candidate.Provider.Name) {
+				credID, apiKey := deps.CredentialPool.SelectCredential(candidate.Provider.Name)
+				if apiKey != "" {
+					callCtx = context.WithValue(callCtx, CredentialOverrideKey, apiKey)
+					usedCredID = credID
+				}
+			}
+
+			resp, lastErr = candidate.Adapter.Complete(callCtx, &req)
 			if lastErr == nil {
 				usedProvider = &availableChain[i]
+				if usedCredID != "" && deps.CredentialPool != nil {
+					deps.CredentialPool.RecordSuccess(usedCredID)
+				}
 				// Record circuit success
 				if deps.CircuitManager != nil {
 					deps.CircuitManager.Get(candidate.Provider.Name).RecordSuccess()
@@ -269,8 +286,13 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				deps.CircuitManager.Get(candidate.Provider.Name).RecordFailure()
 			}
 
-			// Check if retryable — if not, don't try fallbacks
+			// Mark credential as rate-limited on 429
 			pe, isPE := lastErr.(*ProviderError)
+			if isPE && pe.StatusCode == http.StatusTooManyRequests && usedCredID != "" && deps.CredentialPool != nil {
+				deps.CredentialPool.MarkRateLimited(usedCredID)
+			}
+
+			// Check if retryable — if not, don't try fallbacks
 			if !isPE || !pe.IsRetryable() {
 				usedProvider = &availableChain[i]
 				break

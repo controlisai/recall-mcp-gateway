@@ -49,7 +49,11 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 
 	// Optional org header
 	if org, ok := a.cfg.Config["organization"].(string); ok && org != "" {
@@ -106,7 +110,11 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	if org, ok := a.cfg.Config["organization"].(string); ok && org != "" {
 		httpReq.Header.Set("OpenAI-Organization", org)
 	}

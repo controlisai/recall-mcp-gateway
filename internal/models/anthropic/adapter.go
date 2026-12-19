@@ -83,7 +83,11 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", a.cfg.APIKey)
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	httpReq.Header.Set("x-api-key", apiKey)
 	httpReq.Header.Set("anthropic-version", anthropicAPIVersion)
 
 	resp, err := a.client.Do(httpReq)
@@ -129,7 +133,11 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", a.cfg.APIKey)
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	httpReq.Header.Set("x-api-key", apiKey)
 	httpReq.Header.Set("anthropic-version", anthropicAPIVersion)
 
 	resp, err := a.client.Do(httpReq)

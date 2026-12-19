@@ -7,21 +7,78 @@ import (
 	"sync"
 )
 
+// SelectionStrategy controls how the best provider is chosen when multiple match.
+type SelectionStrategy string
+
+const (
+	SelectPriority SelectionStrategy = "priority" // default: is_default + priority number
+	SelectCost     SelectionStrategy = "cost"     // prefer lowest input_per_million
+	SelectLatency  SelectionStrategy = "latency"  // prefer lowest average latency
+)
+
+// ProviderMetrics holds runtime cost and latency data for provider selection.
+type ProviderMetrics struct {
+	CostPerMillion float64 // input token cost from pricing table
+	AvgLatencyMs   float64 // average response latency
+}
+
 // Registry manages providers and resolves model names to adapters.
 type Registry struct {
-	mu        sync.RWMutex
-	providers []ProviderConfig
-	aliases   []ModelAlias
-	adapters  map[string]Adapter // keyed by provider name
-	factories map[ProviderType]AdapterFactory
+	mu               sync.RWMutex
+	providers        []ProviderConfig
+	aliases          []ModelAlias
+	adapters         map[string]Adapter         // keyed by provider name
+	factories        map[ProviderType]AdapterFactory
+	selectionStrategy SelectionStrategy
+	providerMetrics  map[string]*ProviderMetrics // keyed by provider name
 }
 
 // NewRegistry creates an empty provider registry.
 // Call RegisterFactory to add adapter factories before LoadProviders.
 func NewRegistry() *Registry {
 	return &Registry{
-		adapters:  make(map[string]Adapter),
-		factories: make(map[ProviderType]AdapterFactory),
+		adapters:          make(map[string]Adapter),
+		factories:         make(map[ProviderType]AdapterFactory),
+		selectionStrategy: SelectPriority,
+		providerMetrics:   make(map[string]*ProviderMetrics),
+	}
+}
+
+// SetSelectionStrategy sets the provider selection strategy.
+func (r *Registry) SetSelectionStrategy(s SelectionStrategy) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.selectionStrategy = s
+}
+
+// SelectionStrategyName returns the current strategy name.
+func (r *Registry) SelectionStrategyName() SelectionStrategy {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.selectionStrategy
+}
+
+// UpdateProviderMetrics sets cost and latency data for a provider.
+func (r *Registry) UpdateProviderMetrics(providerName string, metrics *ProviderMetrics) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.providerMetrics[providerName] = metrics
+}
+
+// UpdateProviderLatency updates just the latency metric for a provider.
+func (r *Registry) UpdateProviderLatency(providerName string, latencyMs float64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.providerMetrics[providerName]
+	if !ok {
+		m = &ProviderMetrics{}
+		r.providerMetrics[providerName] = m
+	}
+	// EWMA with alpha 0.3 for responsive latency tracking
+	if m.AvgLatencyMs == 0 {
+		m.AvgLatencyMs = latencyMs
+	} else {
+		m.AvgLatencyMs = m.AvgLatencyMs*0.7 + latencyMs*0.3
 	}
 }
 
@@ -226,9 +283,10 @@ func (r *Registry) findProvider(name string) *ProviderConfig {
 }
 
 // findBestProvider finds the best enabled provider for a given type and model.
-// Priority: enabled + model allowed + (is_default > lower priority number).
+// Selection depends on strategy: priority (default), cost, or latency.
 func (r *Registry) findBestProvider(pt ProviderType, model string) *ProviderConfig {
 	var best *ProviderConfig
+	var bestMetrics *ProviderMetrics
 	for i := range r.providers {
 		p := &r.providers[i]
 		if p.Type != pt || !p.Enabled {
@@ -239,22 +297,62 @@ func (r *Registry) findBestProvider(pt ProviderType, model string) *ProviderConf
 		}
 		if best == nil {
 			best = p
+			bestMetrics = r.providerMetrics[p.Name]
 			continue
 		}
-		// Prefer is_default
-		if p.IsDefault && !best.IsDefault {
-			best = p
-			continue
-		}
-		if !p.IsDefault && best.IsDefault {
-			continue
-		}
-		// Same default status: prefer lower priority number
-		if p.Priority < best.Priority {
-			best = p
+
+		pMetrics := r.providerMetrics[p.Name]
+
+		switch r.selectionStrategy {
+		case SelectCost:
+			// Lower cost wins; fall back to priority on tie
+			pCost := metricCost(pMetrics)
+			bCost := metricCost(bestMetrics)
+			if pCost < bCost || (pCost == bCost && r.priorityBetter(p, best)) {
+				best = p
+				bestMetrics = pMetrics
+			}
+		case SelectLatency:
+			// Lower latency wins; fall back to priority on tie
+			pLat := metricLatency(pMetrics)
+			bLat := metricLatency(bestMetrics)
+			if pLat < bLat || (pLat == bLat && r.priorityBetter(p, best)) {
+				best = p
+				bestMetrics = pMetrics
+			}
+		default: // SelectPriority
+			if r.priorityBetter(p, best) {
+				best = p
+				bestMetrics = pMetrics
+			}
 		}
 	}
 	return best
+}
+
+// priorityBetter returns true if p should be preferred over best by priority rules.
+func (r *Registry) priorityBetter(p, best *ProviderConfig) bool {
+	if p.IsDefault && !best.IsDefault {
+		return true
+	}
+	if !p.IsDefault && best.IsDefault {
+		return false
+	}
+	return p.Priority < best.Priority
+}
+
+func metricCost(m *ProviderMetrics) float64 {
+	if m == nil {
+		return 1e9 // unknown cost sorts last
+	}
+	return m.CostPerMillion
+}
+
+func metricLatency(m *ProviderMetrics) float64 {
+	if m == nil {
+		return 1e9 // unknown latency sorts last
+	}
+	return m.AvgLatencyMs
 }
 
 // isModelAllowed checks if a model is in the provider's allowed list.

@@ -411,6 +411,59 @@ func TestResolveChain_InferredMultipleProviders(t *testing.T) {
 	}
 }
 
+func TestFindBestProvider_CostStrategy(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "expensive", Type: ProviderOpenAI, Enabled: true, Priority: 1, IsDefault: true},
+		ProviderConfig{Name: "cheap", Type: ProviderOpenAI, Enabled: true, Priority: 2},
+	)
+	r.SetSelectionStrategy(SelectCost)
+	r.UpdateProviderMetrics("expensive", &ProviderMetrics{CostPerMillion: 10.0})
+	r.UpdateProviderMetrics("cheap", &ProviderMetrics{CostPerMillion: 1.0})
+
+	resolved, err := r.Resolve("gpt-4o")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Provider.Name != "cheap" {
+		t.Errorf("expected cheap provider with cost strategy, got %s", resolved.Provider.Name)
+	}
+}
+
+func TestFindBestProvider_LatencyStrategy(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "slow", Type: ProviderOpenAI, Enabled: true, Priority: 1, IsDefault: true},
+		ProviderConfig{Name: "fast", Type: ProviderOpenAI, Enabled: true, Priority: 2},
+	)
+	r.SetSelectionStrategy(SelectLatency)
+	r.UpdateProviderMetrics("slow", &ProviderMetrics{AvgLatencyMs: 500})
+	r.UpdateProviderMetrics("fast", &ProviderMetrics{AvgLatencyMs: 50})
+
+	resolved, err := r.Resolve("gpt-4o")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Provider.Name != "fast" {
+		t.Errorf("expected fast provider with latency strategy, got %s", resolved.Provider.Name)
+	}
+}
+
+func TestFindBestProvider_PriorityStrategy(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "primary", Type: ProviderOpenAI, Enabled: true, Priority: 1, IsDefault: true},
+		ProviderConfig{Name: "secondary", Type: ProviderOpenAI, Enabled: true, Priority: 2},
+	)
+	// Default strategy is priority
+	r.UpdateProviderMetrics("secondary", &ProviderMetrics{CostPerMillion: 0.1}) // cheaper but lower priority
+
+	resolved, err := r.Resolve("gpt-4o")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Provider.Name != "primary" {
+		t.Errorf("expected primary with priority strategy, got %s", resolved.Provider.Name)
+	}
+}
+
 func TestResolveChain_LegacyFallbackBackwardCompat(t *testing.T) {
 	r := newTestRegistry(
 		ProviderConfig{Name: "primary", Type: ProviderOpenAI, Enabled: true},

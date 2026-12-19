@@ -328,5 +328,18 @@ func (g *GatewayDB) createSchema() error {
 	// Add fallbacks column to model_aliases table (Phase 1C migration).
 	g.addColumnIfMissing("model_aliases", "fallbacks", "TEXT DEFAULT '[]'")
 
+	// Create provider_credentials table (Phase 3C migration).
+	g.db.Exec(`CREATE TABLE IF NOT EXISTS provider_credentials (
+		id                 TEXT PRIMARY KEY,
+		provider_name      TEXT NOT NULL,
+		label              TEXT DEFAULT '',
+		api_key_encrypted  TEXT NOT NULL,
+		key_hash           TEXT DEFAULT '',
+		weight             INTEGER DEFAULT 1,
+		enabled            INTEGER DEFAULT 1,
+		created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+		updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+	)`)
+
 	return nil
 }
