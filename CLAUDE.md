@@ -463,7 +463,11 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gatew
 - `GET /admin/v1/models/usage/summary` — aggregated stats (agent/provider filters)
 - `GET /admin/v1/models/usage/trend?period=7d` — daily cost/token totals
 
+**Provider API key handling:** `ProviderConfig.APIKey` uses `json:"-"` to prevent leaking in responses. Create/update handlers use `providerRequest` wrapper struct to decode `api_key` from request bodies, then assign it to the config before saving.
+
 **Config:** `providers` section in YAML with `${ENV_VAR}` expansion. `model_aliases` section. DB-only architecture — YAML seeds on first run, DB is authoritative.
+
+**Planned enhancements (Phase 1):** Per-agent `AllowedModels` glob patterns, `GET /v1/models` discovery endpoint, fallback provider chains with circuit breaker, global default model config. See `~/.claude/plans/glistening-gliding-newt.md`.
 
 ## Rate Limiting
 
