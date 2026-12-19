@@ -1,0 +1,101 @@
+package models
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/controlisai/recall-mcp-gateway/internal/config"
+)
+
+// PricingModelSource returns pricing entries for model discovery.
+type PricingModelSource func() []ModelPricing
+
+// ModelsListDeps holds dependencies for the GET /v1/models handler.
+type ModelsListDeps struct {
+	Registry       *Registry
+	AgentResolver  AgentResolver
+	AgentLookup    AgentLookup
+	PricingModels  PricingModelSource // optional: models from pricing table
+}
+
+// openAIModel is the OpenAI-compatible model object.
+type openAIModel struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+}
+
+// openAIModelList is the OpenAI-compatible list response.
+type openAIModelList struct {
+	Object string        `json:"object"`
+	Data   []openAIModel `json:"data"`
+}
+
+// ModelsListHandler returns an http.Handler for GET /v1/models.
+// Returns available models filtered by the calling agent's AllowedModels.
+func ModelsListHandler(deps ModelsListDeps) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, `{"error":{"message":"method not allowed","type":"invalid_request_error"}}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		// Resolve agent identity
+		agentID, _ := deps.AgentResolver(r)
+
+		// Get all available models from registry (aliases + provider allowed_models)
+		allModels := deps.Registry.ListModels()
+
+		// Source 3: Models from pricing table where a matching provider type is enabled
+		if deps.PricingModels != nil {
+			seen := make(map[string]bool, len(allModels))
+			for _, m := range allModels {
+				seen[m.ID] = true
+			}
+			providers := deps.Registry.Providers()
+			enabledTypes := make(map[ProviderType]string) // type → first enabled provider name
+			for _, p := range providers {
+				if p.Enabled {
+					if _, ok := enabledTypes[p.Type]; !ok {
+						enabledTypes[p.Type] = p.Name
+					}
+				}
+			}
+			for _, pm := range deps.PricingModels() {
+				if seen[pm.Model] {
+					continue
+				}
+				if ownerName, ok := enabledTypes[ProviderType(pm.ProviderType)]; ok {
+					seen[pm.Model] = true
+					allModels = append(allModels, ModelInfo{ID: pm.Model, OwnedBy: ownerName})
+				}
+			}
+		}
+
+		// Filter by agent's allowed models
+		var agent *config.AgentConfig
+		if deps.AgentLookup != nil {
+			agent = deps.AgentLookup(agentID)
+		}
+
+		data := make([]openAIModel, 0, len(allModels))
+		for _, m := range allModels {
+			if agent != nil && !agent.HasModelAccess(m.ID) {
+				continue
+			}
+			data = append(data, openAIModel{
+				ID:      m.ID,
+				Object:  "model",
+				Created: 0,
+				OwnedBy: m.OwnedBy,
+			})
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(openAIModelList{
+			Object: "list",
+			Data:   data,
+		})
+	})
+}

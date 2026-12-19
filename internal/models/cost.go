@@ -57,6 +57,17 @@ func (c *CostCalculator) Calculate(model, providerType string, usage *Usage) flo
 	return inputCost + outputCost + cachedCost
 }
 
+// PricingModels returns all unique model names from the pricing table with their provider types.
+func (c *CostCalculator) PricingModels() []ModelPricing {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]ModelPricing, 0, len(c.pricing))
+	for _, p := range c.pricing {
+		out = append(out, p)
+	}
+	return out
+}
+
 func pricingKey(model, providerType string) string {
 	return model + ":" + providerType
 }

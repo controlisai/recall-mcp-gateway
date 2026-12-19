@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/controlisai/recall-mcp-gateway/internal/config"
 )
 
 // AgentResolver extracts agent identity from an HTTP request.
@@ -63,15 +65,24 @@ type RuleEvaluator interface {
 	EvaluateModel(agentID, model, provider, archetype string) RuleDecision
 }
 
+// AgentLookup returns the agent config for a given agent ID, or nil if not found.
+type AgentLookup func(agentID string) *config.AgentConfig
+
+// DefaultModelResolver returns the global default model, or empty if none configured.
+type DefaultModelResolver func() string
+
 // HandlerDeps holds dependencies for the chat completions handler.
 type HandlerDeps struct {
-	Registry       *Registry
-	CostCalculator *CostCalculator
-	UsageStore     UsageRecorder
-	AgentResolver  AgentResolver
-	OnModelCall    EventCallback    // optional: audit + SSE
-	Scanner        ContentScanner   // optional: PII detection on prompts
-	Rules          RuleEvaluator    // optional: model governance rules
+	Registry            *Registry
+	CostCalculator      *CostCalculator
+	UsageStore          UsageRecorder
+	AgentResolver       AgentResolver
+	AgentLookup         AgentLookup               // optional: per-agent model access control
+	DefaultModelLookup  DefaultModelResolver       // optional: global default model
+	CircuitManager      *ProviderCircuitManager    // optional: provider circuit breakers
+	OnModelCall         EventCallback              // optional: audit + SSE
+	Scanner             ContentScanner             // optional: PII detection on prompts
+	Rules               RuleEvaluator              // optional: model governance rules
 }
 
 // ChatCompletionsHandler returns an http.Handler for POST /v1/chat/completions.
@@ -101,9 +112,22 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			return
 		}
 
-		if req.Model == "" {
-			writeError(w, http.StatusBadRequest, "model is required")
-			return
+		// Default model resolution: agent default → global default → error
+		if req.Model == "" || req.Model == "default" {
+			if deps.AgentLookup != nil {
+				if ac := deps.AgentLookup(agentID); ac != nil && ac.DefaultModel != "" {
+					req.Model = ac.DefaultModel
+				}
+			}
+			if (req.Model == "" || req.Model == "default") && deps.DefaultModelLookup != nil {
+				if dm := deps.DefaultModelLookup(); dm != "" {
+					req.Model = dm
+				}
+			}
+			if req.Model == "" || req.Model == "default" {
+				writeError(w, http.StatusBadRequest, "model is required")
+				return
+			}
 		}
 
 		if len(req.Messages) == 0 {
@@ -111,17 +135,46 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			return
 		}
 
-		// Resolve model → provider
-		resolved, err := deps.Registry.Resolve(req.Model)
-		if err != nil {
-			slog.Warn("model resolution failed", "model", req.Model, "agent", agentID, "error", err)
-			recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "error", err.Error(), identitySource)
-			writeError(w, http.StatusBadRequest, err.Error())
+		// Per-agent model access check
+		if deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil {
+				if !ac.HasModelAccess(req.Model) {
+					slog.Warn("model access denied", "agent", agentID, "model", req.Model)
+					recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "blocked", "model not allowed for agent", identitySource)
+					writeError(w, http.StatusForbidden, "model not allowed for agent")
+					return
+				}
+			}
+		}
+
+		// Resolve model → provider chain (primary + fallbacks)
+		chain := deps.Registry.ResolveChain(req.Model)
+		if len(chain) == 0 {
+			slog.Warn("model resolution failed", "model", req.Model, "agent", agentID)
+			recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "error", "no provider found for model", identitySource)
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("cannot determine provider for model %q", req.Model))
 			return
 		}
 
-		// Update the model in the request to the resolved name
-		req.Model = resolved.Model
+		// Filter chain by circuit breaker state
+		var availableChain []ResolveResult
+		for _, c := range chain {
+			if deps.CircuitManager != nil {
+				cb := deps.CircuitManager.Get(c.Provider.Name)
+				if !cb.AllowRequest() {
+					slog.Debug("provider circuit open, skipping", "provider", c.Provider.Name, "model", c.Model)
+					continue
+				}
+			}
+			availableChain = append(availableChain, c)
+		}
+		if len(availableChain) == 0 {
+			// All providers have open circuits — allow probe on first
+			availableChain = chain[:1]
+		}
+
+		// Use first available provider for rule evaluation
+		resolved := &availableChain[0]
 
 		// Evaluate model governance rules
 		if deps.Rules != nil {
@@ -138,7 +191,6 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				writeError(w, http.StatusTooManyRequests, decision.Reason)
 				return
 			}
-			// "allow" or no matching rule — continue
 		}
 
 		// PII detection on prompt messages
@@ -152,36 +204,72 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
-		// Streaming path
+		// Streaming path — uses first available provider (no fallback retry for streams)
 		if req.Stream {
+			req.Model = resolved.Model
 			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals)
 			return
 		}
 
-		// Non-streaming: call the provider
-		resp, err := resolved.Adapter.Complete(r.Context(), &req)
+		// Non-streaming: try chain with fallback on retryable errors
+		var resp *ChatCompletionResponse
+		var lastErr error
+		var usedProvider *ResolveResult
+		for i, candidate := range availableChain {
+			req.Model = candidate.Model
+			resp, lastErr = candidate.Adapter.Complete(r.Context(), &req)
+			if lastErr == nil {
+				usedProvider = &availableChain[i]
+				// Record circuit success
+				if deps.CircuitManager != nil {
+					deps.CircuitManager.Get(candidate.Provider.Name).RecordSuccess()
+				}
+				break
+			}
+
+			// Record circuit failure
+			if deps.CircuitManager != nil {
+				deps.CircuitManager.Get(candidate.Provider.Name).RecordFailure()
+			}
+
+			// Check if retryable — if not, don't try fallbacks
+			pe, isPE := lastErr.(*ProviderError)
+			if !isPE || !pe.IsRetryable() {
+				usedProvider = &availableChain[i]
+				break
+			}
+
+			// Log fallback attempt
+			if i < len(availableChain)-1 {
+				slog.Warn("provider failed, trying fallback",
+					"provider", candidate.Provider.Name, "model", candidate.Model,
+					"error", lastErr, "next_provider", availableChain[i+1].Provider.Name)
+			}
+		}
+		if usedProvider == nil {
+			usedProvider = &availableChain[len(availableChain)-1]
+		}
+		resolved = usedProvider
 		latencyMs := int(time.Since(start).Milliseconds())
 
-		if err != nil {
+		if lastErr != nil {
 			slog.Error("provider call failed",
 				"provider", resolved.Provider.Name,
 				"model", resolved.Model,
 				"agent", agentID,
-				"error", err,
+				"error", lastErr,
 				"latency_ms", latencyMs)
 
-			status := "error"
 			httpStatus := http.StatusBadGateway
-			if pe, ok := err.(*ProviderError); ok {
+			if pe, ok := lastErr.(*ProviderError); ok {
 				httpStatus = pe.StatusCode
 			}
 
 			recordFailedModelCall(deps, requestID, agentID, resolved.Model,
-				resolved.RequestedModel, resolved.Provider.Name, start, status, err.Error(), identitySource)
+				resolved.RequestedModel, resolved.Provider.Name, start, "error", lastErr.Error(), identitySource)
 
-			// Sanitize: don't expose raw provider error body to client
 			clientMsg := "model provider returned an error"
-			if pe, ok := err.(*ProviderError); ok {
+			if pe, ok := lastErr.(*ProviderError); ok {
 				clientMsg = fmt.Sprintf("model provider returned HTTP %d", pe.StatusCode)
 			}
 			writeError(w, httpStatus, clientMsg)

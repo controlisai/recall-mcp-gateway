@@ -467,7 +467,15 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gatew
 
 **Config:** `providers` section in YAML with `${ENV_VAR}` expansion. `model_aliases` section. DB-only architecture — YAML seeds on first run, DB is authoritative.
 
-**Planned enhancements (Phase 1):** Per-agent `AllowedModels` glob patterns, `GET /v1/models` discovery endpoint, fallback provider chains with circuit breaker, global default model config. See `~/.claude/plans/glistening-gliding-newt.md`.
+**Per-agent model access control:** `AgentConfig` has `AllowedModels` (glob patterns), `ModelAccessRestricted` (explicit restriction flag), `DefaultModel` (fallback when request omits model). `HasModelAccess()` method with case-insensitive glob matching. Enforced in `handler.go` before model resolution — 403 if denied. Fields auto-persist via JSON `data` column.
+
+**Model discovery:** `GET /v1/models` returns OpenAI-compatible model list. Sources: enabled aliases + provider `allowed_models`. Filtered by calling agent's `AllowedModels` patterns. Handler in `internal/models/models_list.go`.
+
+**Global model config:** `model_config` key-value table. `GET/PUT /admin/v1/models/config`. Supports `default_model` key — used when agent request has no model and agent has no `DefaultModel`. Handler resolution: agent default → global default → error.
+
+**Fallback provider chain:** `ModelAlias.Fallbacks` ordered list of `FallbackEntry{Provider, Model}`. Backward compat with legacy `fallback_provider`/`fallback_model`. `Registry.ResolveChain()` returns ordered list of candidates. Handler iterates chain, retrying on `IsRetryable()` errors (5xx, 429). Streaming uses first available provider only (no mid-stream retry).
+
+**Provider circuit breaker:** `ProviderCircuitManager` in `internal/models/circuit.go`. Per-provider, 3 consecutive failures → open, 30s probe. `AllowRequest()` filters chain before provider call. Circuit states exposed in `GET /admin/v1/providers` response (`circuit_states` field). Dashboard shows circuit state indicator on provider Operations tab.
 
 ## Rate Limiting
 

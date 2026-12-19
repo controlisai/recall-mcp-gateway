@@ -314,5 +314,15 @@ func (g *GatewayDB) createSchemaPG() error {
 	// Add rule_type column to rules table if missing (Phase B migration).
 	g.addColumnIfMissing("rules", "rule_type", "TEXT DEFAULT 'mcp'")
 
+	// Create model_config key-value table (Phase 1D migration).
+	g.db.Exec(`CREATE TABLE IF NOT EXISTS model_config (
+		key        TEXT PRIMARY KEY,
+		value      TEXT NOT NULL,
+		updated_at TEXT NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT
+	)`)
+
+	// Add fallbacks column to model_aliases table (Phase 1C migration).
+	g.addColumnIfMissing("model_aliases", "fallbacks", "TEXT DEFAULT '[]'")
+
 	return nil
 }

@@ -1015,6 +1015,7 @@ func main() {
 
 		// Model rule evaluator — bridges rules.Engine to models.RuleEvaluator
 		modelRuleEval := modelRuleEvaluator{engine: ruleEngine}
+		providerCircuits := models.NewProviderCircuitManager()
 
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
 			Registry:       modelRegistry,
@@ -1022,12 +1023,25 @@ func main() {
 			UsageStore:     gwDB,
 			Scanner:        promptScanner,
 			Rules:          &modelRuleEval,
+			CircuitManager: providerCircuits,
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {
 					return "anonymous", "anonymous"
 				}
 				return res.AgentID, res.Source
+			},
+			AgentLookup: func(agentID string) *config.AgentConfig {
+				for _, a := range agentHandlers.Agents() {
+					if a.ID == agentID {
+						return &a
+					}
+				}
+				return nil
+			},
+			DefaultModelLookup: func() string {
+				v, _ := gwDB.GetModelConfig("default_model")
+				return v
 			},
 			OnModelCall: func(event models.ModelCallEvent) {
 				// Pack token data into arguments so FeedRow can display it
@@ -1066,16 +1080,40 @@ func main() {
 		})
 
 		mux.Handle("/v1/chat/completions", modelHandler)
-		slog.Info("model proxy endpoint registered", "path", "/v1/chat/completions")
+
+		// GET /v1/models — OpenAI-compatible model listing, filtered by agent access
+		modelsListHandler := models.ModelsListHandler(models.ModelsListDeps{
+			Registry:      modelRegistry,
+			PricingModels: costCalc.PricingModels,
+			AgentResolver: func(r *http.Request) (string, string) {
+				res := auth.AuthenticateWithClaims(r)
+				if !res.OK {
+					return "anonymous", "anonymous"
+				}
+				return res.AgentID, res.Source
+			},
+			AgentLookup: func(agentID string) *config.AgentConfig {
+				for _, a := range agentHandlers.Agents() {
+					if a.ID == agentID {
+						return &a
+					}
+				}
+				return nil
+			},
+		})
+		mux.Handle("/v1/models", modelsListHandler)
+		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models"})
 
 		// Admin API for providers/usage/pricing
 		admin.NewProviderHandlers(admin.ProviderHandlerDeps{
-			Store:    gwDB,
-			Registry: modelRegistry,
-			Cost:     costCalc,
-			Usage:    gwDB,
-			Pricing:  gwDB,
-			Aliases:  gwDB,
+			Store:          gwDB,
+			Registry:       modelRegistry,
+			Cost:           costCalc,
+			Usage:          gwDB,
+			Pricing:        gwDB,
+			Aliases:        gwDB,
+			ModelConfig:    gwDB,
+			CircuitManager: providerCircuits,
 		}).RegisterRoutes(mux)
 	}
 

@@ -279,3 +279,178 @@ func (r *Registry) checkModelAllowed(cfg *ProviderConfig, model string) error {
 	return nil
 }
 
+// ModelInfo describes a model available through the gateway.
+type ModelInfo struct {
+	ID      string `json:"id"`
+	OwnedBy string `json:"owned_by"`
+}
+
+// ListModels returns all models available through enabled providers and aliases.
+// Deduplicated by model ID.
+func (r *Registry) ListModels() []ModelInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	seen := make(map[string]bool)
+	var models []ModelInfo
+
+	// 1. Enabled aliases
+	for _, a := range r.aliases {
+		if a.Enabled && !seen[a.Alias] {
+			seen[a.Alias] = true
+			models = append(models, ModelInfo{ID: a.Alias, OwnedBy: a.Provider})
+		}
+	}
+
+	// 2. Provider allowed_models entries
+	for _, p := range r.providers {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.AllowedModels {
+			if !seen[m] {
+				seen[m] = true
+				models = append(models, ModelInfo{ID: m, OwnedBy: p.Name})
+			}
+		}
+	}
+
+	return models
+}
+
+// ResolveChain returns an ordered list of (provider, model, adapter) candidates
+// for a given model name. Used by the handler for fallback retries.
+// Order: alias primary → alias Fallbacks → alias legacy fallback → (or) inferred providers.
+func (r *Registry) ResolveChain(modelName string) []ResolveResult {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	requestedModel := modelName
+
+	// Check aliases first
+	for _, a := range r.aliases {
+		if a.Alias != modelName || !a.Enabled {
+			continue
+		}
+
+		var chain []ResolveResult
+
+		// Primary
+		if adapter, ok := r.adapters[a.Provider]; ok {
+			if cfg := r.findProvider(a.Provider); cfg != nil {
+				chain = append(chain, ResolveResult{
+					Adapter: adapter, Provider: *cfg,
+					Model: a.Model, RequestedModel: requestedModel,
+				})
+			}
+		}
+
+		// Ordered fallbacks (new field)
+		for _, fb := range a.Fallbacks {
+			if adapter, ok := r.adapters[fb.Provider]; ok {
+				if cfg := r.findProvider(fb.Provider); cfg != nil {
+					model := fb.Model
+					if model == "" {
+						model = a.Model
+					}
+					chain = append(chain, ResolveResult{
+						Adapter: adapter, Provider: *cfg,
+						Model: model, RequestedModel: requestedModel,
+					})
+				}
+			}
+		}
+
+		// Legacy single fallback (backward compat)
+		if a.FallbackProvider != "" {
+			// Skip if already in chain via Fallbacks
+			alreadyInChain := false
+			for _, c := range chain {
+				if c.Provider.Name == a.FallbackProvider {
+					alreadyInChain = true
+					break
+				}
+			}
+			if !alreadyInChain {
+				if adapter, ok := r.adapters[a.FallbackProvider]; ok {
+					if cfg := r.findProvider(a.FallbackProvider); cfg != nil {
+						model := a.FallbackModel
+						if model == "" {
+							model = a.Model
+						}
+						chain = append(chain, ResolveResult{
+							Adapter: adapter, Provider: *cfg,
+							Model: model, RequestedModel: requestedModel,
+						})
+					}
+				}
+			}
+		}
+
+		if len(chain) > 0 {
+			return chain
+		}
+	}
+
+	// Not an alias — try explicit provider prefix
+	if idx := strings.Index(modelName, "/"); idx > 0 {
+		providerName := modelName[:idx]
+		model := modelName[idx+1:]
+		if adapter, ok := r.adapters[providerName]; ok {
+			if cfg := r.findProvider(providerName); cfg != nil {
+				if r.isModelAllowed(cfg, model) {
+					return []ResolveResult{{
+						Adapter: adapter, Provider: *cfg,
+						Model: model, RequestedModel: requestedModel,
+					}}
+				}
+			}
+		}
+		return nil
+	}
+
+	// Infer provider type — return all matching providers as chain
+	providerType := InferProviderType(modelName)
+	if providerType == "" {
+		return nil
+	}
+
+	var chain []ResolveResult
+	// Collect all enabled providers of this type, sorted by priority
+	type scored struct {
+		cfg     ProviderConfig
+		adapter Adapter
+	}
+	var candidates []scored
+	for i := range r.providers {
+		p := &r.providers[i]
+		if p.Type != providerType || !p.Enabled || !r.isModelAllowed(p, modelName) {
+			continue
+		}
+		if adapter, ok := r.adapters[p.Name]; ok {
+			candidates = append(candidates, scored{cfg: *p, adapter: adapter})
+		}
+	}
+	// Sort: is_default first, then lower priority
+	for i := 0; i < len(candidates); i++ {
+		for j := i + 1; j < len(candidates); j++ {
+			swap := false
+			if candidates[j].cfg.IsDefault && !candidates[i].cfg.IsDefault {
+				swap = true
+			} else if candidates[i].cfg.IsDefault == candidates[j].cfg.IsDefault && candidates[j].cfg.Priority < candidates[i].cfg.Priority {
+				swap = true
+			}
+			if swap {
+				candidates[i], candidates[j] = candidates[j], candidates[i]
+			}
+		}
+	}
+	for _, c := range candidates {
+		chain = append(chain, ResolveResult{
+			Adapter: c.adapter, Provider: c.cfg,
+			Model: modelName, RequestedModel: requestedModel,
+		})
+	}
+	return chain
+}
+

@@ -59,6 +59,9 @@ export interface AgentConfig {
   orgId?: string
   authRiskAccepted?: boolean
   authMethod?: string // "token", "jwt", "" (unset)
+  allowedModels?: string[]
+  modelAccessRestricted?: boolean
+  defaultModel?: string
 }
 
 export interface ServerConfig {
@@ -162,7 +165,18 @@ export interface ProviderConfig {
 }
 
 export function fetchProviders() {
-  return apiFetch<{ providers: ProviderConfig[] }>('/admin/v1/providers')
+  return apiFetch<{ providers: ProviderConfig[]; circuit_states?: Record<string, string> }>('/admin/v1/providers')
+}
+
+export interface ModelEntry {
+  id: string
+  object: string
+  created: number
+  owned_by: string
+}
+
+export function fetchModels() {
+  return apiFetch<{ object: string; data: ModelEntry[] }>('/v1/models')
 }
 
 export function addProvider(cfg: Partial<ProviderConfig> & { api_key?: string }) {
@@ -195,12 +209,18 @@ export function testProvider(name: string) {
 
 // --- Model Aliases ---
 
+export interface FallbackEntry {
+  provider: string
+  model: string
+}
+
 export interface ModelAlias {
   alias: string
   provider: string
   model: string
   fallback_provider?: string
   fallback_model?: string
+  fallbacks?: FallbackEntry[]
   enabled: boolean
   updated_at?: string
 }
@@ -228,6 +248,19 @@ export function deleteAlias(name: string) {
     `/admin/v1/models/aliases/${encodeURIComponent(name)}`,
     { method: 'DELETE' },
   )
+}
+
+// --- Model Config ---
+
+export function fetchModelConfig() {
+  return apiFetch<Record<string, string>>('/admin/v1/models/config')
+}
+
+export function updateModelConfig(config: Record<string, string>) {
+  return apiFetch<{ status: string }>('/admin/v1/models/config', {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  })
 }
 
 // --- Model Pricing ---
@@ -543,7 +576,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[] }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

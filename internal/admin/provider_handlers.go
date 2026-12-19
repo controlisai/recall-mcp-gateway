@@ -22,14 +22,22 @@ type providerRequest struct {
 	APIKeyField string `json:"api_key"`
 }
 
+// ModelConfigStore manages global model proxy configuration.
+type ModelConfigStore interface {
+	LoadModelConfig() (map[string]string, error)
+	SetModelConfig(key, value string) error
+}
+
 // ProviderHandlerDeps holds dependencies for provider admin handlers.
 type ProviderHandlerDeps struct {
-	Store    models.ProviderStore
-	Registry *models.Registry
-	Cost     *models.CostCalculator
-	Usage    UsageStore
-	Pricing  models.PricingStore
-	Aliases  AliasStore
+	Store          models.ProviderStore
+	Registry       *models.Registry
+	Cost           *models.CostCalculator
+	Usage          UsageStore
+	Pricing        models.PricingStore
+	Aliases        AliasStore
+	ModelConfig    ModelConfigStore             // optional: global model config
+	CircuitManager *models.ProviderCircuitManager // optional: provider circuit breakers
 }
 
 // AliasStore manages model aliases in the database.
@@ -67,6 +75,7 @@ func (h *ProviderHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/models/usage", h.handleUsage)
 	mux.HandleFunc("/admin/v1/models/usage/summary", h.handleUsageSummary)
 	mux.HandleFunc("/admin/v1/models/usage/trend", h.handleUsageTrend)
+	mux.HandleFunc("/admin/v1/models/config", h.handleModelConfig)
 }
 
 func (h *ProviderHandlers) handleProviders(w http.ResponseWriter, r *http.Request) {
@@ -91,9 +100,13 @@ func (h *ProviderHandlers) listProviders(w http.ResponseWriter, _ *http.Request)
 			providers[i].CredentialHash = "configured"
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"providers": providers,
-	})
+	}
+	if h.deps.CircuitManager != nil {
+		resp["circuit_states"] = h.deps.CircuitManager.States()
+	}
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *ProviderHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
@@ -467,4 +480,46 @@ func (h *ProviderHandlers) reloadProviders() {
 		return
 	}
 	h.deps.Registry.LoadProviders(providers)
+}
+
+// handleModelConfig handles GET/PUT /admin/v1/models/config.
+func (h *ProviderHandlers) handleModelConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if h.deps.ModelConfig == nil {
+		w.WriteHeader(http.StatusNotImplemented)
+		json.NewEncoder(w).Encode(map[string]string{"error": "model config not available"})
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		cfg, err := h.deps.ModelConfig.LoadModelConfig()
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "failed to load config"})
+			return
+		}
+		json.NewEncoder(w).Encode(cfg)
+
+	case http.MethodPut:
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON"})
+			return
+		}
+		for k, v := range body {
+			if err := h.deps.ModelConfig.SetModelConfig(k, v); err != nil {
+				slog.Error("failed to set model config", "key", k, "error", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				json.NewEncoder(w).Encode(map[string]string{"error": "failed to save config"})
+				return
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
 }

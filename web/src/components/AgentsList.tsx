@@ -434,6 +434,14 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
 
   const isUnrestricted = !agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)
 
+  // Model access state
+  const [editingModels, setEditingModels] = useState(false)
+  const [modelPatterns, setModelPatterns] = useState<string[]>(agent.allowedModels || [])
+  const [newModelPattern, setNewModelPattern] = useState('')
+  const [editDefaultModel, setEditDefaultModel] = useState(agent.defaultModel || '')
+  const [modelSaving, setModelSaving] = useState(false)
+  const isModelUnrestricted = !agent.modelAccessRestricted && (!agent.allowedModels || agent.allowedModels.length === 0)
+
   const effectivePerms = useMemo(() => {
     const result: { server: string; tools: { tool: ToolProfile; status: { color: string; icon: string; label: string } }[] }[] = []
     for (const serverName of accessibleServers) {
@@ -590,6 +598,101 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             )
           })}
         </div>
+      </div>
+
+      {/* Model Access */}
+      <div className="mb-5">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Model Access</span>
+            {isModelUnrestricted && <span className="text-[11px] font-semibold text-success">(ALL)</span>}
+          </div>
+          {!editingModels && (
+            <button onClick={() => { setEditingModels(true); setModelPatterns(agent.allowedModels || []); setEditDefaultModel(agent.defaultModel || '') }}
+              className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit model access">
+              <Pencil size={12} />
+            </button>
+          )}
+        </div>
+        {editingModels ? (
+          <div className="space-y-3">
+            <div>
+              <Label className="text-[10px] text-muted-foreground">Allowed Models (glob patterns)</Label>
+              <div className="flex flex-wrap gap-1.5 mt-1 mb-2">
+                {modelPatterns.map((p, i) => (
+                  <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">
+                    {p}
+                    <button onClick={() => setModelPatterns(modelPatterns.filter((_, j) => j !== i))}
+                      className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
+                  </span>
+                ))}
+                {modelPatterns.length === 0 && <span className="text-xs text-muted-foreground italic">No restrictions — all models accessible</span>}
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={newModelPattern}
+                  onChange={e => setNewModelPattern(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && newModelPattern.trim()) {
+                      setModelPatterns([...modelPatterns, newModelPattern.trim()])
+                      setNewModelPattern('')
+                    }
+                  }}
+                  placeholder="e.g. claude-*, gpt-4o"
+                  className="h-7 text-xs font-mono flex-1"
+                />
+                <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" disabled={!newModelPattern.trim()}
+                  onClick={() => { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') }}>
+                  Add
+                </Button>
+              </div>
+            </div>
+            <div>
+              <Label className="text-[10px] text-muted-foreground">Default Model</Label>
+              <Input
+                value={editDefaultModel}
+                onChange={e => setEditDefaultModel(e.target.value)}
+                placeholder="e.g. claude-haiku-4-5-20251001"
+                className="h-7 text-xs font-mono mt-1"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={modelSaving} onClick={async () => {
+                setModelSaving(true)
+                try {
+                  await updateAgent(agent.id, {
+                    allowedModels: modelPatterns,
+                    modelAccessRestricted: modelPatterns.length > 0,
+                    defaultModel: editDefaultModel || undefined,
+                  })
+                  onUpdate()
+                  setEditingModels(false)
+                } catch { /* ignore */ }
+                setModelSaving(false)
+              }}>
+                {modelSaving ? '...' : 'Save'}
+              </Button>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditingModels(false)}>Cancel</Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {(agent.allowedModels && agent.allowedModels.length > 0) ? (
+              <div className="flex flex-wrap gap-1.5">
+                {agent.allowedModels.map((p, i) => (
+                  <span key={i} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{p}</span>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-muted-foreground">All models accessible</span>
+            )}
+            {agent.defaultModel && (
+              <div className="text-xs text-muted-foreground">
+                Default: <span className="font-mono text-foreground">{agent.defaultModel}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Effective Permissions */}

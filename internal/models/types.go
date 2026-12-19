@@ -177,15 +177,22 @@ type ProviderUsageSummary struct {
 	CostUSD      float64 `json:"cost_usd"`
 }
 
+// FallbackEntry defines a fallback provider and model for an alias.
+type FallbackEntry struct {
+	Provider string `json:"provider" yaml:"provider"`
+	Model    string `json:"model" yaml:"model"`
+}
+
 // ModelAlias maps a virtual model name to a specific provider and model.
 type ModelAlias struct {
-	Alias            string    `json:"alias" yaml:"alias"`
-	Provider         string    `json:"provider" yaml:"provider"`
-	Model            string    `json:"model" yaml:"model"`
-	FallbackProvider string    `json:"fallback_provider,omitempty" yaml:"fallback_provider"`
-	FallbackModel    string    `json:"fallback_model,omitempty" yaml:"fallback_model"`
-	Enabled          bool      `json:"enabled" yaml:"enabled"`
-	UpdatedAt        time.Time `json:"updated_at" yaml:"-"`
+	Alias            string          `json:"alias" yaml:"alias"`
+	Provider         string          `json:"provider" yaml:"provider"`
+	Model            string          `json:"model" yaml:"model"`
+	FallbackProvider string          `json:"fallback_provider,omitempty" yaml:"fallback_provider"`
+	FallbackModel    string          `json:"fallback_model,omitempty" yaml:"fallback_model"`
+	Fallbacks        []FallbackEntry `json:"fallbacks,omitempty" yaml:"fallbacks"`
+	Enabled          bool            `json:"enabled" yaml:"enabled"`
+	UpdatedAt        time.Time       `json:"updated_at" yaml:"-"`
 }
 
 // UsageFilter holds optional filters for usage summary queries.

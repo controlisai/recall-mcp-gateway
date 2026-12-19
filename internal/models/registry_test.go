@@ -318,3 +318,120 @@ func TestProviders_ReturnsCopy(t *testing.T) {
 		t.Error("Providers() returned reference, not copy")
 	}
 }
+
+func TestListModels(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai-prod", Type: ProviderOpenAI, Enabled: true, AllowedModels: []string{"gpt-4o", "gpt-4o-mini"}},
+		ProviderConfig{Name: "anthropic-prod", Type: ProviderAnthropic, Enabled: true, AllowedModels: []string{"claude-3-haiku"}},
+		ProviderConfig{Name: "disabled", Type: ProviderOllama, Enabled: false, AllowedModels: []string{"llama3"}},
+	)
+	r.LoadAliases([]ModelAlias{
+		{Alias: "fast", Provider: "openai-prod", Model: "gpt-4o-mini", Enabled: true},
+		{Alias: "disabled-alias", Provider: "openai-prod", Model: "gpt-4o", Enabled: false},
+	})
+
+	models := r.ListModels()
+
+	// Should have: fast (alias) + gpt-4o, gpt-4o-mini (openai) + claude-3-haiku (anthropic) = 4
+	// gpt-4o-mini appears in both alias and provider, but alias uses "fast" as ID
+	ids := make(map[string]bool)
+	for _, m := range models {
+		ids[m.ID] = true
+	}
+
+	if !ids["fast"] {
+		t.Error("missing alias 'fast'")
+	}
+	if !ids["gpt-4o"] {
+		t.Error("missing 'gpt-4o'")
+	}
+	if !ids["gpt-4o-mini"] {
+		t.Error("missing 'gpt-4o-mini'")
+	}
+	if !ids["claude-3-haiku"] {
+		t.Error("missing 'claude-3-haiku'")
+	}
+	if ids["llama3"] {
+		t.Error("disabled provider models should not appear")
+	}
+	if ids["disabled-alias"] {
+		t.Error("disabled aliases should not appear")
+	}
+}
+
+func TestResolveChain_AliasWithFallbacks(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "primary", Type: ProviderOpenAI, Enabled: true, IsDefault: true},
+		ProviderConfig{Name: "fallback1", Type: ProviderAnthropic, Enabled: true},
+		ProviderConfig{Name: "fallback2", Type: ProviderOllama, Enabled: true},
+	)
+	r.LoadAliases([]ModelAlias{
+		{
+			Alias:    "smart",
+			Provider: "primary",
+			Model:    "gpt-4o",
+			Fallbacks: []FallbackEntry{
+				{Provider: "fallback1", Model: "claude-3-haiku"},
+				{Provider: "fallback2", Model: "llama3"},
+			},
+			Enabled: true,
+		},
+	})
+
+	chain := r.ResolveChain("smart")
+	if len(chain) != 3 {
+		t.Fatalf("chain length = %d, want 3", len(chain))
+	}
+	if chain[0].Provider.Name != "primary" || chain[0].Model != "gpt-4o" {
+		t.Errorf("chain[0] = %s/%s, want primary/gpt-4o", chain[0].Provider.Name, chain[0].Model)
+	}
+	if chain[1].Provider.Name != "fallback1" || chain[1].Model != "claude-3-haiku" {
+		t.Errorf("chain[1] = %s/%s, want fallback1/claude-3-haiku", chain[1].Provider.Name, chain[1].Model)
+	}
+	if chain[2].Provider.Name != "fallback2" || chain[2].Model != "llama3" {
+		t.Errorf("chain[2] = %s/%s, want fallback2/llama3", chain[2].Provider.Name, chain[2].Model)
+	}
+}
+
+func TestResolveChain_InferredMultipleProviders(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai-primary", Type: ProviderOpenAI, Enabled: true, Priority: 1, IsDefault: true},
+		ProviderConfig{Name: "openai-backup", Type: ProviderOpenAI, Enabled: true, Priority: 2},
+	)
+
+	chain := r.ResolveChain("gpt-4o")
+	if len(chain) != 2 {
+		t.Fatalf("chain length = %d, want 2", len(chain))
+	}
+	if chain[0].Provider.Name != "openai-primary" {
+		t.Errorf("chain[0] = %s, want openai-primary", chain[0].Provider.Name)
+	}
+	if chain[1].Provider.Name != "openai-backup" {
+		t.Errorf("chain[1] = %s, want openai-backup", chain[1].Provider.Name)
+	}
+}
+
+func TestResolveChain_LegacyFallbackBackwardCompat(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "primary", Type: ProviderOpenAI, Enabled: true},
+		ProviderConfig{Name: "legacy-fb", Type: ProviderAnthropic, Enabled: true},
+	)
+	r.LoadAliases([]ModelAlias{
+		{
+			Alias:            "fast",
+			Provider:         "primary",
+			Model:            "gpt-4o-mini",
+			FallbackProvider: "legacy-fb",
+			FallbackModel:    "claude-3-haiku",
+			Enabled:          true,
+		},
+	})
+
+	chain := r.ResolveChain("fast")
+	if len(chain) != 2 {
+		t.Fatalf("chain length = %d, want 2", len(chain))
+	}
+	if chain[1].Provider.Name != "legacy-fb" {
+		t.Errorf("chain[1] = %s, want legacy-fb", chain[1].Provider.Name)
+	}
+}

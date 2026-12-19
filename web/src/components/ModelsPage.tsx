@@ -28,6 +28,7 @@ import {
   fetchModelUsageSummary,
   type ProviderConfig,
   type ModelAlias,
+  type FallbackEntry,
   type ModelPricing,
   type ModelUsageSummary,
 } from '@/lib/api'
@@ -64,6 +65,7 @@ export function ModelsPage() {
   const [aliases, setAliases] = useState<ModelAlias[]>([])
   const [pricing, setPricing] = useState<ModelPricing[]>([])
   const [summary, setSummary] = useState<ModelUsageSummary | null>(null)
+  const [circuitStates, setCircuitStates] = useState<Record<string, string>>({})
   const [topTab, setTopTab] = useState<TopTab>('providers')
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null)
   const [showAddProvider, setShowAddProvider] = useState(false)
@@ -74,6 +76,7 @@ export function ModelsPage() {
     try {
       const res = await fetchProviders()
       setProviders(res.providers || [])
+      setCircuitStates(res.circuit_states || {})
     } catch { /* ignore */ }
   }, [])
 
@@ -181,6 +184,7 @@ export function ModelsPage() {
           onUpdate={async () => { await loadProviders(); await loadSummary() }}
           error={error}
           setError={setError}
+          circuitStates={circuitStates}
         />
       )}
 
@@ -218,7 +222,7 @@ export function ModelsPage() {
    Providers Tab — master-detail
    ═══════════════════════════════════════════════════════════════ */
 
-function ProvidersTab({ providers, aliases, summary, selectedProvider, selected, onSelect, onDelete, onUpdate, error, setError }: {
+function ProvidersTab({ providers, aliases, summary, selectedProvider, selected, onSelect, onDelete, onUpdate, error, setError, circuitStates }: {
   providers: ProviderConfig[]
   aliases: ModelAlias[]
   summary: ModelUsageSummary | null
@@ -229,6 +233,7 @@ function ProvidersTab({ providers, aliases, summary, selectedProvider, selected,
   onUpdate: () => Promise<void>
   error: string | null
   setError: (e: string | null) => void
+  circuitStates: Record<string, string>
 }) {
   if (providers.length === 0) {
     return (
@@ -293,6 +298,7 @@ function ProvidersTab({ providers, aliases, summary, selectedProvider, selected,
             onUpdate={onUpdate}
             error={error}
             setError={setError}
+            circuitState={circuitStates[selected.name]}
           />
         ) : (
           <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
@@ -309,12 +315,13 @@ function ProvidersTab({ providers, aliases, summary, selectedProvider, selected,
    Provider Detail Panel
    ═══════════════════════════════════════════════════════════════ */
 
-function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError }: {
+function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError, circuitState }: {
   provider: ProviderConfig
   aliases: ModelAlias[]
   onDelete: () => void
   onUpdate: () => Promise<void>
   error: string | null
+  circuitState?: string
   setError: (e: string | null) => void
 }) {
   const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
@@ -526,7 +533,7 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
 
       {/* Operations tab */}
       {detailTab === 'operations' && (
-        <ProviderOperations provider={provider} />
+        <ProviderOperations provider={provider} circuitState={circuitState} />
       )}
     </div>
   )
@@ -546,8 +553,9 @@ function ConfigRow({ label, value }: { label: string; value: React.ReactNode }) 
    Provider Operations (right panel, Operations tab)
    ═══════════════════════════════════════════════════════════════ */
 
-function ProviderOperations({ provider }: {
+function ProviderOperations({ provider, circuitState }: {
   provider: ProviderConfig
+  circuitState?: string
 }) {
   const [providerSummary, setProviderSummary] = useState<ModelUsageSummary | null>(null)
 
@@ -600,6 +608,29 @@ function ProviderOperations({ provider }: {
           </div>
         </div>
       </div>
+
+      {/* Circuit State */}
+      {circuitState && (
+        <div>
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+            Circuit Breaker
+          </div>
+          <div className="rounded-lg border border-border p-3">
+            <div className="flex items-center gap-2">
+              <span className={cn(
+                "w-2 h-2 rounded-full",
+                circuitState === 'closed' ? 'bg-green-500' :
+                circuitState === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
+              )} />
+              <span className="text-sm font-medium">
+                {circuitState === 'closed' ? 'Healthy' :
+                 circuitState === 'half_open' ? 'Probing' : 'Open (tripped)'}
+              </span>
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 ml-auto font-mono">{circuitState}</Badge>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Top Agents */}
       {topAgents.length > 0 && (
@@ -830,15 +861,18 @@ function AliasesTab({ aliases, providers, onUpdate }: {
           </div>
         ) : (
           <>
-            <TableHeader columns={['Alias', 'Provider', 'Model', 'Fallback', 'Status', '']} template="15% 18% 22% 25% 60px 80px" />
-            {aliases.map(a => (
+            <TableHeader columns={['Alias', 'Provider', 'Model', 'Fallbacks', 'Status', '']} template="15% 18% 22% 25% 60px 80px" />
+            {aliases.map(a => {
+              const fbCount = (a.fallbacks?.length || 0) + (a.fallback_provider && !a.fallbacks?.length ? 1 : 0)
+              const fbLabel = fbCount === 0 ? '—'
+                : fbCount === 1 ? (a.fallbacks?.[0] ? `${a.fallbacks[0].provider}/${a.fallbacks[0].model}` : `${a.fallback_provider}/${a.fallback_model}`)
+                : `${fbCount} providers`
+              return (
               <TableRow key={a.alias} template="15% 18% 22% 25% 60px 80px">
                 <CellPrimary>{a.alias}</CellPrimary>
                 <CellSecondary>{a.provider}</CellSecondary>
                 <CellSecondary>{a.model}</CellSecondary>
-                <CellSecondary>
-                  {a.fallback_provider ? `${a.fallback_provider}/${a.fallback_model}` : '—'}
-                </CellSecondary>
+                <CellSecondary>{fbLabel}</CellSecondary>
                 <span>
                   {a.enabled
                     ? <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4 bg-green-500/10 text-green-600 border-0">on</Badge>
@@ -854,7 +888,8 @@ function AliasesTab({ aliases, providers, onUpdate }: {
                   </TableAction>
                 </div>
               </TableRow>
-            ))}
+              )
+            })}
           </>
         )}
 
@@ -885,6 +920,7 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
   const [form, setForm] = useState({
     alias: '', provider: '', model: '',
     fallback_provider: '', fallback_model: '',
+    fallbacks: [] as FallbackEntry[],
     enabled: true,
   })
   const [loading, setLoading] = useState(false)
@@ -898,10 +934,11 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
         model: alias.model,
         fallback_provider: alias.fallback_provider || '',
         fallback_model: alias.fallback_model || '',
+        fallbacks: alias.fallbacks || [],
         enabled: alias.enabled,
       })
     } else {
-      setForm({ alias: '', provider: providers[0]?.name || '', model: '', fallback_provider: '', fallback_model: '', enabled: true })
+      setForm({ alias: '', provider: providers[0]?.name || '', model: '', fallback_provider: '', fallback_model: '', fallbacks: [], enabled: true })
     }
     setError(null)
   }, [alias, providers, open])
@@ -920,6 +957,7 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
         model: form.model.trim(),
         fallback_provider: form.fallback_provider || undefined,
         fallback_model: form.fallback_model || undefined,
+        fallbacks: form.fallbacks.length > 0 ? form.fallbacks : undefined,
         enabled: form.enabled,
       }
       if (isEdit) {
@@ -969,25 +1007,45 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
                 onChange={e => setForm(f => ({ ...f, model: e.target.value }))} />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label className="text-xs font-medium">Fallback Provider</Label>
-              <Select value={form.fallback_provider || '__none__'} onValueChange={v => setForm(f => ({ ...f, fallback_provider: v === '__none__' ? '' : v }))}>
-                <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="None" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">(none)</SelectItem>
-                  {providers.map(p => (
-                    <SelectItem key={p.name} value={p.name}>{p.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-medium">Fallback Chain</Label>
+              <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]"
+                onClick={() => setForm(f => ({ ...f, fallbacks: [...f.fallbacks, { provider: providers[0]?.name || '', model: '' }] }))}>
+                <Plus size={12} className="mr-1" /> Add Fallback
+              </Button>
             </div>
-            <div className="space-y-2">
-              <Label className="text-xs font-medium">Fallback Model</Label>
-              <Input value={form.fallback_model} placeholder="e.g., claude-haiku"
-                className="h-9 text-sm font-mono"
-                onChange={e => setForm(f => ({ ...f, fallback_model: e.target.value }))} />
-            </div>
+            {form.fallbacks.length === 0 && (
+              <p className="text-xs text-muted-foreground italic">No fallbacks configured. Primary provider will be used exclusively.</p>
+            )}
+            {form.fallbacks.map((fb, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <span className="text-[10px] text-muted-foreground font-mono w-4 shrink-0">{i + 1}.</span>
+                <Select value={fb.provider} onValueChange={v => {
+                  const updated = [...form.fallbacks]
+                  updated[i] = { ...updated[i], provider: v }
+                  setForm(f => ({ ...f, fallbacks: updated }))
+                }}>
+                  <SelectTrigger className="h-7 text-xs flex-1"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {providers.map(p => (
+                      <SelectItem key={p.name} value={p.name}>{p.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input value={fb.model} placeholder="model name"
+                  className="h-7 text-xs font-mono flex-1"
+                  onChange={e => {
+                    const updated = [...form.fallbacks]
+                    updated[i] = { ...updated[i], model: e.target.value }
+                    setForm(f => ({ ...f, fallbacks: updated }))
+                  }} />
+                <button onClick={() => setForm(f => ({ ...f, fallbacks: f.fallbacks.filter((_, j) => j !== i) }))}
+                  className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0">
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
           </div>
           <div className="flex items-center justify-between">
             <Label className="text-xs font-medium">Enabled</Label>
