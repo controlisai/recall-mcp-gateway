@@ -23,9 +23,13 @@ import {
   updateAgentProduct,
   updateAgent,
   rotateAgentToken,
+  fetchBudgetStatus,
+  fetchModels,
   type AgentConfig,
+  type ModelEntry,
   type RuleEntry,
   type ModelUsageSummary,
+  type BudgetStatus,
 } from '@/lib/api'
 import type { ToolProfile } from '@/lib/types'
 
@@ -435,12 +439,23 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
   const isUnrestricted = !agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)
 
   // Model access state
+  const [availableModels, setAvailableModels] = useState<ModelEntry[]>([])
+  useEffect(() => { fetchModels().then(r => setAvailableModels(r.data || [])).catch(() => {}) }, [])
   const [editingModels, setEditingModels] = useState(false)
   const [modelPatterns, setModelPatterns] = useState<string[]>(agent.allowedModels || [])
   const [newModelPattern, setNewModelPattern] = useState('')
   const [editDefaultModel, setEditDefaultModel] = useState(agent.defaultModel || '')
   const [modelSaving, setModelSaving] = useState(false)
   const isModelUnrestricted = !agent.modelAccessRestricted && (!agent.allowedModels || agent.allowedModels.length === 0)
+
+  // Budget state
+  const [budgetStatus, setBudgetStatus] = useState<BudgetStatus | null>(null)
+  const [editingBudget, setEditingBudget] = useState(false)
+  const [budgetForm, setBudgetForm] = useState({ dailyUsd: agent.budget?.dailyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' })
+  const [budgetSaving, setBudgetSaving] = useState(false)
+  useEffect(() => {
+    fetchBudgetStatus(agent.id).then(setBudgetStatus).catch(() => {})
+  }, [agent.id])
 
   const effectivePerms = useMemo(() => {
     const result: { server: string; tools: { tool: ToolProfile; status: { color: string; icon: string; label: string } }[] }[] = []
@@ -649,12 +664,15 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             </div>
             <div>
               <Label className="text-[10px] text-muted-foreground">Default Model</Label>
-              <Input
-                value={editDefaultModel}
-                onChange={e => setEditDefaultModel(e.target.value)}
-                placeholder="e.g. claude-haiku-4-5-20251001"
-                className="h-7 text-xs font-mono mt-1"
-              />
+              <Select value={editDefaultModel || '__none__'} onValueChange={v => setEditDefaultModel(v === '__none__' ? '' : v)}>
+                <SelectTrigger className="h-7 text-xs font-mono mt-1"><SelectValue placeholder="(none)" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">(none)</SelectItem>
+                  {availableModels.map(m => (
+                    <SelectItem key={m.id} value={m.id}>{m.id}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="flex gap-2">
               <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={modelSaving} onClick={async () => {
@@ -692,6 +710,103 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Budget */}
+      <div className="mb-5">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Budget</span>
+          {!editingBudget && (
+            <button onClick={() => { setEditingBudget(true); setBudgetForm({ dailyUsd: agent.budget?.dailyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' }) }}
+              className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit budget">
+              <Pencil size={12} />
+            </button>
+          )}
+        </div>
+        {editingBudget ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-[10px] text-muted-foreground">Daily Limit (USD)</Label>
+                <Input type="number" step="0.01" min="0" value={budgetForm.dailyUsd || ''} placeholder="0.00"
+                  className="h-7 text-xs font-mono mt-1"
+                  onChange={e => setBudgetForm(f => ({ ...f, dailyUsd: parseFloat(e.target.value) || 0 }))} />
+              </div>
+              <div>
+                <Label className="text-[10px] text-muted-foreground">Monthly Limit (USD)</Label>
+                <Input type="number" step="0.01" min="0" value={budgetForm.monthlyUsd || ''} placeholder="0.00"
+                  className="h-7 text-xs font-mono mt-1"
+                  onChange={e => setBudgetForm(f => ({ ...f, monthlyUsd: parseFloat(e.target.value) || 0 }))} />
+              </div>
+            </div>
+            <div>
+              <Label className="text-[10px] text-muted-foreground">On Exceed</Label>
+              <Select value={budgetForm.action} onValueChange={v => setBudgetForm(f => ({ ...f, action: v }))}>
+                <SelectTrigger className="h-7 text-xs mt-1 w-[140px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="defer">Defer (429)</SelectItem>
+                  <SelectItem value="block">Block (403)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={budgetSaving} onClick={async () => {
+                setBudgetSaving(true)
+                try {
+                  const budget = budgetForm.dailyUsd > 0 || budgetForm.monthlyUsd > 0
+                    ? { dailyUsd: budgetForm.dailyUsd, monthlyUsd: budgetForm.monthlyUsd, action: budgetForm.action }
+                    : undefined
+                  await updateAgent(agent.id, { budget } as any)
+                  onUpdate()
+                  setEditingBudget(false)
+                  fetchBudgetStatus(agent.id).then(setBudgetStatus).catch(() => {})
+                } catch { /* ignore */ }
+                setBudgetSaving(false)
+              }}>
+                {budgetSaving ? '...' : 'Save'}
+              </Button>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditingBudget(false)}>Cancel</Button>
+            </div>
+          </div>
+        ) : agent.budget && (agent.budget.dailyUsd > 0 || agent.budget.monthlyUsd > 0) ? (
+          <div className="space-y-2">
+            {agent.budget.dailyUsd > 0 && (
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Daily</span>
+                  <span className="font-mono">${budgetStatus?.daily_spend?.toFixed(2) ?? '0.00'} / ${agent.budget.dailyUsd.toFixed(2)}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.min((budgetStatus?.daily_pct ?? 0), 100)}%`,
+                      background: (budgetStatus?.daily_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.daily_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
+                    }} />
+                </div>
+              </div>
+            )}
+            {agent.budget.monthlyUsd > 0 && (
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Monthly</span>
+                  <span className="font-mono">${budgetStatus?.monthly_spend?.toFixed(2) ?? '0.00'} / ${agent.budget.monthlyUsd.toFixed(2)}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.min((budgetStatus?.monthly_pct ?? 0), 100)}%`,
+                      background: (budgetStatus?.monthly_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.monthly_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
+                    }} />
+                </div>
+              </div>
+            )}
+            <div className="text-[10px] text-muted-foreground">
+              On exceed: <span className="font-medium">{agent.budget.action === 'block' ? 'Block (403)' : 'Defer (429)'}</span>
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">No budget limits set</span>
         )}
       </div>
 

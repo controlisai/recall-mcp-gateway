@@ -302,6 +302,42 @@ export function updateModelConfig(config: Record<string, string>) {
   })
 }
 
+// --- Budget Status ---
+
+export interface BudgetStatus {
+  agent: string
+  daily_spend: number
+  monthly_spend: number
+  daily_limit?: number
+  monthly_limit?: number
+  daily_pct?: number
+  monthly_pct?: number
+  action?: string
+}
+
+export function fetchBudgetStatus(agentID: string) {
+  return apiFetch<BudgetStatus>(`/admin/v1/models/budget/status?agent=${encodeURIComponent(agentID)}`)
+}
+
+// --- Routing ---
+
+export interface RoutingEntry {
+  agent_id: string
+  default_model: string
+  archetype?: string
+}
+
+export function fetchRouting() {
+  return apiFetch<{ routing: RoutingEntry[]; count: number }>('/admin/v1/models/routing')
+}
+
+export function bulkUpdateRouting(defaultModel: string, agentIDs?: string[]) {
+  return apiFetch<{ status: string; updated: number }>('/admin/v1/models/routing/bulk', {
+    method: 'PUT',
+    body: JSON.stringify({ default_model: defaultModel, agent_ids: agentIDs || [] }),
+  })
+}
+
 // --- Model Pricing ---
 
 export interface ModelPricing {
@@ -490,6 +526,8 @@ export interface CompliancePreview {
     totalAgents?: number
     toolDetails?: Array<{ name?: string; governed: boolean; dominantRoute?: string }>
     opsChecklist?: Record<string, boolean>
+    totalModelsInUse?: number
+    governedModels?: number
   }
 }
 
@@ -615,7 +653,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string; budget?: { dailyUsd: number; monthlyUsd: number; action: string } }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

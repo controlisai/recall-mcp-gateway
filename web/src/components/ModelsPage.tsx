@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Cpu, Settings2, BarChart3, Plus, Pencil, Trash2, Zap, ArrowRightLeft, DollarSign, Layers } from 'lucide-react'
+import { Cpu, Settings2, BarChart3, Plus, Pencil, Trash2, Zap, ArrowRightLeft, DollarSign, Layers, Bot, Key } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { SubTabBar, SubTab, DetailTabBar } from '@/components/ui/sub-tab'
@@ -26,11 +26,20 @@ import {
   fetchPricing,
   updatePricing,
   fetchModelUsageSummary,
+  fetchRouting,
+  bulkUpdateRouting,
+  fetchProviderCredentials,
+  addProviderCredential,
+  deleteProviderCredential,
+  fetchModelConfig,
+  updateModelConfig,
   type ProviderConfig,
   type ModelAlias,
   type FallbackEntry,
   type ModelPricing,
   type ModelUsageSummary,
+  type RoutingEntry,
+  type ProviderCredential,
 } from '@/lib/api'
 
 const PROVIDER_TYPES = [
@@ -58,7 +67,7 @@ function formatTokens(n: number): string {
   return String(n)
 }
 
-type TopTab = 'providers' | 'aliases' | 'pricing'
+type TopTab = 'providers' | 'aliases' | 'pricing' | 'routing'
 
 export function ModelsPage() {
   const [providers, setProviders] = useState<ProviderConfig[]>([])
@@ -142,6 +151,7 @@ export function ModelsPage() {
     providers: <Layers size={14} />,
     aliases: <ArrowRightLeft size={14} />,
     pricing: <DollarSign size={14} />,
+    routing: <Bot size={14} />,
   }
 
   return (
@@ -163,7 +173,7 @@ export function ModelsPage() {
 
       {/* Top-level tabs */}
       <SubTabBar>
-        {(['providers', 'aliases', 'pricing'] as TopTab[]).map(tab => (
+        {(['providers', 'aliases', 'pricing', 'routing'] as TopTab[]).map(tab => (
           <SubTab key={tab} active={topTab === tab} onClick={() => setTopTab(tab)}>
             {tabIcons[tab]}
             <span className="capitalize">{tab}</span>
@@ -201,6 +211,10 @@ export function ModelsPage() {
           pricing={pricing}
           onUpdate={loadPricing}
         />
+      )}
+
+      {topTab === 'routing' && (
+        <RoutingTab />
       )}
 
       {/* Add provider sheet */}
@@ -482,6 +496,9 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
             </div>
           </div>
 
+          {/* API Keys (multi-key rotation) */}
+          <CredentialSection providerName={provider.name} />
+
           {/* Aliases pointing to this provider */}
           {aliases.length > 0 && (
             <div>
@@ -627,6 +644,29 @@ function ProviderOperations({ provider, circuitState }: {
                  circuitState === 'half_open' ? 'Probing' : 'Open (tripped)'}
               </span>
               <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 ml-auto font-mono">{circuitState}</Badge>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selection Metrics */}
+      {totalCalls > 0 && (
+        <div>
+          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+            Selection Metrics
+          </div>
+          <div className="rounded-lg border border-border p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">Avg Cost/Token (input)</span>
+              <span className="font-mono font-medium">{(ps?.total_input_tokens ?? 0) > 0 ? `$${((ps?.total_cost_usd ?? 0) / (ps?.total_input_tokens ?? 1) * 1_000_000).toFixed(2)}/M` : '—'}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">Selection Count (24h)</span>
+              <span className="font-mono font-medium">{totalCalls.toLocaleString()}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">Avg Cost/Call</span>
+              <span className="font-mono font-medium">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
             </div>
           </div>
         </div>
@@ -1296,5 +1336,223 @@ function AddPricingDialog({ open, onOpenChange, onSaved }: {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Routing Tab (Phase 3A)
+   ═══════════════════════════════════════════════════════════════ */
+
+function RoutingTab() {
+  const [routing, setRouting] = useState<RoutingEntry[]>([])
+  const [bulkModel, setBulkModel] = useState('')
+  const [bulkSaving, setBulkSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [globalConfig, setGlobalConfig] = useState<Record<string, string>>({})
+  const [globalSaving, setGlobalSaving] = useState(false)
+
+  const loadRouting = useCallback(async () => {
+    try {
+      const res = await fetchRouting()
+      setRouting(res.routing || [])
+    } catch { /* ignore */ }
+  }, [])
+
+  const loadConfig = useCallback(async () => {
+    try {
+      const cfg = await fetchModelConfig()
+      setGlobalConfig(cfg)
+    } catch { /* ignore */ }
+  }, [])
+
+  useEffect(() => { loadRouting(); loadConfig() }, [loadRouting, loadConfig])
+
+  const handleBulkAssign = async () => {
+    if (!bulkModel.trim()) return
+    setBulkSaving(true)
+    setError(null)
+    try {
+      const res = await bulkUpdateRouting(bulkModel.trim())
+      setError(null)
+      setBulkModel('')
+      await loadRouting()
+      void res
+    } catch (e) {
+      setError(String(e))
+    }
+    setBulkSaving(false)
+  }
+
+  const handleGlobalSave = async (key: string, value: string) => {
+    setGlobalSaving(true)
+    try {
+      await updateModelConfig({ [key]: value })
+      await loadConfig()
+    } catch { /* ignore */ }
+    setGlobalSaving(false)
+  }
+
+  return (
+    <div className="bg-card border-t border-border">
+      {/* Global model config */}
+      <div className="px-5 py-3 border-b border-border">
+        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">Global Settings</div>
+        <div className="flex flex-wrap gap-4">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Default Model:</span>
+            <Input
+              value={globalConfig.default_model || ''}
+              onChange={e => setGlobalConfig(c => ({ ...c, default_model: e.target.value }))}
+              onBlur={() => handleGlobalSave('default_model', globalConfig.default_model || '')}
+              placeholder="none"
+              className="h-7 text-xs font-mono w-56"
+              disabled={globalSaving}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Selection Strategy:</span>
+            <Select value={globalConfig.selection_strategy || 'priority'} onValueChange={v => { setGlobalConfig(c => ({ ...c, selection_strategy: v })); handleGlobalSave('selection_strategy', v) }}>
+              <SelectTrigger className="h-7 text-xs w-28"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="priority">Priority</SelectItem>
+                <SelectItem value="cost">Cost</SelectItem>
+                <SelectItem value="latency">Latency</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      {/* Bulk assign bar */}
+      <div className="px-5 py-3 flex items-center gap-3 border-b border-border">
+        <span className="text-xs text-muted-foreground shrink-0">Set all agents to:</span>
+        <Input
+          value={bulkModel}
+          onChange={e => setBulkModel(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') handleBulkAssign() }}
+          placeholder="e.g. claude-haiku-4-5-20251001"
+          className="h-7 text-xs font-mono flex-1 max-w-xs"
+        />
+        <Button size="sm" className="h-7 px-3 text-[11px]" disabled={bulkSaving || !bulkModel.trim()} onClick={handleBulkAssign}>
+          {bulkSaving ? '...' : 'Assign All'}
+        </Button>
+        {error && <span className="text-xs text-destructive">{error}</span>}
+      </div>
+
+      {routing.length === 0 ? (
+        <div className="py-16 text-center text-sm text-muted-foreground">
+          No agents configured. Agents will appear here as they connect.
+        </div>
+      ) : (
+        <>
+          <TableHeader columns={['Agent', 'Archetype', 'Default Model']} template="35% 20% 45%" />
+          {routing.map(r => (
+            <TableRow key={r.agent_id} template="35% 20% 45%">
+              <CellPrimary>{r.agent_id}</CellPrimary>
+              <CellSecondary>{r.archetype || 'autonomous'}</CellSecondary>
+              <CellSecondary>{r.default_model || '—'}</CellSecondary>
+            </TableRow>
+          ))}
+        </>
+      )}
+    </div>
+  )
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Credential Section for Provider Config tab (Phase 3C)
+   ═══════════════════════════════════════════════════════════════ */
+
+function CredentialSection({ providerName }: { providerName: string }) {
+  const [creds, setCreds] = useState<ProviderCredential[]>([])
+  const [newLabel, setNewLabel] = useState('')
+  const [newKey, setNewKey] = useState('')
+  const [newWeight, setNewWeight] = useState(1)
+  const [adding, setAdding] = useState(false)
+  const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
+
+  const loadCreds = useCallback(async () => {
+    try {
+      const res = await fetchProviderCredentials(providerName)
+      setCreds(res.credentials || [])
+    } catch { /* ignore */ }
+  }, [providerName])
+
+  useEffect(() => { loadCreds() }, [loadCreds])
+
+  const handleAdd = async () => {
+    if (!newKey.trim()) return
+    setAdding(true)
+    try {
+      await addProviderCredential(providerName, { label: newLabel, api_key: newKey, weight: newWeight })
+      setNewLabel(''); setNewKey(''); setNewWeight(1)
+      await loadCreds()
+    } catch { /* ignore */ }
+    setAdding(false)
+  }
+
+  const handleDelete = (id: string) => {
+    showConfirm({
+      title: 'Delete credential',
+      message: `Remove credential "${id}"? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteProviderCredential(providerName, id)
+          await loadCreds()
+        } catch { /* ignore */ }
+      },
+    })
+  }
+
+  return (
+    <div>
+      {confirmModal}
+      <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+        <Key size={12} className="inline mr-1" />API Keys ({creds.length})
+      </div>
+
+      {creds.length > 0 && (
+        <div className="rounded-lg border border-border mb-3 overflow-hidden">
+          {creds.map((c, i) => (
+            <div key={c.id} className={cn("flex items-center gap-3 px-3 py-2 text-xs", i > 0 && "border-t border-border")}>
+              <span className={cn("w-2 h-2 rounded-full shrink-0", c.enabled ? 'bg-green-500' : 'bg-muted-foreground/30')} />
+              <span className="font-mono font-medium text-foreground truncate flex-1">{c.label || c.id}</span>
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">w:{c.weight}</Badge>
+              {c.call_count !== undefined && c.call_count > 0 && (
+                <span className="text-muted-foreground font-mono">{c.call_count} calls</span>
+              )}
+              <span className="text-muted-foreground font-mono">{c.key_set ? '••••' + c.key_set.slice(0, 4) : '—'}</span>
+              <button onClick={() => handleDelete(c.id)}
+                className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0">
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Add credential form */}
+      <div className="flex items-end gap-2">
+        <div className="flex-1">
+          <Label className="text-[9px] text-muted-foreground">Label</Label>
+          <Input value={newLabel} onChange={e => setNewLabel(e.target.value)} placeholder="prod-key-2" className="h-7 text-xs font-mono mt-0.5" />
+        </div>
+        <div className="flex-1">
+          <Label className="text-[9px] text-muted-foreground">API Key</Label>
+          <Input value={newKey} onChange={e => setNewKey(e.target.value)} placeholder="sk-..." type="password" className="h-7 text-xs font-mono mt-0.5" />
+        </div>
+        <div className="w-16">
+          <Label className="text-[9px] text-muted-foreground">Weight</Label>
+          <Input type="number" min={1} value={newWeight} onChange={e => setNewWeight(parseInt(e.target.value) || 1)} className="h-7 text-xs font-mono mt-0.5" />
+        </div>
+        <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={adding || !newKey.trim()} onClick={handleAdd}>
+          {adding ? '...' : 'Add'}
+        </Button>
+      </div>
+    </div>
   )
 }

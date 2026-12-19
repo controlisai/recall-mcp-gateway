@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Download, Lightbulb, ShieldCheck, Cpu } from 'lucide-react'
+import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import { Button } from '@/components/ui/button'
@@ -218,6 +218,51 @@ export function InsightsPage() {
                 <div className="text-xs text-muted-foreground">No PII detected in model prompts this session.</div>
               )}
             </div>
+
+            {/* Model Usage Anomalies card */}
+            {(() => {
+              const modelEntries = entries.filter(e => e.callType === 'model' && !e.isError)
+              if (modelEntries.length < 10) return null
+              // Calculate per-agent/model token averages and find spikes
+              const stats: Record<string, { total: number; count: number }> = {}
+              for (const e of modelEntries) {
+                const key = `${e.agentId}:${e.tool}`
+                if (!stats[key]) stats[key] = { total: 0, count: 0 }
+                const tokens = ((e.arguments?.input_tokens as number) || 0) + ((e.arguments?.output_tokens as number) || 0)
+                stats[key].total += tokens
+                stats[key].count++
+              }
+              const anomalies: { agent: string; model: string; tokens: number; avg: number; ratio: number }[] = []
+              for (const e of modelEntries.slice(0, 20)) {
+                const key = `${e.agentId}:${e.tool}`
+                const avg = stats[key].count > 3 ? stats[key].total / stats[key].count : 0
+                const tokens = ((e.arguments?.input_tokens as number) || 0) + ((e.arguments?.output_tokens as number) || 0)
+                if (avg > 0 && tokens > avg * 3) {
+                  anomalies.push({ agent: e.agentId, model: e.tool, tokens, avg: Math.round(avg), ratio: Math.round(tokens / avg * 10) / 10 })
+                }
+              }
+              if (anomalies.length === 0) return null
+              return (
+                <div className="mt-4 rounded-lg border border-border p-4">
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <TrendingUp size={14} className="text-muted-foreground" />
+                    <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Model Usage Anomalies</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {anomalies.slice(0, 5).map((a, i) => (
+                      <div key={i} className="text-xs">
+                        <span className="font-mono text-foreground">{a.agent}</span>
+                        <span className="text-muted-foreground"> used </span>
+                        <span className="font-mono font-semibold" style={{ color: 'var(--amber)' }}>{a.ratio}x</span>
+                        <span className="text-muted-foreground"> normal tokens on </span>
+                        <span className="font-mono text-foreground">{a.model}</span>
+                        <span className="text-muted-foreground"> ({a.tokens.toLocaleString()} vs avg {a.avg.toLocaleString()})</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </div>
       </div>
@@ -457,8 +502,8 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
       <div className="flex flex-col gap-2">
         <PillarCard title="Tool Governance" score={comp.toolGovernance} max={400} color="var(--accent)"
           icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><polyline points="9 12 11 14 15 10" /></svg>}
-          description="Per-agent coverage of HIGH/CRITICAL tools — all agents with server access must have a rule, block, or acknowledgment."
-          detail={details ? `All ${details.governedHighCritical ?? 0} high-risk tools governed` : undefined}
+          description="Per-agent coverage of HIGH/CRITICAL tools + model governance rules."
+          detail={details ? `${details.governedHighCritical ?? 0} tools + ${details.governedModels ?? 0}/${details.totalModelsInUse ?? 0} models governed` : undefined}
           gap={(() => {
             const ungoverned = details?.toolDetails?.filter(t => !t.governed).length ?? 0
             if (ungoverned > 0) return { text: `${ungoverned} ungoverned`, pts: 400 - comp.toolGovernance }
@@ -756,6 +801,38 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
                 </div>
               )
             })}
+
+            {/* Model governance ops checks (informational) */}
+            {(() => {
+              const modelChecks = [
+                { key: 'provider_credentials', label: 'Provider credentials' },
+                { key: 'circuits_healthy', label: 'Circuits healthy' },
+                { key: 'fallbacks_configured', label: 'Fallbacks configured' },
+                { key: 'budgets_configured', label: 'Budgets configured' },
+              ]
+              const modelMet = modelChecks.filter(c => checklist[c.key]).length
+              if (modelChecks.every(c => checklist[c.key] === undefined)) return null
+              return (
+                <>
+                  <div className="flex justify-between mt-2 mb-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Model Governance</span>
+                    <span className="text-[11px] text-muted-foreground">{modelMet}/{modelChecks.length}</span>
+                  </div>
+                  {modelChecks.map(c => {
+                    const isMet = !!checklist[c.key]
+                    return (
+                      <div key={c.key} className="flex items-center justify-between text-xs py-1">
+                        <div className="flex items-center gap-1.5">
+                          <span style={{ color: isMet ? 'var(--green)' : 'var(--muted)' }}>{isMet ? '✓' : '○'}</span>
+                          <span className="text-muted-foreground">{c.label}</span>
+                        </div>
+                        <span className="text-[11px] text-muted-foreground">info</span>
+                      </div>
+                    )
+                  })}
+                </>
+              )
+            })()}
           </div>
         )
       })()}
