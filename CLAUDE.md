@@ -494,6 +494,18 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gatew
 
 **Multiple keys per provider (Phase 3C):** `ProviderCredential` model with ID, label, weight, enabled. `CredentialPool` in `internal/models/credentials.go` — weighted round-robin selection, 429 rate-limit marking (60s cooldown), per-key call counts. `CredentialFromContext` injects override API key via `context.Context`. All 3 adapters (openai, anthropic, ollama) check context before using stored key. `provider_credentials` table (SQLite + PostgreSQL). Admin API: `GET/POST/DELETE /admin/v1/providers/credentials/{name}[/{credID}]`. Credentials loaded from DB on startup, reloaded on CRUD operations.
 
+**Provider model discovery:** `POST /admin/v1/providers/{name}/discover` probes provider APIs for available models. `ModelDiscoverer` interface on adapters (optional). OpenAI adapter: `GET /models`. Ollama adapter: `GET /api/tags`. Anthropic/Azure/Bedrock: `KnownModelsForType()` static fallback. Dashboard: "Discover Models" button on Provider Config tab → checkbox list → save to `allowed_models`. `/v1/models` only lists aliases + explicit `allowed_models` + pricing table models — no guessing.
+
+**Provider update merge semantics:** `PUT /admin/v1/providers/{name}` uses merge — loads existing config from registry, applies only fields present in request body. Prevents partial updates from zeroing out unrelated fields. `FindProvider()` on Registry returns safe copy.
+
+**Dashboard UI patterns (Model Proxy):**
+- Agent Model Access: Sheet-based editor with provider-grouped checkboxes, per-provider all/none, manual glob input, default model dropdown from `/v1/models`
+- Agent Budget: Bordered card with 2px progress bars (green/amber/red), compact edit form (daily+monthly+action on one row), Remove Budget action
+- Alias form: `ProviderModelSelect` component — Select dropdown from provider's `allowed_models` when available, falls back to text input
+- Routing tab: Global default model + selection strategy settings, bulk assign with confirmation dialog, agent table with inherited/override indicators
+- Provider Config: Discover Models button, Allowed Models with tags, API Keys credential list with weights and call counts
+- Provider Operations: Circuit breaker always visible (defaults to "closed"), selection metrics (cost/token, count, avg cost/call)
+
 ## Rate Limiting
 
 Format: `N/period` where period is `s`, `m`, or `h`. Leading digits in period are stripped (`1m` → `m`).
