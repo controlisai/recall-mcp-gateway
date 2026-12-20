@@ -623,28 +623,31 @@ function ProviderOperations({ provider, circuitState }: {
         </div>
       </div>
 
-      {/* Circuit State */}
-      {circuitState && (
-        <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-            Circuit Breaker
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <div className="flex items-center gap-2">
-              <span className={cn(
-                "w-2 h-2 rounded-full",
-                circuitState === 'closed' ? 'bg-green-500' :
-                circuitState === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
-              )} />
-              <span className="text-sm font-medium">
-                {circuitState === 'closed' ? 'Healthy' :
-                 circuitState === 'half_open' ? 'Probing' : 'Open (tripped)'}
-              </span>
-              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 ml-auto font-mono">{circuitState}</Badge>
+      {/* Circuit State — always shown, defaults to closed */}
+      {(() => {
+        const state = circuitState || 'closed'
+        return (
+          <div>
+            <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
+              Circuit Breaker
+            </div>
+            <div className="rounded-lg border border-border p-3">
+              <div className="flex items-center gap-2">
+                <span className={cn(
+                  "w-2 h-2 rounded-full",
+                  state === 'closed' ? 'bg-green-500' :
+                  state === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
+                )} />
+                <span className="text-sm font-medium">
+                  {state === 'closed' ? 'Healthy' :
+                   state === 'half_open' ? 'Probing' : 'Open (tripped)'}
+                </span>
+                <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 ml-auto font-mono">{state}</Badge>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Selection Metrics */}
       {totalCalls > 0 && (
