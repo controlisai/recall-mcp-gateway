@@ -791,29 +791,29 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
         </div>
         {editingBudget ? (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-[10px] text-muted-foreground">Daily Limit (USD)</Label>
+            <div className="flex items-end gap-3">
+              <div className="w-28">
+                <Label className="text-[10px] text-muted-foreground">Daily (USD)</Label>
                 <Input type="number" step="0.01" min="0" value={budgetForm.dailyUsd || ''} placeholder="0.00"
-                  className="h-7 text-xs font-mono mt-1"
+                  className="h-7 text-xs font-mono mt-0.5"
                   onChange={e => setBudgetForm(f => ({ ...f, dailyUsd: parseFloat(e.target.value) || 0 }))} />
               </div>
-              <div>
-                <Label className="text-[10px] text-muted-foreground">Monthly Limit (USD)</Label>
+              <div className="w-28">
+                <Label className="text-[10px] text-muted-foreground">Monthly (USD)</Label>
                 <Input type="number" step="0.01" min="0" value={budgetForm.monthlyUsd || ''} placeholder="0.00"
-                  className="h-7 text-xs font-mono mt-1"
+                  className="h-7 text-xs font-mono mt-0.5"
                   onChange={e => setBudgetForm(f => ({ ...f, monthlyUsd: parseFloat(e.target.value) || 0 }))} />
               </div>
-            </div>
-            <div>
-              <Label className="text-[10px] text-muted-foreground">On Exceed</Label>
-              <Select value={budgetForm.action} onValueChange={v => setBudgetForm(f => ({ ...f, action: v }))}>
-                <SelectTrigger className="h-7 text-xs mt-1 w-[140px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="defer">Defer (429)</SelectItem>
-                  <SelectItem value="block">Block (403)</SelectItem>
-                </SelectContent>
-              </Select>
+              <div>
+                <Label className="text-[10px] text-muted-foreground">On Exceed</Label>
+                <Select value={budgetForm.action} onValueChange={v => setBudgetForm(f => ({ ...f, action: v }))}>
+                  <SelectTrigger className="h-7 text-xs mt-0.5 w-[120px]"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="defer">Defer (429)</SelectItem>
+                    <SelectItem value="block">Block (403)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="flex gap-2">
               <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={budgetSaving} onClick={async () => {
@@ -832,20 +832,31 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 {budgetSaving ? '...' : 'Save'}
               </Button>
               <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditingBudget(false)}>Cancel</Button>
+              {(agent.budget?.dailyUsd || agent.budget?.monthlyUsd) && (
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] text-destructive hover:text-destructive" onClick={async () => {
+                  setBudgetSaving(true)
+                  try {
+                    await updateAgent(agent.id, { budget: { dailyUsd: 0, monthlyUsd: 0, action: 'defer' } })
+                    onUpdate()
+                    setEditingBudget(false)
+                  } catch { /* ignore */ }
+                  setBudgetSaving(false)
+                }}>Remove Budget</Button>
+              )}
             </div>
           </div>
         ) : agent.budget && (agent.budget.dailyUsd > 0 || agent.budget.monthlyUsd > 0) ? (
-          <div className="space-y-2">
+          <div className="rounded-lg border border-border p-3 space-y-2.5">
             {agent.budget.dailyUsd > 0 && (
               <div>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-muted-foreground">Daily</span>
-                  <span className="font-mono">${budgetStatus?.daily_spend?.toFixed(2) ?? '0.00'} / ${agent.budget.dailyUsd.toFixed(2)}</span>
+                  <span className="font-mono font-medium">${budgetStatus?.daily_spend?.toFixed(2) ?? '0.00'} <span className="text-muted-foreground font-normal">/ ${agent.budget.dailyUsd.toFixed(2)}</span></span>
                 </div>
-                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                <div className="h-2 rounded-full bg-border overflow-hidden">
                   <div className="h-full rounded-full transition-all"
                     style={{
-                      width: `${Math.min((budgetStatus?.daily_pct ?? 0), 100)}%`,
+                      width: `${Math.max(Math.min((budgetStatus?.daily_pct ?? 0), 100), 2)}%`,
                       background: (budgetStatus?.daily_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.daily_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
                     }} />
                 </div>
@@ -855,19 +866,22 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <div>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-muted-foreground">Monthly</span>
-                  <span className="font-mono">${budgetStatus?.monthly_spend?.toFixed(2) ?? '0.00'} / ${agent.budget.monthlyUsd.toFixed(2)}</span>
+                  <span className="font-mono font-medium">${budgetStatus?.monthly_spend?.toFixed(2) ?? '0.00'} <span className="text-muted-foreground font-normal">/ ${agent.budget.monthlyUsd.toFixed(2)}</span></span>
                 </div>
-                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                <div className="h-2 rounded-full bg-border overflow-hidden">
                   <div className="h-full rounded-full transition-all"
                     style={{
-                      width: `${Math.min((budgetStatus?.monthly_pct ?? 0), 100)}%`,
+                      width: `${Math.max(Math.min((budgetStatus?.monthly_pct ?? 0), 100), 2)}%`,
                       background: (budgetStatus?.monthly_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.monthly_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
                     }} />
                 </div>
               </div>
             )}
-            <div className="text-[10px] text-muted-foreground">
-              On exceed: <span className="font-medium">{agent.budget.action === 'block' ? 'Block (403)' : 'Defer (429)'}</span>
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <span className="text-muted-foreground">On exceed:</span>
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">
+                {agent.budget.action === 'block' ? 'Block 403' : 'Defer 429'}
+              </Badge>
             </div>
           </div>
         ) : (
