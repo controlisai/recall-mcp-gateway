@@ -23,6 +23,10 @@ type Baseline struct {
 	// Signal baseline
 	MeanSignalsPerHour float64 `json:"meanSignalsPerHour"`
 
+	// Model-specific baselines (only for model call observations)
+	MeanTokensPerCall float64 `json:"meanTokensPerCall,omitempty"`
+	MeanCostPerCall   float64 `json:"meanCostPerCall,omitempty"`
+
 	// Status
 	SampleCount    int       `json:"sampleCount"`
 	BaselineReady  bool      `json:"baselineReady"`

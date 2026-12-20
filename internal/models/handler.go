@@ -1,0 +1,564 @@
+package models
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/controlisai/recall-mcp-gateway/internal/config"
+)
+
+// AgentResolver extracts agent identity from an HTTP request.
+// Returns (agentID, identitySource). AgentID is "anonymous" if no identity found.
+type AgentResolver func(r *http.Request) (agentID, identitySource string)
+
+// ModelCallEvent is emitted after each model call for audit logging and SSE broadcast.
+// Decoupled from audit.Entry to avoid import cycles — the wiring layer converts.
+type ModelCallEvent struct {
+	Timestamp      time.Time
+	RequestID      string
+	AgentID        string
+	Model          string
+	Provider       string
+	Decision       string
+	DecisionReason string
+	LatencyMs      int
+	CostUSD        float64
+	IsError        bool
+	ErrorMessage   string
+	IdentitySource string
+	InputTokens    int
+	OutputTokens   int
+	CachedTokens   int
+	Signals        []SignalEntry
+}
+
+// EventCallback is called after each model call with the event details.
+// The wiring layer (main.go) converts this to audit.Entry and SSE broadcast.
+type EventCallback func(event ModelCallEvent)
+
+// SignalEntry represents a detection signal (PII, credentials, etc.).
+type SignalEntry struct {
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
+// ContentScanner detects PII and sensitive content in text.
+type ContentScanner interface {
+	ScanText(text string) []SignalEntry
+}
+
+// RuleDecision is the result of model rule evaluation.
+type RuleDecision struct {
+	Action string // allow, block, rate_limited, require_approval
+	Rule   int    // matched rule index (-1 for default)
+	Reason string
+}
+
+// RuleEvaluator evaluates model calls against governance rules.
+type RuleEvaluator interface {
+	EvaluateModel(agentID, model, provider, archetype string) RuleDecision
+}
+
+// AgentLookup returns the agent config for a given agent ID, or nil if not found.
+type AgentLookup func(agentID string) *config.AgentConfig
+
+// DefaultModelResolver returns the global default model, or empty if none configured.
+type DefaultModelResolver func() string
+
+// HandlerDeps holds dependencies for the chat completions handler.
+type HandlerDeps struct {
+	Registry            *Registry
+	CostCalculator      *CostCalculator
+	UsageStore          UsageRecorder
+	AgentResolver       AgentResolver
+	AgentLookup         AgentLookup               // optional: per-agent model access control
+	DefaultModelLookup  DefaultModelResolver       // optional: global default model
+	CircuitManager      *ProviderCircuitManager    // optional: provider circuit breakers
+	BudgetChecker       *BudgetChecker             // optional: per-agent spend caps
+	CredentialPool      *CredentialPool            // optional: multi-key rotation
+	OnModelCall         EventCallback              // optional: audit + SSE
+	Scanner             ContentScanner             // optional: PII detection on prompts
+	Rules               RuleEvaluator              // optional: model governance rules
+	AuthEnforced        func() bool                // optional: returns true when tokens exist (anonymous blocked)
+}
+
+// ChatCompletionsHandler returns an http.Handler for POST /v1/chat/completions.
+func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":{"message":"method not allowed","type":"invalid_request_error"}}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		start := time.Now()
+		requestID := fmt.Sprintf("model-%d", start.UnixNano())
+
+		// Resolve agent identity
+		agentID, identitySource := deps.AgentResolver(r)
+
+		// Block anonymous callers when auth is enforced (tokens exist)
+		if identitySource == "anonymous" && deps.AuthEnforced != nil && deps.AuthEnforced() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":{"message":"authentication required — provide a valid agent token via Authorization: Bearer header","type":"authentication_error"}}`))
+			return
+		}
+
+		// Parse request body
+		body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20)) // 10MB limit
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "failed to read request body")
+			return
+		}
+
+		var req ChatCompletionRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+			return
+		}
+
+		// Default model resolution: agent default → global default → error
+		if req.Model == "" || req.Model == "default" {
+			if deps.AgentLookup != nil {
+				if ac := deps.AgentLookup(agentID); ac != nil && ac.DefaultModel != "" {
+					req.Model = ac.DefaultModel
+				}
+			}
+			if (req.Model == "" || req.Model == "default") && deps.DefaultModelLookup != nil {
+				if dm := deps.DefaultModelLookup(); dm != "" {
+					req.Model = dm
+				}
+			}
+			if req.Model == "" || req.Model == "default" {
+				writeError(w, http.StatusBadRequest, "model is required")
+				return
+			}
+		}
+
+		if len(req.Messages) == 0 {
+			writeError(w, http.StatusBadRequest, "messages is required")
+			return
+		}
+
+		// Per-agent model access check
+		if deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil {
+				if !ac.HasModelAccess(req.Model) {
+					slog.Warn("model access denied", "agent", agentID, "model", req.Model)
+					recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "blocked", "model not allowed for agent", identitySource)
+					writeError(w, http.StatusForbidden, "model not allowed for agent")
+					return
+				}
+			}
+		}
+
+		// Per-agent budget enforcement
+		if deps.BudgetChecker != nil && deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil && ac.Budget != nil {
+				budget := ac.Budget
+				if budget.DailyUSD > 0 || budget.WeeklyUSD > 0 || budget.MonthlyUSD > 0 {
+					spend, err := deps.BudgetChecker.GetSpend(agentID)
+					if err == nil && spend != nil {
+						exceeded := false
+						reason := ""
+						if budget.DailyUSD > 0 && spend.DailyUSD >= budget.DailyUSD {
+							exceeded = true
+							reason = fmt.Sprintf("daily budget exceeded ($%.2f/$%.2f)", spend.DailyUSD, budget.DailyUSD)
+						} else if budget.WeeklyUSD > 0 && spend.WeeklyUSD >= budget.WeeklyUSD {
+							exceeded = true
+							reason = fmt.Sprintf("weekly budget exceeded ($%.2f/$%.2f)", spend.WeeklyUSD, budget.WeeklyUSD)
+						} else if budget.MonthlyUSD > 0 && spend.MonthlyUSD >= budget.MonthlyUSD {
+							exceeded = true
+							reason = fmt.Sprintf("monthly budget exceeded ($%.2f/$%.2f)", spend.MonthlyUSD, budget.MonthlyUSD)
+						}
+						if exceeded {
+							action := budget.Action
+							if action == "" {
+								action = "defer"
+							}
+							decision := "budget_exceeded"
+							httpStatus := http.StatusTooManyRequests // 429 for defer
+							if action == "block" {
+								httpStatus = http.StatusForbidden
+							}
+							// Audit gets detailed reason; agent gets generic message
+							recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, decision, reason, identitySource)
+							writeError(w, httpStatus, "budget exceeded for agent")
+							return
+						}
+					}
+				}
+			}
+		}
+
+		// Resolve model → provider chain (primary + fallbacks)
+		chain := deps.Registry.ResolveChain(req.Model)
+		if len(chain) == 0 {
+			slog.Warn("model resolution failed", "model", req.Model, "agent", agentID)
+			recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "error", "no provider found for model", identitySource)
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("cannot determine provider for model %q", req.Model))
+			return
+		}
+
+		// Filter chain by circuit breaker state
+		var availableChain []ResolveResult
+		for _, c := range chain {
+			if deps.CircuitManager != nil {
+				cb := deps.CircuitManager.Get(c.Provider.Name)
+				if !cb.AllowRequest() {
+					slog.Debug("provider circuit open, skipping", "provider", c.Provider.Name, "model", c.Model)
+					continue
+				}
+			}
+			availableChain = append(availableChain, c)
+		}
+		if len(availableChain) == 0 {
+			// All providers have open circuits — allow probe on first
+			availableChain = chain[:1]
+		}
+
+		// Use first available provider for rule evaluation
+		resolved := &availableChain[0]
+
+		// Evaluate model governance rules
+		if deps.Rules != nil {
+			decision := deps.Rules.EvaluateModel(agentID, resolved.Model, resolved.Provider.Name, "")
+			switch decision.Action {
+			case "block":
+				recordFailedModelCall(deps, requestID, agentID, resolved.Model,
+					resolved.RequestedModel, resolved.Provider.Name, start, "blocked", decision.Reason, identitySource)
+				writeError(w, http.StatusForbidden, "model call blocked: "+decision.Reason)
+				return
+			case "rate_limited":
+				recordFailedModelCall(deps, requestID, agentID, resolved.Model,
+					resolved.RequestedModel, resolved.Provider.Name, start, "rate_limited", decision.Reason, identitySource)
+				writeError(w, http.StatusTooManyRequests, decision.Reason)
+				return
+			}
+		}
+
+		// PII detection on prompt messages
+		var signals []SignalEntry
+		if deps.Scanner != nil {
+			for _, msg := range req.Messages {
+				text := msg.ContentString()
+				if text != "" {
+					signals = append(signals, deps.Scanner.ScanText(text)...)
+				}
+			}
+		}
+
+		// Streaming path — uses first available provider (no fallback retry for streams)
+		if req.Stream {
+			req.Model = resolved.Model
+			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals)
+			return
+		}
+
+		// Non-streaming: try chain with fallback on retryable errors
+		var resp *ChatCompletionResponse
+		var lastErr error
+		var usedProvider *ResolveResult
+		for i, candidate := range availableChain {
+			req.Model = candidate.Model
+
+			// Inject credential from pool if available
+			callCtx := r.Context()
+			var usedCredID string
+			if deps.CredentialPool != nil && deps.CredentialPool.HasCredentials(candidate.Provider.Name) {
+				credID, apiKey := deps.CredentialPool.SelectCredential(candidate.Provider.Name)
+				if apiKey != "" {
+					callCtx = context.WithValue(callCtx, CredentialOverrideKey, apiKey)
+					usedCredID = credID
+				}
+			}
+
+			resp, lastErr = candidate.Adapter.Complete(callCtx, &req)
+			if lastErr == nil {
+				usedProvider = &availableChain[i]
+				if usedCredID != "" && deps.CredentialPool != nil {
+					deps.CredentialPool.RecordSuccess(usedCredID)
+				}
+				// Record circuit success
+				if deps.CircuitManager != nil {
+					deps.CircuitManager.Get(candidate.Provider.Name).RecordSuccess()
+				}
+				break
+			}
+
+			// Record circuit failure
+			if deps.CircuitManager != nil {
+				deps.CircuitManager.Get(candidate.Provider.Name).RecordFailure()
+			}
+
+			// Mark credential as rate-limited on 429
+			pe, isPE := lastErr.(*ProviderError)
+			if isPE && pe.StatusCode == http.StatusTooManyRequests && usedCredID != "" && deps.CredentialPool != nil {
+				deps.CredentialPool.MarkRateLimited(usedCredID)
+			}
+
+			// Check if retryable — if not, don't try fallbacks
+			if !isPE || !pe.IsRetryable() {
+				usedProvider = &availableChain[i]
+				break
+			}
+
+			// Log fallback attempt
+			if i < len(availableChain)-1 {
+				slog.Warn("provider failed, trying fallback",
+					"provider", candidate.Provider.Name, "model", candidate.Model,
+					"error", lastErr, "next_provider", availableChain[i+1].Provider.Name)
+			}
+		}
+		if usedProvider == nil {
+			usedProvider = &availableChain[len(availableChain)-1]
+		}
+		resolved = usedProvider
+		latencyMs := int(time.Since(start).Milliseconds())
+
+		if lastErr != nil {
+			slog.Error("provider call failed",
+				"provider", resolved.Provider.Name,
+				"model", resolved.Model,
+				"agent", agentID,
+				"error", lastErr,
+				"latency_ms", latencyMs)
+
+			httpStatus := http.StatusBadGateway
+			if pe, ok := lastErr.(*ProviderError); ok {
+				httpStatus = pe.StatusCode
+			}
+
+			recordFailedModelCall(deps, requestID, agentID, resolved.Model,
+				resolved.RequestedModel, resolved.Provider.Name, start, "error", lastErr.Error(), identitySource)
+
+			clientMsg := "model provider returned an error"
+			if pe, ok := lastErr.(*ProviderError); ok {
+				clientMsg = fmt.Sprintf("model provider returned HTTP %d", pe.StatusCode)
+			}
+			writeError(w, httpStatus, clientMsg)
+			return
+		}
+
+		// Calculate cost
+		var costUSD float64
+		if resp.Usage != nil {
+			costUSD = deps.CostCalculator.Calculate(resolved.Model, string(resolved.Provider.Type), resp.Usage)
+		}
+
+		// Record usage
+		usageRecord := &ModelUsageRecord{
+			Timestamp:        start,
+			RequestID:        requestID,
+			AgentID:          agentID,
+			Provider:         resolved.Provider.Name,
+			Model:            resolved.Model,
+			RequestedModel:   resolved.RequestedModel,
+			EstimatedCostUSD: costUSD,
+			LatencyMs:        latencyMs,
+			Status:           "success",
+		}
+		if resp.Usage != nil {
+			usageRecord.InputTokens = resp.Usage.PromptTokens
+			usageRecord.OutputTokens = resp.Usage.CompletionTokens
+			usageRecord.CachedTokens = resp.Usage.CachedTokens
+		}
+		if deps.UsageStore != nil {
+			if err := deps.UsageStore.RecordModelUsage(usageRecord); err != nil {
+				slog.Error("failed to record model usage", "error", err)
+			}
+		}
+
+		// Emit event for audit + SSE
+		if deps.OnModelCall != nil {
+			event := ModelCallEvent{
+				Timestamp:      start.UTC(),
+				RequestID:      requestID,
+				AgentID:        agentID,
+				Model:          resolved.Model,
+				Provider:       resolved.Provider.Name,
+				Decision:       "allowed",
+				LatencyMs:      latencyMs,
+				CostUSD:        costUSD,
+				IdentitySource: identitySource,
+				Signals:        signals,
+			}
+			if resp.Usage != nil {
+				event.InputTokens = resp.Usage.PromptTokens
+				event.OutputTokens = resp.Usage.CompletionTokens
+				event.CachedTokens = resp.Usage.CachedTokens
+			}
+			deps.OnModelCall(event)
+		}
+
+		slog.Info("model call completed",
+			"agent", agentID,
+			"model", resolved.Model,
+			"provider", resolved.Provider.Name,
+			"latency_ms", latencyMs,
+			"cost_usd", fmt.Sprintf("%.6f", costUSD))
+
+		// Return response
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+}
+
+func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry) {
+	// Set SSE headers before first write
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming not supported by server")
+		return
+	}
+
+	// Inject credential from pool if available
+	streamCtx := r.Context()
+	if deps.CredentialPool != nil && deps.CredentialPool.HasCredentials(resolved.Provider.Name) {
+		_, apiKey := deps.CredentialPool.SelectCredential(resolved.Provider.Name)
+		if apiKey != "" {
+			streamCtx = context.WithValue(streamCtx, CredentialOverrideKey, apiKey)
+		}
+	}
+
+	usage, err := resolved.Adapter.StreamComplete(streamCtx, req, func(chunk []byte) error {
+		_, writeErr := w.Write(chunk)
+		if writeErr != nil {
+			return writeErr
+		}
+		flusher.Flush()
+		return nil
+	})
+
+	latencyMs := int(time.Since(start).Milliseconds())
+
+	if err != nil {
+		slog.Error("streaming provider call failed",
+			"provider", resolved.Provider.Name,
+			"model", resolved.Model,
+			"agent", agentID,
+			"error", err,
+			"latency_ms", latencyMs)
+
+		recordFailedModelCall(deps, requestID, agentID, resolved.Model,
+			resolved.RequestedModel, resolved.Provider.Name, start, "error", err.Error(), identitySource)
+		return
+	}
+
+	// Calculate cost from accumulated usage
+	var costUSD float64
+	usageRecord := &ModelUsageRecord{
+		Timestamp:      start,
+		RequestID:      requestID,
+		AgentID:        agentID,
+		Provider:       resolved.Provider.Name,
+		Model:          resolved.Model,
+		RequestedModel: resolved.RequestedModel,
+		LatencyMs:      latencyMs,
+		Streaming:      true,
+		Status:         "success",
+	}
+
+	if usage != nil {
+		costUSD = deps.CostCalculator.Calculate(resolved.Model, string(resolved.Provider.Type), usage)
+		usageRecord.InputTokens = usage.PromptTokens
+		usageRecord.OutputTokens = usage.CompletionTokens
+		usageRecord.CachedTokens = usage.CachedTokens
+		usageRecord.EstimatedCostUSD = costUSD
+	}
+
+	if deps.UsageStore != nil {
+		if err := deps.UsageStore.RecordModelUsage(usageRecord); err != nil {
+			slog.Error("failed to record streaming model usage", "error", err)
+		}
+	}
+
+	if deps.OnModelCall != nil {
+		event := ModelCallEvent{
+			Timestamp:      start.UTC(),
+			RequestID:      requestID,
+			AgentID:        agentID,
+			Model:          resolved.Model,
+			Provider:       resolved.Provider.Name,
+			Decision:       "allowed",
+			LatencyMs:      latencyMs,
+			CostUSD:        costUSD,
+			IdentitySource: identitySource,
+			Signals:        signals,
+		}
+		if usage != nil {
+			event.InputTokens = usage.PromptTokens
+			event.OutputTokens = usage.CompletionTokens
+			event.CachedTokens = usage.CachedTokens
+		}
+		deps.OnModelCall(event)
+	}
+
+	slog.Info("streaming model call completed",
+		"agent", agentID,
+		"model", resolved.Model,
+		"provider", resolved.Provider.Name,
+		"latency_ms", latencyMs,
+		"cost_usd", fmt.Sprintf("%.6f", costUSD))
+}
+
+func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requestedModel, provider string, start time.Time, status, errMsg, identitySource string) {
+	latencyMs := int(time.Since(start).Milliseconds())
+
+	if requestedModel == "" {
+		requestedModel = model
+	}
+
+	usageRecord := &ModelUsageRecord{
+		Timestamp:      start,
+		RequestID:      requestID,
+		AgentID:        agentID,
+		Provider:       provider,
+		Model:          model,
+		RequestedModel: requestedModel,
+		LatencyMs:      latencyMs,
+		Status:         status,
+		ErrorMessage:   errMsg,
+	}
+	if deps.UsageStore != nil {
+		deps.UsageStore.RecordModelUsage(usageRecord) //nolint:errcheck
+	}
+
+	if deps.OnModelCall != nil {
+		deps.OnModelCall(ModelCallEvent{
+			Timestamp:      start.UTC(),
+			RequestID:      requestID,
+			AgentID:        agentID,
+			Model:          model,
+			Provider:       provider,
+			Decision:       "error",
+			DecisionReason: errMsg,
+			LatencyMs:      latencyMs,
+			IsError:        true,
+			ErrorMessage:   errMsg,
+			IdentitySource: identitySource,
+		})
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    "invalid_request_error",
+		},
+	})
+}

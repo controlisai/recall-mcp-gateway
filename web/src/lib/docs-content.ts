@@ -291,6 +291,25 @@ Reason: File writes need review</code></pre>
 {"allowedServers": ["filesystem", "database"]}</code></pre>
 <p>Or use the toggle switches in the agent detail view in the dashboard.</p>
 
+<h3>Model Access Control</h3>
+<p>Each agent can be restricted to a subset of models via glob patterns. Use the Sheet editor in the agent detail (Model Access section) or set fields directly via API.</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>allowedModels</code></td><td>string[]</td><td>Glob patterns for permitted models/aliases (e.g. <code>gpt-4.1*</code>, <code>fast</code>). Empty = all models permitted unless <code>modelAccessRestricted</code> is true.</td></tr>
+<tr><td><code>modelAccessRestricted</code></td><td>bool</td><td>When true, agent is denied access to all models unless explicitly listed in <code>allowedModels</code>.</td></tr>
+<tr><td><code>defaultModel</code></td><td>string</td><td>Model used when the agent's request omits the <code>model</code> field. Falls back to the global <code>default_model</code> setting if not set.</td></tr>
+</table>
+<pre><code>PUT /admin/v1/agents/my-agent
+{
+  "allowedModels": ["gpt-4.1-mini", "fast"],
+  "modelAccessRestricted": true,
+  "defaultModel": "fast"
+}</code></pre>
+<p>Matching is case-insensitive glob. <code>claude*</code> matches any model whose name starts with "claude". The dashboard Sheet editor groups models by provider with per-provider all/none toggles plus a free-text field for custom globs.</p>
+
+<h3>Budget</h3>
+<p>Per-agent daily and monthly USD spend caps. When a cap is reached, the agent receives a 429 (defer) or 403 (block) response before any provider call is made. See the <a style="color:var(--accent);cursor:pointer" onclick="showDoc('budget')">Budget</a> docs for full details.</p>
+
 <h3>Agent Sources</h3>
 <table>
 <tr><th>Source</th><th>Meaning</th><th>Persists</th></tr>
@@ -342,6 +361,27 @@ Reason: File writes need review</code></pre>
     "title": "Confirm Deletion",
     "description": "This will permanently delete data."
   }
+}</code></pre>
+
+<h3>Model Rules</h3>
+<p>Rules can govern LLM calls as well as MCP tool calls. Set <code>rule_type: "model"</code> to match against <code>POST /v1/chat/completions</code> requests instead of <code>tools/call</code>.</p>
+<table>
+<tr><th>Rule field</th><th>Meaning for model rules</th></tr>
+<tr><td><code>tool</code></td><td>Model name or glob pattern (e.g. <code>gpt-4.1</code>, <code>claude*</code>, <code>*</code>). Matched against the requested model after alias resolution.</td></tr>
+<tr><td><code>server</code></td><td>Provider name (e.g. <code>openai-prod</code>). Leave empty to match all providers.</td></tr>
+<tr><td><code>agent</code></td><td>Specific agent ID. Empty = all agents.</td></tr>
+<tr><td><code>action</code></td><td><code>allow</code>, <code>block</code>, or <code>rate_limit</code>. Approval/consent are not available for model rules.</td></tr>
+</table>
+<p>Model rules are evaluated first-match-wins in the same position-ordered list as MCP rules. The Rules page shows two tabs — <b>MCP Tools</b> and <b>Models</b> — which filter the same underlying rule list by <code>rule_type</code>.</p>
+<pre><code>POST /admin/v1/rules
+{
+  "rule_type": "model",
+  "tool": "gpt-4*",
+  "server": "openai-prod",
+  "action": "rate_limit",
+  "rate_limit": "50/h",
+  "agents": ["pipeline-bot"],
+  "reason": "Cap GPT-4 calls per hour per agent"
 }</code></pre>
 
 <h3>Persistence</h3>
@@ -759,9 +799,218 @@ POST /admin/v1/approvals/{id}/deny
 <li><b>Prometheus Metrics:</b> enabled/disabled with <code>/metrics</code> path</li>
 </ul>
 </div>`,
+  models: `<div class="docs-content">
+<h2>Models &amp; Providers</h2>
+<p>The gateway includes an OpenAI-compatible LLM proxy. Agents point their OpenAI SDK at the gateway instead of the provider directly — the gateway holds real API keys, enforces rules, tracks cost, and detects PII before any prompt leaves your network.</p>
+
+<h3>Endpoints</h3>
+<table>
+<tr><th>Path</th><th>Purpose</th></tr>
+<tr><td><code>POST /v1/chat/completions</code></td><td>Governed LLM completions (streaming and non-streaming)</td></tr>
+<tr><td><code>GET /v1/models</code></td><td>List available models (aliases + provider allowed_models)</td></tr>
+</table>
+<p>Agent tokens (<code>rp_xxx</code>) work on both <code>/mcp</code> and <code>/v1</code> endpoints — no separate credentials needed.</p>
+
+<h3>Providers</h3>
+<p>Supported provider types: <code>openai</code>, <code>anthropic</code>, <code>ollama</code>, <code>azure</code>, <code>google</code>, <code>bedrock</code>. Add via dashboard (Models → Providers → + Add Provider) or config YAML.</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>name</code></td><td>string</td><td>Unique identifier (e.g. <code>openai-prod</code>)</td></tr>
+<tr><td><code>type</code></td><td>string</td><td>Provider type: <code>openai</code>, <code>anthropic</code>, <code>ollama</code>, <code>azure</code>, <code>google</code>, <code>bedrock</code></td></tr>
+<tr><td><code>base_url</code></td><td>string</td><td>Override API base URL (optional; uses provider default if omitted)</td></tr>
+<tr><td><code>priority</code></td><td>int</td><td>Selection priority — lower number = higher priority</td></tr>
+<tr><td><code>is_default</code></td><td>bool</td><td>Default provider when no model matches a specific provider</td></tr>
+<tr><td><code>enabled</code></td><td>bool</td><td>Enable/disable without deleting</td></tr>
+<tr><td><code>timeout_ms</code></td><td>int</td><td>Per-request timeout in milliseconds (default: 60000)</td></tr>
+<tr><td><code>max_retries</code></td><td>int</td><td>Retry attempts on transient errors (default: 2)</td></tr>
+<tr><td><code>allowed_models</code></td><td>string[]</td><td>Restrict which models this provider serves (empty = all)</td></tr>
+</table>
+<pre><code>providers:
+  - name: openai-prod
+    type: openai
+    api_key: "\${OPENAI_API_KEY}"
+    priority: 1
+    is_default: true
+    allowed_models: [gpt-4.1, gpt-4.1-mini, gpt-4.1-nano]
+
+  - name: anthropic-prod
+    type: anthropic
+    api_key: "\${ANTHROPIC_API_KEY}"
+    priority: 2
+    allowed_models: [claude-sonnet-4-5, claude-haiku-4-5]
+
+  - name: local-ollama
+    type: ollama
+    base_url: http://localhost:11434
+    priority: 10</code></pre>
+
+<h3>Credential Pool</h3>
+<p>Each provider supports multiple API keys — useful for rotating keys, distributing load, or separating production from fallback credentials.</p>
+<ul>
+<li><b>Weighted round-robin:</b> Keys are selected proportionally by weight (default: 1 each)</li>
+<li><b>Rate-limit awareness:</b> Keys that receive a 429 response are marked unavailable for 60 seconds and skipped automatically</li>
+<li><b>Per-key tracking:</b> Dashboard shows call count and last-used time per key</li>
+</ul>
+<p>Manage via dashboard (Provider → Config → API Keys section) or API:</p>
+<pre><code># Add a key
+POST /admin/v1/providers/credentials/openai-prod
+{"label": "key-2", "apiKey": "sk-...", "weight": 2}
+
+# List keys (values redacted)
+GET /admin/v1/providers/credentials/openai-prod
+
+# Remove a key
+DELETE /admin/v1/providers/credentials/openai-prod/{credentialId}</code></pre>
+
+<h3>Model Aliases</h3>
+<p>Virtual model names that map to a provider + model. Agents use the alias name — the gateway resolves the real provider at call time. Supports fallback chains for resilience.</p>
+<pre><code>model_aliases:
+  - name: fast
+    provider: openai-prod
+    model: gpt-4.1-nano
+
+  - name: smart
+    provider: anthropic-prod
+    model: claude-sonnet-4-5
+    fallbacks:
+      - provider: openai-prod
+        model: gpt-4.1</code></pre>
+<p>When the primary provider is unavailable (5xx, 429, circuit open), the gateway automatically tries each fallback in order. Streaming calls use the first available provider only — no mid-stream retries.</p>
+<p>Aliases appear in <code>GET /v1/models</code> under <code>owned_by: "aliases"</code>. Manage via dashboard (Models → Aliases) or API:</p>
+<pre><code>POST /admin/v1/models/aliases
+{"name": "cheap", "provider": "local-ollama", "model": "qwen2.5:0.5b",
+ "fallbacks": [{"provider": "openai-prod", "model": "gpt-4.1-nano"}]}</code></pre>
+
+<h3>Model Discovery</h3>
+<p>The gateway can probe a provider's API to fetch its available models:</p>
+<pre><code>POST /admin/v1/providers/{name}/discover</code></pre>
+<p>Returns the list of models the provider reports. Use the dashboard (Provider → Config → "Discover Models" button) to browse and save to <code>allowed_models</code> with checkboxes. Discovery behaviour by provider type:</p>
+<table>
+<tr><th>Provider</th><th>Method</th></tr>
+<tr><td>OpenAI</td><td>Live: <code>GET /models</code></td></tr>
+<tr><td>Ollama</td><td>Live: <code>GET /api/tags</code></td></tr>
+<tr><td>Anthropic, Azure, Google, Bedrock</td><td>Static: built-in known model list</td></tr>
+</table>
+
+<h3>Pricing Table</h3>
+<p>The gateway maintains a pricing table used for cost tracking. 40+ models are seeded on startup with approximate default prices. Prices are estimates — update them to match your actual contract rates.</p>
+<ul>
+<li><b>Fuzzy date-suffix matching:</b> <code>gpt-5.4-nano-2026-04-21</code> automatically matches the <code>gpt-5.4-nano</code> pricing row — no manual entry needed for dated snapshot models</li>
+<li><b>Ollama models:</b> Priced at $0.00 (local, free)</li>
+<li><b>Custom pricing:</b> Edit via dashboard (Models → Pricing) or <code>PUT /admin/v1/models/pricing</code></li>
+<li><b>Pricing tab toggle:</b> Switch between "Allowed models" (models from your providers' allowed_models lists) and "All provider models" (full pricing table)</li>
+</ul>
+<pre><code># Update pricing for a model
+PUT /admin/v1/models/pricing
+{
+  "model": "gpt-4.1",
+  "inputPerMillion": 2.00,
+  "outputPerMillion": 8.00,
+  "cachedPerMillion": 0.50
+}</code></pre>
+
+<h3>Selection Strategy</h3>
+<p>When multiple providers can serve a request, the gateway picks one based on the configured strategy:</p>
+<table>
+<tr><th>Strategy</th><th>Behaviour</th></tr>
+<tr><td><code>priority</code> (default)</td><td>Lowest <code>priority</code> number wins. Ties broken by <code>is_default</code>.</td></tr>
+<tr><td><code>cost</code></td><td>Lowest cost per million tokens wins. Falls back to priority on tie.</td></tr>
+<tr><td><code>latency</code></td><td>Lowest EWMA latency wins (tracked per provider). Falls back to priority on tie.</td></tr>
+</table>
+<pre><code># Set strategy
+PUT /admin/v1/models/config
+{"key": "selection_strategy", "value": "cost"}</code></pre>
+
+<h3>Provider Circuit Breakers</h3>
+<p>Each provider has an independent circuit breaker, separate from MCP server circuit breakers. After 3 consecutive failures, the circuit opens and that provider is skipped during resolution (fallbacks are used instead). The circuit probes after 30 seconds.</p>
+<p>Circuit state is visible in the dashboard (Provider → Operations tab) and in the <code>GET /admin/v1/providers</code> response (<code>circuit_states</code> field).</p>
+
+<h3>Streaming</h3>
+<p>Full SSE streaming is supported. The gateway proxies chunks to the agent as they arrive from the provider. The Anthropic adapter translates Anthropic SSE event format to the OpenAI chunk format in real time, so agents using the OpenAI SDK work transparently with Anthropic models.</p>
+<p>Token counts for cost tracking are captured from the final chunk's <code>usage</code> field.</p>
+
+<h3>PII Scanning</h3>
+<p>All prompt messages are scanned by the content scanner before forwarding to the provider. Detected signals (email addresses, SSNs, credit cards, API keys, passwords) are logged in the audit trail as <code>model</code>-type entries. Scanning is observe-only — it does not block the call. Use model rules (see below) if you need to block requests on detected content.</p>
+</div>`,
+
+  budget: `<div class="docs-content">
+<h2>Agent Budget</h2>
+<p>Per-agent spend caps prevent runaway LLM costs. Budgets are enforced before the provider call — no charges occur for blocked or deferred requests.</p>
+
+<h3>Budget Periods</h3>
+<table>
+<tr><th>Period</th><th>Resets</th><th>Config key</th></tr>
+<tr><td>Daily</td><td>Midnight UTC</td><td><code>daily_usd</code></td></tr>
+<tr><td>Monthly</td><td>1st of each calendar month UTC</td><td><code>monthly_usd</code></td></tr>
+</table>
+
+<h3>Enforcement Actions</h3>
+<table>
+<tr><th>Action</th><th>HTTP Status</th><th>Behaviour</th></tr>
+<tr><td><code>defer</code></td><td>429</td><td>Soft cap. Agent receives a retry hint. Use when you want to slow down rather than hard-stop.</td></tr>
+<tr><td><code>block</code></td><td>403</td><td>Hard cap. Request rejected. No retry.</td></tr>
+</table>
+<p>Both responses include an <code>X-Budget-Remaining</code> header with the remaining USD balance for the current period.</p>
+
+<h3>Configuration</h3>
+<p>Set via dashboard (Agents → select agent → Budget section) or API:</p>
+<pre><code># Set budget on an agent
+PUT /admin/v1/agents/{id}
+{
+  "budget": {
+    "dailyUSD": 5.00,
+    "monthlyUSD": 100.00,
+    "action": "defer"
+  }
+}</code></pre>
+<p>YAML seed example:</p>
+<pre><code>agents:
+  - id: pipeline-bot
+    budget:
+      daily_usd: 5.00
+      monthly_usd: 100.00
+      action: defer</code></pre>
+
+<h3>Budget Status API</h3>
+<pre><code>GET /admin/v1/models/budget/status?agent=pipeline-bot</code></pre>
+<p>Returns current spend versus each cap with percentage consumed:</p>
+<pre><code>{
+  "agentId": "pipeline-bot",
+  "daily": {
+    "limitUSD": 5.00,
+    "spentUSD": 3.42,
+    "percentUsed": 68.4,
+    "action": "defer"
+  },
+  "monthly": {
+    "limitUSD": 100.00,
+    "spentUSD": 47.80,
+    "percentUsed": 47.8,
+    "action": "defer"
+  }
+}</code></pre>
+
+<h3>Dashboard</h3>
+<p>The Budget section in agent detail shows colour-coded progress bars:</p>
+<ul>
+<li><b style="color:var(--green,#22c55e)">Green</b> — under 70% consumed</li>
+<li><b style="color:var(--amber,#f59e0b)">Amber</b> — 70–90% consumed</li>
+<li><b style="color:var(--red,#ef4444)">Red</b> — over 90% consumed</li>
+</ul>
+<p>Edit daily limit, monthly limit, and action in a compact inline form. "Remove Budget" clears all caps for the agent.</p>
+
+<h3>Cost Calculation</h3>
+<p>Spend is calculated from the <code>model_pricing</code> table: <code>(input_tokens × input_rate + output_tokens × output_rate) / 1,000,000</code>. Cached tokens use <code>cached_rate</code> when available.</p>
+<p>Built-in prices are approximate defaults. Update them to match your contract rates via the Pricing tab or <code>PUT /admin/v1/models/pricing</code>.</p>
+<p><b>Retroactive calculation:</b> Audit records stored with $0 cost (e.g., from before pricing was configured) are recalculated using the current pricing table when budget status is queried — historical spend is always accurate against the current price list.</p>
+
+<h3>Spend Caching</h3>
+<p>Budget checks use a 60-second spend cache to avoid a database query on every call. This means a burst of calls within the same 60-second window may briefly exceed the cap by the number of calls that land before the cache refreshes. If strict enforcement is required, consider setting the cap slightly below your true limit.</p>
+</div>`,
+
   api: `<div class="docs-content">
 <h2>API Reference</h2>
-<p>All admin endpoints are on <code>http://localhost:8090/admin/v1/</code>. No authentication required (localhost only).</p>
+<p>All admin endpoints are on <code>http://localhost:8090/admin/v1/</code>. No authentication required by default. When <code>admin_key</code> is configured, all admin endpoints require <code>Authorization: Bearer &lt;admin_key&gt;</code>.</p>
 
 <h3>Health</h3>
 <table>
@@ -887,6 +1136,36 @@ POST /admin/v1/approvals/{id}/deny
 <tr><td>POST</td><td><code>/slack/callback</code></td><td>Slack interactive payload handler</td></tr>
 </table>
 
+<h3>Model Proxy</h3>
+<table>
+<tr><th>Method</th><th>Path</th><th>Description</th></tr>
+<tr><td>POST</td><td><code>/v1/chat/completions</code></td><td>OpenAI-compatible LLM completions (streaming + non-streaming). Auth required when any agent tokens exist.</td></tr>
+<tr><td>GET</td><td><code>/v1/models</code></td><td>List available models. Always open (no auth required).</td></tr>
+<tr><td>GET</td><td><code>/admin/v1/providers</code></td><td>List all providers (secrets redacted, circuit states included)</td></tr>
+<tr><td>POST</td><td><code>/admin/v1/providers</code></td><td>Create provider</td></tr>
+<tr><td>PUT</td><td><code>/admin/v1/providers/{name}</code></td><td>Update provider (merge semantics — only supplied fields overwrite)</td></tr>
+<tr><td>DELETE</td><td><code>/admin/v1/providers/{name}</code></td><td>Delete provider</td></tr>
+<tr><td>POST</td><td><code>/admin/v1/providers/{name}/test</code></td><td>Send a test completion to verify provider connectivity</td></tr>
+<tr><td>POST</td><td><code>/admin/v1/providers/{name}/discover</code></td><td>Probe provider API for available models</td></tr>
+<tr><td>GET</td><td><code>/admin/v1/providers/credentials/{name}</code></td><td>List credentials for a provider (key values redacted)</td></tr>
+<tr><td>POST</td><td><code>/admin/v1/providers/credentials/{name}</code></td><td>Add a credential (label, apiKey, weight)</td></tr>
+<tr><td>DELETE</td><td><code>/admin/v1/providers/credentials/{name}/{id}</code></td><td>Remove a credential from the pool</td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/aliases</code></td><td>List all model aliases</td></tr>
+<tr><td>POST</td><td><code>/admin/v1/models/aliases</code></td><td>Create model alias</td></tr>
+<tr><td>PUT</td><td><code>/admin/v1/models/aliases/{name}</code></td><td>Update model alias</td></tr>
+<tr><td>DELETE</td><td><code>/admin/v1/models/aliases/{name}</code></td><td>Delete model alias</td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/pricing</code></td><td>Get pricing table (input/output/cached rates per 1M tokens)</td></tr>
+<tr><td>PUT</td><td><code>/admin/v1/models/pricing</code></td><td>Update pricing for one or more models</td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/usage</code></td><td>Per-call usage records. Query params: <code>agent</code>, <code>provider</code>, <code>from</code>, <code>limit</code></td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/usage/summary</code></td><td>Aggregated stats. Query params: <code>agent</code>, <code>provider</code></td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/usage/trend</code></td><td>Daily cost + token totals. Query param: <code>period</code> (e.g. <code>7d</code>)</td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/config</code></td><td>Get global model proxy settings (default_model, selection_strategy)</td></tr>
+<tr><td>PUT</td><td><code>/admin/v1/models/config</code></td><td>Set a global model proxy setting. Body: <code>{"key":"...","value":"..."}</code></td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/budget/status</code></td><td>Agent spend vs caps. Query param: <code>agent</code></td></tr>
+<tr><td>GET</td><td><code>/admin/v1/models/routing</code></td><td>Agent → default model mapping table</td></tr>
+<tr><td>PUT</td><td><code>/admin/v1/models/routing/bulk</code></td><td>Assign default model to multiple agents. Body: <code>{"agentIds":[],"model":"..."}</code> (empty <code>agentIds</code> = all)</td></tr>
+</table>
+
 <h3>MCP Endpoint</h3>
 <table>
 <tr><th>Method</th><th>Path</th><th>Description</th></tr>
@@ -952,6 +1231,58 @@ agent = Agent(
   URL: http://recall-mcp-gateway:8090/mcp
   Authentication Type: Bearer Token
   Token: rp_your_token</code></pre>
+
+<h3>Model Proxy (OpenAI-compatible)</h3>
+<p>Point any OpenAI SDK or LLM framework at the gateway's <code>/v1</code> endpoint. The same agent token works for both <code>/mcp</code> and <code>/v1</code> — no separate credentials needed.</p>
+<p><b>Python (openai SDK):</b></p>
+<pre><code>from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8090/v1",
+    api_key="rp_your_token"   # gateway token, not provider key
+)
+
+response = client.chat.completions.create(
+    model="fast",             # gateway alias or provider model name
+    messages=[{"role": "user", "content": "Summarise this report."}]
+)
+print(response.choices[0].message.content)</code></pre>
+
+<p><b>Node.js (openai SDK):</b></p>
+<pre><code>import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://localhost:8090/v1",
+  apiKey: "rp_your_token",
+});
+
+const response = await client.chat.completions.create({
+  model: "smart",
+  messages: [{ role: "user", content: "What's the status?" }],
+});
+console.log(response.choices[0].message.content);</code></pre>
+
+<p><b>LangChain (Python):</b></p>
+<pre><code>from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(
+    base_url="http://localhost:8090/v1",
+    api_key="rp_your_token",
+    model="fast",
+)
+response = llm.invoke("Summarise the quarterly report.")</code></pre>
+
+<p><b>curl:</b></p>
+<pre><code>curl http://localhost:8090/v1/chat/completions \\
+  -H "Authorization: Bearer rp_your_token" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "fast",
+    "messages": [{"role": "user", "content": "Hello!"}],
+    "stream": false
+  }'</code></pre>
+
+<p>Streaming works the same way — set <code>"stream": true</code> and consume the SSE response as normal.</p>
 
 <h3>Custom (Any Language)</h3>
 <p>Any MCP client that supports Streamable HTTP transport works. Send requests to <code>POST /mcp</code>.</p>

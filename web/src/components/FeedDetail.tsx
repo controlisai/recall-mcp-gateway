@@ -13,7 +13,7 @@ function redactPII(text: string): string {
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="mb-2">
-      <div className="text-[11px] text-muted-foreground uppercase tracking-wider font-semibold mb-1">{label}</div>
+      <div className="text-xs font-semibold text-foreground mb-1">{label}</div>
       <div className="text-xs font-mono text-foreground whitespace-pre-wrap break-all leading-relaxed">{children}</div>
     </div>
   )
@@ -44,12 +44,40 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
       onClick={e => e.stopPropagation()}
       className="mt-1.5 p-3 rounded-md border border-border"
     >
-      {/* Arguments */}
-      {entry.arguments && Object.keys(entry.arguments).length > 0 && (
-        <Section label="Arguments">
-          {formatArgs(entry.arguments, !showSensitive)}
-        </Section>
+      {/* Token Usage — model calls only */}
+      {entry.callType === 'model' && entry.arguments && (
+        (entry.arguments.input_tokens != null || entry.arguments.output_tokens != null) && (
+          <Section label="Usage">
+            <div className="flex items-center gap-4 text-xs font-mono">
+              {entry.arguments.input_tokens != null && (
+                <span><span className="text-muted-foreground">Input:</span> {Number(entry.arguments.input_tokens).toLocaleString()} tokens</span>
+              )}
+              {entry.arguments.output_tokens != null && (
+                <span><span className="text-muted-foreground">Output:</span> {Number(entry.arguments.output_tokens).toLocaleString()} tokens</span>
+              )}
+              {entry.arguments.cached_tokens != null && Number(entry.arguments.cached_tokens) > 0 && (
+                <span><span className="text-muted-foreground">Cached:</span> {Number(entry.arguments.cached_tokens).toLocaleString()} tokens</span>
+              )}
+              {entry.costPerCall != null && entry.costPerCall > 0 && (
+                <span><span className="text-muted-foreground">Cost:</span> ${entry.costPerCall.toFixed(6)}</span>
+              )}
+            </div>
+          </Section>
+        )
       )}
+
+      {/* Arguments — skip token fields for model calls (shown above) */}
+      {entry.arguments && Object.keys(entry.arguments).length > 0 && (() => {
+        const tokenKeys = new Set(['input_tokens', 'output_tokens', 'cached_tokens'])
+        const filteredArgs = entry.callType === 'model'
+          ? Object.fromEntries(Object.entries(entry.arguments).filter(([k]) => !tokenKeys.has(k)))
+          : entry.arguments
+        return Object.keys(filteredArgs).length > 0 ? (
+          <Section label="Arguments">
+            {formatArgs(filteredArgs, !showSensitive)}
+          </Section>
+        ) : null
+      })()}
 
       {/* Result preview */}
       {entry.result_preview && (

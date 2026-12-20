@@ -36,6 +36,7 @@ export interface Entry {
   traceId?: string
   hash?: string
   consentPhase?: string
+  callType?: string    // "tool" (default) or "model"
 }
 
 export interface ConnectionEvent {

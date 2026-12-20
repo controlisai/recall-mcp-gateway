@@ -31,7 +31,7 @@ export function ContextDrawer({ collapsed, onToggle, onAgentClick, onToolClick }
 
   return (
     <div
-      className={`ctx-drawer${collapsed ? ' collapsed' : ''} flex flex-col border-l border-border`}
+      className={`ctx-drawer${collapsed ? ' collapsed' : ''} flex flex-col border-l border-border bg-card`}
       style={{
         flex: collapsed ? '0 0 0%' : '0 0 40%',
         maxWidth: collapsed ? '0%' : '40%',

@@ -109,6 +109,109 @@ func (t *Tracker) Record(obs Observation) {
 	}
 }
 
+// ModelObservation is a single model call data point for baseline tracking.
+type ModelObservation struct {
+	AgentID     string
+	Model       string
+	Tokens      int   // total tokens (input + output)
+	CostUSD     float64
+	IsError     bool
+	SignalCount int
+	Timestamp   time.Time
+}
+
+// RecordModelCall processes a model call observation.
+// Key: "agent:model:{modelName}" to separate from MCP tool baselines.
+func (t *Tracker) RecordModelCall(obs ModelObservation) {
+	key := baselineKey(obs.AgentID, "model:"+obs.Model)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	bl, ok := t.baselines[key]
+	if !ok {
+		bl = &Baseline{
+			KnownArgFields: make(map[string]bool),
+			KnownArgValues: make(map[string][]string),
+			CreatedAt:      time.Now(),
+		}
+		t.baselines[key] = bl
+	}
+
+	bl.SampleCount++
+	bl.LastUpdateAt = obs.Timestamp
+	bl.LastSeen = time.Now()
+
+	alpha := t.alpha(bl)
+
+	// Update call rate
+	if bl.SampleCount > 1 {
+		hoursSinceStart := time.Since(bl.CreatedAt).Hours()
+		if hoursSinceStart > 0 {
+			currentRate := float64(bl.SampleCount) / hoursSinceStart
+			bl.MeanCallsPerHour = ewma(bl.MeanCallsPerHour, currentRate, alpha)
+			deviation := math.Abs(currentRate - bl.MeanCallsPerHour)
+			bl.StdDevCallsPerHour = ewma(bl.StdDevCallsPerHour, deviation, alpha)
+		}
+	}
+
+	// Update tokens per call
+	bl.MeanTokensPerCall = ewma(bl.MeanTokensPerCall, float64(obs.Tokens), alpha)
+
+	// Update cost per call
+	bl.MeanCostPerCall = ewma(bl.MeanCostPerCall, obs.CostUSD, alpha)
+
+	// Update error rate
+	errorVal := 0.0
+	if obs.IsError {
+		errorVal = 1.0
+	}
+	bl.MeanErrorRate = ewma(bl.MeanErrorRate, errorVal, alpha)
+
+	// Update signal rate
+	bl.MeanSignalsPerHour = ewma(bl.MeanSignalsPerHour, float64(obs.SignalCount), alpha)
+
+	// Track active hours/days
+	utc := obs.Timestamp.UTC()
+	bl.ActiveHours[utc.Hour()] = true
+	bl.ActiveDays[utc.Weekday()] = true
+
+	if !bl.BaselineReady {
+		hours := time.Since(bl.CreatedAt).Hours()
+		if bl.SampleCount >= MinSamplesForBaseline || hours >= MinHoursForBaseline {
+			bl.BaselineReady = true
+		}
+	}
+	if bl.BaselineSource == "default" && bl.SampleCount >= MinSamplesForBaseline {
+		bl.BaselineSource = "learned"
+	}
+}
+
+// ModelAnomalies checks for anomalies in model call patterns.
+// Returns anomaly signals if baseline is ready and values exceed thresholds.
+func (t *Tracker) ModelAnomalies(agentID, model string, tokens int, costUSD float64) []string {
+	bl := t.Get(agentID, "model:"+model)
+	if bl == nil || !bl.BaselineReady || bl.SampleCount < 10 {
+		return nil
+	}
+
+	var anomalies []string
+
+	// Token count anomaly: > 3x mean
+	if bl.MeanTokensPerCall > 0 && float64(tokens) > bl.MeanTokensPerCall*DeviationThreshold {
+		anomalies = append(anomalies, fmt.Sprintf("token count %d is %.1fx above mean %.0f",
+			tokens, float64(tokens)/bl.MeanTokensPerCall, bl.MeanTokensPerCall))
+	}
+
+	// Cost anomaly: > 3x mean
+	if bl.MeanCostPerCall > 0 && costUSD > bl.MeanCostPerCall*DeviationThreshold {
+		anomalies = append(anomalies, fmt.Sprintf("cost $%.4f is %.1fx above mean $%.4f",
+			costUSD, costUSD/bl.MeanCostPerCall, bl.MeanCostPerCall))
+	}
+
+	return anomalies
+}
+
 // Get returns the baseline for an (agent, tool) pair.
 // Falls back to wildcard ("*") baseline if no agent-specific baseline exists
 // (used for default profiles applied to all agents).

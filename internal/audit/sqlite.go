@@ -212,6 +212,7 @@ func migrateSchema(db *sql.DB) {
 		{8, "ALTER TABLE audit ADD COLUMN protocol_era TEXT DEFAULT ''"},
 		{9, "ALTER TABLE audit ADD COLUMN trace_id TEXT DEFAULT ''"},
 		{10, "ALTER TABLE audit ADD COLUMN hash TEXT DEFAULT ''"},
+		{11, "ALTER TABLE audit ADD COLUMN call_type TEXT DEFAULT 'tool'"},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -262,21 +263,21 @@ func (s *SQLiteStore) Log(entry Entry) {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		identity_source, protocol_era, trace_id, hash, call_type
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
+		identity_source, protocol_era, trace_id, hash, call_type
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
 		entry.Timestamp.Format(time.RFC3339Nano),
 		entry.RequestID, entry.AgentID, entry.UserID, entry.ActingFor, entry.DelegationDepth, entry.OrgID, entry.Tool, entry.Server,
 		entry.Decision, entry.DecisionReason, entry.MatchedRule, entry.MatchedRuleIndex, entry.MatchedRuleAction,
 		entry.Mode, entry.LatencyMs, argsJSON, entry.ResultPreview,
 		isErr, entry.ErrorMessage, entry.ErrorCategory, entry.CostPerCall, entry.EngineDecisionID, signalsJSON,
-		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash,
+		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType,
 	)
 	if err != nil {
 		slog.Error("sqlite insert error", "component", "audit", "error", err)
@@ -318,7 +319,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash
+		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool')
 		FROM audit ORDER BY id DESC LIMIT ?`)
 	rows, err := s.db.Query(q, limit)
 	if err != nil {
@@ -341,7 +342,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			&e.Decision, &e.DecisionReason, &e.MatchedRule, &e.MatchedRuleIndex, &e.MatchedRuleAction,
 			&e.Mode, &e.LatencyMs, &argsJSON, &e.ResultPreview,
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
-				&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash,
+			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 		)
 		if err != nil {
 			slog.Error("sqlite scan error", "component", "audit", "error", err)
@@ -375,7 +376,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash
+		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool')
 		FROM audit WHERE 1=1`
 	var args []any
 
@@ -439,7 +440,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 			&e.Decision, &e.DecisionReason, &e.MatchedRule, &e.MatchedRuleIndex, &e.MatchedRuleAction,
 			&e.Mode, &e.LatencyMs, &argsJSON, &e.ResultPreview,
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
-				&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash,
+			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 		)
 		if err != nil {
 			slog.Error("sqlite search scan error", "component", "audit", "error", err)

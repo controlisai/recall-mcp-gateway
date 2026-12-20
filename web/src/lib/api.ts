@@ -59,6 +59,15 @@ export interface AgentConfig {
   orgId?: string
   authRiskAccepted?: boolean
   authMethod?: string // "token", "jwt", "" (unset)
+  allowedModels?: string[]
+  modelAccessRestricted?: boolean
+  defaultModel?: string
+  budget?: {
+    dailyUsd: number
+    weeklyUsd: number
+    monthlyUsd: number
+    action: string // "defer" or "block"
+  }
 }
 
 export interface ServerConfig {
@@ -136,10 +145,269 @@ export interface RuleEntry {
   consentForm?: { title?: string; description?: string; fields?: string[] }
   delegationNotify?: string
   requiredScopes?: string[]
+  rule_type?: string  // "mcp" (default) or "model"
 }
 
-export function fetchRulesConfig() {
-  return apiFetch<{ rules: RuleEntry[]; count: number }>('/admin/v1/rules')
+export function fetchRulesConfig(ruleType?: string) {
+  const params = ruleType ? `?rule_type=${ruleType}` : ''
+  return apiFetch<{ rules: RuleEntry[]; count: number }>(`/admin/v1/rules${params}`)
+}
+
+// --- Providers ---
+
+export interface ProviderConfig {
+  name: string
+  type: string // openai, anthropic, ollama, azure, bedrock, google
+  base_url?: string
+  credential_set?: string // "configured" or empty
+  allowed_models?: string[]
+  is_default: boolean
+  priority: number
+  enabled: boolean
+  timeout_ms: number
+  max_retries: number
+  config?: Record<string, unknown>
+  updated_at?: string
+}
+
+export function fetchProviders() {
+  return apiFetch<{ providers: ProviderConfig[]; circuit_states?: Record<string, string> }>('/admin/v1/providers')
+}
+
+export interface ModelEntry {
+  id: string
+  object: string
+  created: number
+  owned_by: string
+}
+
+export function fetchModels() {
+  return apiFetch<{ object: string; data: ModelEntry[] }>('/v1/models')
+}
+
+export function addProvider(cfg: Partial<ProviderConfig> & { api_key?: string }) {
+  return apiFetch<ProviderConfig>('/admin/v1/providers', {
+    method: 'POST',
+    body: JSON.stringify(cfg),
+  })
+}
+
+export function updateProvider(name: string, cfg: Partial<ProviderConfig> & { api_key?: string }) {
+  return apiFetch<ProviderConfig>(`/admin/v1/providers/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify(cfg),
+  })
+}
+
+export function deleteProvider(name: string) {
+  return apiFetch<{ status: string; name: string }>(
+    `/admin/v1/providers/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function testProvider(name: string) {
+  return apiFetch<{ name: string; status: string; type: string; enabled: boolean }>(
+    `/admin/v1/providers/${encodeURIComponent(name)}/test`,
+    { method: 'POST' },
+  )
+}
+
+// --- Model Aliases ---
+
+export interface FallbackEntry {
+  provider: string
+  model: string
+}
+
+export interface ModelAlias {
+  alias: string
+  provider: string
+  model: string
+  fallback_provider?: string
+  fallback_model?: string
+  fallbacks?: FallbackEntry[]
+  enabled: boolean
+  updated_at?: string
+}
+
+export function fetchAliases() {
+  return apiFetch<{ aliases: ModelAlias[] }>('/admin/v1/models/aliases')
+}
+
+export function addAlias(alias: ModelAlias) {
+  return apiFetch<ModelAlias>('/admin/v1/models/aliases', {
+    method: 'POST',
+    body: JSON.stringify(alias),
+  })
+}
+
+export function updateAlias(name: string, alias: Partial<ModelAlias>) {
+  return apiFetch<ModelAlias>(`/admin/v1/models/aliases/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify(alias),
+  })
+}
+
+export function deleteAlias(name: string) {
+  return apiFetch<{ status: string; alias: string }>(
+    `/admin/v1/models/aliases/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  )
+}
+
+// --- Provider Credentials ---
+
+export interface ProviderCredential {
+  id: string
+  provider_name: string
+  label: string
+  key_set: string  // presence indicator hash
+  weight: number
+  enabled: boolean
+  created_at?: string
+  updated_at?: string
+  call_count?: number
+}
+
+export function fetchProviderCredentials(providerName: string) {
+  return apiFetch<{ credentials: ProviderCredential[]; count: number }>(
+    `/admin/v1/providers/credentials/${encodeURIComponent(providerName)}`,
+  )
+}
+
+export function addProviderCredential(providerName: string, cred: { label: string; api_key: string; weight: number }) {
+  return apiFetch<ProviderCredential>(
+    `/admin/v1/providers/credentials/${encodeURIComponent(providerName)}`,
+    { method: 'POST', body: JSON.stringify(cred) },
+  )
+}
+
+export function deleteProviderCredential(providerName: string, credID: string) {
+  return apiFetch<{ status: string; id: string }>(
+    `/admin/v1/providers/credentials/${encodeURIComponent(providerName)}/${encodeURIComponent(credID)}`,
+    { method: 'DELETE' },
+  )
+}
+
+// --- Provider Discovery ---
+
+export function discoverProviderModels(providerName: string) {
+  return apiFetch<{ provider: string; source: string; models: string[]; count: number }>(
+    `/admin/v1/providers/${encodeURIComponent(providerName)}/discover`,
+    { method: 'POST' },
+  )
+}
+
+// --- Model Config ---
+
+export function fetchModelConfig() {
+  return apiFetch<Record<string, string>>('/admin/v1/models/config')
+}
+
+export function updateModelConfig(config: Record<string, string>) {
+  return apiFetch<{ status: string }>('/admin/v1/models/config', {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  })
+}
+
+// --- Budget Status ---
+
+export interface BudgetStatus {
+  agent: string
+  daily_spend: number
+  weekly_spend: number
+  monthly_spend: number
+  daily_limit?: number
+  weekly_limit?: number
+  monthly_limit?: number
+  daily_pct?: number
+  weekly_pct?: number
+  monthly_pct?: number
+  action?: string
+}
+
+export function fetchBudgetStatus(agentID: string) {
+  return apiFetch<BudgetStatus>(`/admin/v1/models/budget/status?agent=${encodeURIComponent(agentID)}`)
+}
+
+// --- Routing ---
+
+export interface RoutingEntry {
+  agent_id: string
+  default_model: string
+  archetype?: string
+}
+
+export function fetchRouting() {
+  return apiFetch<{ routing: RoutingEntry[]; count: number }>('/admin/v1/models/routing')
+}
+
+export function bulkUpdateRouting(defaultModel: string, agentIDs?: string[]) {
+  return apiFetch<{ status: string; updated: number }>('/admin/v1/models/routing/bulk', {
+    method: 'PUT',
+    body: JSON.stringify({ default_model: defaultModel, agent_ids: agentIDs || [] }),
+  })
+}
+
+// --- Model Pricing ---
+
+export interface ModelPricing {
+  model: string
+  provider_type: string
+  input_per_million: number
+  output_per_million: number
+  cached_per_million: number
+  source: string // "builtin" or "custom"
+  updated_at?: string
+}
+
+export function fetchPricing() {
+  return apiFetch<{ pricing: ModelPricing[] }>('/admin/v1/models/pricing')
+}
+
+export function updatePricing(entries: ModelPricing[]) {
+  return apiFetch<{ status: string }>('/admin/v1/models/pricing', {
+    method: 'PUT',
+    body: JSON.stringify(entries),
+  })
+}
+
+// --- Usage Trend ---
+
+export interface UsageTrendPoint {
+  date: string
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+}
+
+export function fetchUsageTrend(period?: string) {
+  const q = period ? `?period=${period}` : ''
+  return apiFetch<{ trend: UsageTrendPoint[]; period: string }>(`/admin/v1/models/usage/trend${q}`)
+}
+
+// --- Model Usage ---
+
+export interface ModelUsageSummary {
+  total_calls: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cost_usd: number
+  by_agent?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+  by_model?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+  by_provider?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+}
+
+export function fetchModelUsageSummary(params?: { agent?: string; provider?: string; from?: string }) {
+  const q = new URLSearchParams()
+  if (params?.agent) q.set('agent', params.agent)
+  if (params?.provider) q.set('provider', params.provider)
+  if (params?.from) q.set('from', params.from)
+  const qs = q.toString()
+  return apiFetch<ModelUsageSummary>(`/admin/v1/models/usage/summary${qs ? '?' + qs : ''}`)
 }
 
 // --- Audit Stats (dashboard) ---
@@ -271,6 +539,8 @@ export interface CompliancePreview {
     totalAgents?: number
     toolDetails?: Array<{ name?: string; governed: boolean; dominantRoute?: string }>
     opsChecklist?: Record<string, boolean>
+    totalModelsInUse?: number
+    governedModels?: number
   }
 }
 
@@ -396,7 +666,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[] }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

@@ -1,6 +1,6 @@
 import {
   Server, Plug, Wrench, Shield, Bot, KeyRound, Scale,
-  Ban, ShieldCheck, Clock, Gauge,
+  Ban, ShieldCheck, Clock, Gauge, Cpu, ArrowRightLeft, DollarSign, Hash,
 } from 'lucide-react'
 import type { PageStats, StatItem } from '@/hooks/use-page-stats'
 import { StatsStripContainer, StatChip, StatsStripDivider } from './StatsStripLayout'
@@ -11,6 +11,7 @@ const iconMap: Record<string, React.ComponentType<{ size?: number; className?: s
   server: Server, plug: Plug, wrench: Wrench, shield: Shield,
   bot: Bot, 'key-round': KeyRound, scale: Scale, ban: Ban,
   'shield-check': ShieldCheck, clock: Clock, gauge: Gauge,
+  cpu: Cpu, 'arrow-right-left': ArrowRightLeft, 'dollar-sign': DollarSign, hash: Hash,
 }
 
 function toStripItem(item: StatItem) {

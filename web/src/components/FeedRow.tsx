@@ -1,8 +1,42 @@
 import { memo, useState } from 'react'
+import { Cpu } from 'lucide-react'
 import type { Entry } from '@/lib/types'
 import { FeedDetail } from './FeedDetail'
+import { Badge } from '@/components/ui/badge'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
+
+function isModelCall(entry: Entry): boolean {
+  return entry.callType === 'model'
+}
+
+function formatCost(usd: number): string {
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  if (usd >= 0.01) return `$${usd.toFixed(4)}`
+  if (usd >= 0.0001) return `$${usd.toFixed(6)}`
+  return `$${usd.toPrecision(2)}`
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(n)
+}
+
+function modelArgSummary(entry: Entry): string | null {
+  const args = entry.arguments
+  if (!args) return null
+  const input = args.input_tokens as number | undefined
+  const output = args.output_tokens as number | undefined
+  if (input == null && output == null) return null
+  const parts: string[] = []
+  if (input != null) parts.push(`${formatTokens(input)} in`)
+  if (output != null) parts.push(`${formatTokens(output)} out`)
+  if (entry.costPerCall != null && entry.costPerCall > 0) {
+    parts.push(formatCost(entry.costPerCall))
+  }
+  return parts.join(' · ')
+}
 
 function edgeColor(entry: Entry): string {
   if (entry.isError) return 'var(--amber)'
@@ -173,8 +207,11 @@ interface FeedRowProps {
   onAgentClick?: (agentId: string) => void
 }
 
-function navigateToRule(tool: string, server: string, action: string, agent?: string) {
-  sessionStorage.setItem('prefillRule', JSON.stringify({ tool, server, action, reason: '', agent }))
+function navigateToRule(tool: string, server: string, action: string, agent?: string, isModel?: boolean) {
+  sessionStorage.setItem('prefillRule', JSON.stringify({
+    tool, server, action, reason: '', agent,
+    rule_type: isModel ? 'model' : 'mcp',
+  }))
   window.location.hash = 'rules'
 }
 
@@ -182,7 +219,10 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
   const [expanded, setExpanded] = useState(false)
 
   const isSystem = entry.agentId === 'system' || entry.tool === '(server-lifecycle)'
-  const argKeys = entry.arguments ? Object.keys(entry.arguments) : []
+  const isModel = isModelCall(entry)
+  const modelSummary = isModel ? modelArgSummary(entry) : null
+
+  const argKeys = !isModel && entry.arguments ? Object.keys(entry.arguments) : []
   const argSummary = argKeys.length > 0
     ? argKeys.slice(0, 3).map(k => {
         const v = entry.arguments![k]
@@ -224,15 +264,17 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
 
       {/* Main content */}
       <div style={{ minWidth: 0 }}>
-        {/* Tool line */}
+        {/* Tool/Model line */}
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px' }}>
+          {isModel && <Cpu size={13} className="text-primary mr-1 shrink-0" />}
           <span style={{
             fontSize: '13px', fontWeight: 600, fontFamily: MONO,
             color: isSystem ? 'var(--muted)' : 'var(--text)',
           }}>
             {entry.tool}
           </span>
-          {classificationBadge(classification)}
+          {isModel && <Badge variant="secondary" className="ml-1.5 text-[10px] px-1.5 py-0 h-4 font-mono">LLM</Badge>}
+          {!isModel && classificationBadge(classification)}
           {eraBadge(entry.protocolEra)}
           {identityBadge(entry.identitySource)}
           {decisionBadge(entry)}
@@ -272,7 +314,14 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
           )}
         </div>
 
-        {/* Argument summary */}
+        {/* Model token/cost summary */}
+        {modelSummary && (
+          <div className="font-mono text-[11px] text-muted-foreground mt-0.5 opacity-80">
+            {modelSummary}
+          </div>
+        )}
+
+        {/* Argument summary (tool calls only) */}
         {argSummary && (
           <div style={{
             fontSize: '11px', color: 'var(--muted)', fontFamily: MONO,
@@ -320,7 +369,7 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
             fontSize: '10px', fontFamily: MONO, color: 'var(--muted)',
             marginTop: '1px',
           }}>
-            ${entry.costPerCall.toFixed(4)}
+            {formatCost(entry.costPerCall)}
           </div>
         )}
       </div>
@@ -333,6 +382,7 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
 
 function HoverActions({ entry }: { entry: Entry }) {
   if (entry.agentId === 'system') return null
+  const isModel = isModelCall(entry)
 
   return (
     <div
@@ -345,9 +395,9 @@ function HoverActions({ entry }: { entry: Entry }) {
         boxShadow: '0 2px 8px rgba(0,0,0,0.2)', zIndex: 5,
       }}
     >
-      <HoverBtn label="block" danger onClick={() => navigateToRule(entry.tool, entry.server, 'block', entry.agentId)} />
-      <HoverBtn label="rate limit" onClick={() => navigateToRule(entry.tool, entry.server, 'rate_limit', entry.agentId)} />
-      <HoverBtn label="inspect" onClick={() => navigateToRule(entry.tool, entry.server, 'require_approval', entry.agentId)} />
+      <HoverBtn label="block" danger onClick={() => navigateToRule(entry.tool, entry.server, 'block', entry.agentId, isModel)} />
+      <HoverBtn label="rate limit" onClick={() => navigateToRule(entry.tool, entry.server, 'rate_limit', entry.agentId, isModel)} />
+      {!isModel && <HoverBtn label="inspect" onClick={() => navigateToRule(entry.tool, entry.server, 'require_approval', entry.agentId, false)} />}
     </div>
   )
 }

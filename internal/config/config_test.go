@@ -595,3 +595,33 @@ agents:
 		t.Errorf("error = %q, want RFC3339 mention", err.Error())
 	}
 }
+
+func TestHasModelAccess(t *testing.T) {
+	tests := []struct {
+		name        string
+		agent       AgentConfig
+		model       string
+		want        bool
+	}{
+		{"unrestricted agent allows all", AgentConfig{}, "gpt-4o", true},
+		{"restricted with no patterns blocks all", AgentConfig{ModelAccessRestricted: true}, "gpt-4o", false},
+		{"exact match", AgentConfig{AllowedModels: []string{"gpt-4o"}}, "gpt-4o", true},
+		{"exact match case insensitive", AgentConfig{AllowedModels: []string{"GPT-4o"}}, "gpt-4o", true},
+		{"no match", AgentConfig{AllowedModels: []string{"gpt-4o"}}, "claude-3-haiku", false},
+		{"wildcard suffix", AgentConfig{AllowedModels: []string{"claude-*"}}, "claude-3-haiku", true},
+		{"wildcard suffix no match", AgentConfig{AllowedModels: []string{"claude-*"}}, "gpt-4o", false},
+		{"wildcard prefix", AgentConfig{AllowedModels: []string{"*-preview"}}, "gpt-4o-preview", true},
+		{"star matches all", AgentConfig{AllowedModels: []string{"*"}}, "anything", true},
+		{"multiple patterns", AgentConfig{AllowedModels: []string{"claude-*", "gpt-*"}}, "gpt-4o", true},
+		{"complex glob", AgentConfig{AllowedModels: []string{"gpt-4*-mini"}}, "gpt-4o-mini", true},
+		{"complex glob no match", AgentConfig{AllowedModels: []string{"gpt-4*-mini"}}, "gpt-4o", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.agent.HasModelAccess(tt.model)
+			if got != tt.want {
+				t.Errorf("HasModelAccess(%q) = %v, want %v", tt.model, got, tt.want)
+			}
+		})
+	}
+}

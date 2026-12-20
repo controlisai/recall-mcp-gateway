@@ -24,7 +24,7 @@ export function TopTools({ onToolClick }: TopToolsProps) {
     classMap.set(t.name, t.classification)
   }
 
-  const toolStats = topTools.slice(0, 10)
+  const toolStats = topTools.slice(0, 5)
   const maxCount = toolStats.length > 0 ? toolStats[0].count : 1
 
   if (toolStats.length === 0) {

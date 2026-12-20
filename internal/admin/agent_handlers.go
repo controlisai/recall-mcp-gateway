@@ -297,6 +297,19 @@ func (h *AgentHandlers) Agents() []config.AgentConfig {
 	return copied
 }
 
+// UpdateDefaultModel sets the default model for an agent (thread-safe).
+func (h *AgentHandlers) UpdateDefaultModel(agentID, defaultModel string) {
+	h.mu.Lock()
+	for i := range h.agents {
+		if h.agents[i].ID == agentID {
+			h.agents[i].DefaultModel = defaultModel
+			break
+		}
+	}
+	h.persist()
+	h.mu.Unlock()
+}
+
 func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -319,6 +332,10 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			Source                 string   `json:"source,omitempty"`
 			AuthRiskAccepted       bool     `json:"authRiskAccepted,omitempty"`
 			AuthMethod             string   `json:"authMethod,omitempty"`
+			AllowedModels          []string            `json:"allowedModels"`
+			ModelAccessRestricted  bool                `json:"modelAccessRestricted"`
+			DefaultModel           string              `json:"defaultModel,omitempty"`
+			Budget                 *config.ModelBudget `json:"budget,omitempty"`
 		}
 		agents := make([]agentResponse, len(h.agents))
 		for i, a := range h.agents {
@@ -338,6 +355,10 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			if acked == nil {
 				acked = []string{}
 			}
+			allowedModels := a.AllowedModels
+			if allowedModels == nil {
+				allowedModels = []string{}
+			}
 			agents[i] = agentResponse{
 				ID:                     a.ID,
 				Archetype:              a.Archetype,
@@ -352,6 +373,10 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				Source:                 a.Source,
 				AuthRiskAccepted:       a.AuthRiskAccepted,
 				AuthMethod:             a.AuthMethod,
+				AllowedModels:          allowedModels,
+				ModelAccessRestricted:  a.ModelAccessRestricted,
+				DefaultModel:           a.DefaultModel,
+				Budget:                 a.Budget,
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{
@@ -502,16 +527,24 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				if acked == nil {
 					acked = []string{}
 				}
+				allowedModels := a.AllowedModels
+				if allowedModels == nil {
+					allowedModels = []string{}
+				}
 				json.NewEncoder(w).Encode(map[string]any{
-					"id":                a.ID,
-					"product":           a.Product,
-					"allowedServers":    servers,
-					"blockedTools":      blocked,
-					"hiddenTools":       hidden,
-					"acknowledgedTools": acked,
-					"orgId":             a.OrgID,
-					"hasToken":          a.TokenHash != "",
-					"source":            a.Source,
+					"id":                    a.ID,
+					"product":               a.Product,
+					"allowedServers":        servers,
+					"blockedTools":          blocked,
+					"hiddenTools":           hidden,
+					"acknowledgedTools":     acked,
+					"orgId":                 a.OrgID,
+					"hasToken":              a.TokenHash != "",
+					"source":                a.Source,
+					"allowedModels":         allowedModels,
+					"modelAccessRestricted": a.ModelAccessRestricted,
+					"defaultModel":          a.DefaultModel,
+					"budget":                a.Budget,
 				})
 				return
 			}
@@ -545,15 +578,19 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 
 	case http.MethodPut:
 		var body struct {
-			AllowedServers    *[]string `json:"allowedServers,omitempty"`
-			BlockedTools      *[]string `json:"blockedTools,omitempty"`
-			HiddenTools       *[]string `json:"hiddenTools,omitempty"`
-			AcknowledgedTools *[]string `json:"acknowledgedTools,omitempty"`
-			OrgID             *string   `json:"orgId,omitempty"`
-			Product           *string   `json:"product,omitempty"`
-			Archetype         *string   `json:"archetype,omitempty"`
-			AuthRiskAccepted  *bool     `json:"authRiskAccepted,omitempty"`
-			AuthMethod        *string   `json:"authMethod,omitempty"`
+			AllowedServers       *[]string `json:"allowedServers,omitempty"`
+			BlockedTools         *[]string `json:"blockedTools,omitempty"`
+			HiddenTools          *[]string `json:"hiddenTools,omitempty"`
+			AcknowledgedTools    *[]string `json:"acknowledgedTools,omitempty"`
+			OrgID                *string   `json:"orgId,omitempty"`
+			Product              *string   `json:"product,omitempty"`
+			Archetype            *string   `json:"archetype,omitempty"`
+			AuthRiskAccepted     *bool     `json:"authRiskAccepted,omitempty"`
+			AuthMethod           *string   `json:"authMethod,omitempty"`
+			AllowedModels        *[]string          `json:"allowedModels,omitempty"`
+			ModelAccessRestricted *bool             `json:"modelAccessRestricted,omitempty"`
+			DefaultModel         *string            `json:"defaultModel,omitempty"`
+			Budget               *config.ModelBudget `json:"budget,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -620,6 +657,22 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					// Switching to JWT: clear the token hash (identity comes from JWT sub claim)
 					if *body.AuthMethod == config.AuthMethodJWT {
 						h.agents[i].TokenHash = ""
+					}
+				}
+				if body.AllowedModels != nil {
+					h.agents[i].AllowedModels = *body.AllowedModels
+				}
+				if body.ModelAccessRestricted != nil {
+					h.agents[i].ModelAccessRestricted = *body.ModelAccessRestricted
+				}
+				if body.DefaultModel != nil {
+					h.agents[i].DefaultModel = *body.DefaultModel
+				}
+				if body.Budget != nil {
+					if body.Budget.DailyUSD == 0 && body.Budget.MonthlyUSD == 0 {
+						h.agents[i].Budget = nil // clear budget
+					} else {
+						h.agents[i].Budget = body.Budget
 					}
 				}
 				found = true

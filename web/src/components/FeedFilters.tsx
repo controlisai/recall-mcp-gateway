@@ -9,6 +9,7 @@ export interface FeedFilterState {
   search: string
   server: string
   agent: string
+  callType: string  // '' = all, 'tool' = tools only, 'model' = models only
   blocked: boolean
   signals: boolean
   errors: boolean
@@ -75,6 +76,18 @@ export function FeedFilters({ filters, onChange }: FeedFiltersProps) {
         <SelectContent>
           <SelectItem value="__all__">All agents</SelectItem>
           {agentNames.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+        </SelectContent>
+      </Select>
+
+      {/* Call type filter */}
+      <Select value={filters.callType || '__all__'} onValueChange={v => set({ callType: v === '__all__' ? '' : v })}>
+        <SelectTrigger className="h-8 w-auto min-w-[100px] text-[13px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">All calls</SelectItem>
+          <SelectItem value="tool">Tools only</SelectItem>
+          <SelectItem value="model">Models only</SelectItem>
         </SelectContent>
       </Select>
 

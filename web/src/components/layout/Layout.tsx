@@ -10,7 +10,7 @@ import { AgentsList } from '@/components/AgentsList'
 import { RulesEditor } from '@/components/RulesEditor'
 import { SettingsTab } from '@/components/SettingsTab'
 import { DocsTab } from '@/components/DocsTab'
-import { ModelsPlaceholder } from '@/components/ModelsPlaceholder'
+import { ModelsPage } from '@/components/ModelsPage'
 import { usePageStats } from '@/hooks/use-page-stats'
 import type { PageId } from '@/lib/types'
 
@@ -50,7 +50,7 @@ function PageContent({ page }: { page: PageId }) {
     case 'rules':
       return <RulesEditor />
     case 'models':
-      return <ModelsPlaceholder />
+      return <ModelsPage />
     case 'settings':
       return <SettingsTab />
     case 'docs':

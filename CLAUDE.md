@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # recall-mcp-gateway
 
-MCP governance gateway that sits between AI agents and upstream MCP tool servers, adding visibility, auto-detection, and control.
+MCP governance gateway that sits between AI agents and upstream MCP tool servers AND LLM model providers, adding visibility, auto-detection, and control.
 
 ## Architecture Overview
 
@@ -14,6 +14,12 @@ cmd/gateway/main.go       Entry point — flags, config, HTTP server, wiring (al
 internal/
   proxy/                     Agent-facing MCP server (streamable HTTP). Two-layer eval:
                              local rules (fast) → engine /decide (connected mode, full policy)
+  models/                    Model proxy — OpenAI-compatible /v1/chat/completions endpoint.
+                             Provider adapters (OpenAI, Anthropic, Ollama), registry (model→provider
+                             resolution with alias support), cost calculator, streaming SSE proxy.
+    openai/                  OpenAI adapter (passthrough + response parsing)
+    anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
+    ollama/                  Ollama adapter (OpenAI-compat passthrough)
   upstream/                  Upstream MCP server pool: mcp-go client wrapper, circuit breaker,
                              auto-reconnect, idle cleanup, merged tool registry
   config/                    YAML config loading, validation, persistence
@@ -280,14 +286,14 @@ Dynamic server lifecycle management via dashboard and API:
 | **Single-pod (PostgreSQL)** | `postgres.url` set, no `redis` | PostgreSQL | none | Single node, PG durability |
 | **Multi-pod** | `postgres.url` + `redis.url` | PostgreSQL (shared) | rate limit + SSE only | Production HA |
 
-### Database Tables (13 tables, identical schema on both backends)
+### Database Tables (17 tables, identical schema on both backends)
 
 | Table | Contents |
 |-------|----------|
 | `servers` | Upstream MCP server configs |
 | `agents` | All agent configs |
-| `rules` | Governance rules (position-ordered) |
-| `audit` | Audit log entries + hash chain |
+| `rules` | Governance rules (position-ordered, `rule_type`: mcp or model) |
+| `audit` | Audit log entries + hash chain (`call_type`: tool or model) |
 | `compliance_scores` | Daily compliance score history |
 | `approvals` | Pending/resolved approval entries |
 | `revocations` | Revoked token hashes with TTL |
@@ -297,6 +303,12 @@ Dynamic server lifecycle management via dashboard and API:
 | `server_health` | Server latency baselines |
 | `oauth_tokens` | Built-in OAuth client registrations |
 | `schema_version` | Migration tracking |
+| `providers` | LLM provider configs (name, type, encrypted API key, allowed models) |
+| `model_pricing` | Per-model token pricing (input/output/cached per 1M, builtin or custom) |
+| `model_usage` | Per-call LLM usage records (tokens, cost, latency, status) |
+| `model_aliases` | Virtual model names → provider + model resolution |
+| `model_config` | Key-value global model proxy settings (default_model, selection_strategy) |
+| `provider_credentials` | Multiple API keys per provider (weighted rotation, rate-limit tracking) |
 
 ### Multi-Pod Sync (PostgreSQL + LISTEN/NOTIFY)
 
@@ -377,7 +389,92 @@ web/
 - **Card** (`web/src/components/ui/card.tsx`): Base card component — `border border-border` (no shadow). Used for general containment.
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
-- **ModelsPlaceholder**: "Coming soon" page for future LLM model proxy feature.
+- **ModelsPage** (`web/src/components/ModelsPage.tsx`): Full Models page with 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers with Config/Ops sub-tabs.
+
+### Standardized UI Primitives
+
+Three shared components enforce visual consistency across all dashboard pages. **Always use these** — never inline equivalent styles.
+
+**SubTab** (`web/src/components/ui/sub-tab.tsx`): Underline-style tab buttons.
+- `SubTabBar` — container with `border-b border-border px-5 bg-card`. Accepts `trailing` slot for right-aligned controls.
+- `SubTab` — individual tab: `text-sm font-medium`, icon `size={14}`, active = `border-b-primary font-semibold`.
+- `DetailTabBar` — variant for master-detail right panels (adds `-mx-5 px-5 mb-5` to span full panel width).
+- Used by: Activity (Live/Audit/Sequences), Rules (MCP Tools/Models), Models (Providers/Aliases/Pricing), Agent detail (Config/Ops), Provider detail (Config/Ops).
+
+**DataTable** (`web/src/components/ui/data-table.tsx`): Flat table primitives — no outer border, no rounded corners.
+- `TableHeader` — grid header: `text-[11px] font-medium text-muted-foreground uppercase tracking-wider`, `px-5 py-2.5`, `border-b border-border`.
+- `TableRow` — grid row: `fontSize: 13px`, `px-5 py-3`, `border-t border-border`, `hover:bg-muted/30`.
+- `TableAction` — inline action button: `text-xs font-medium`, variants: `default` (muted), `primary` (blue), `danger` (red on hover). Icon size `14px`.
+- `CellPrimary` — `font-mono font-medium text-foreground truncate` (identifiers, first column).
+- `CellSecondary` — `font-mono text-muted-foreground truncate` (supporting data).
+- Both accept `template` (CSS grid `gridTemplateColumns` string) for column layout.
+- Used by: Rules table, Pricing table, Aliases table.
+
+**StatsStrip** (page-level): Rendered by `Layout.tsx` via `usePageStats` hook + `PageStatsStrip`.
+- All pages with stats use `variant: 'detailed'` (large number, icon, label, description line).
+- Stats data fetched in the hook, not in the page component. Pages that need stats add a case in `use-page-stats.ts`.
+- Never render an inline stats strip inside a page — always go through the hook.
+
+**SectionHeader** (`web/src/components/ui/section-header.tsx`): Section title + description for detail panels and content areas.
+- Title: `text-sm font-semibold text-foreground`. Description: `text-xs text-muted-foreground`.
+- Optional `children` slot for right-aligned actions (buttons, links).
+- Always use this for section headers in detail panels — never use `text-[10px] uppercase tracking-wider`.
+- Used by: Provider Config/Ops, Agent Config/Ops, Server detail, Aliases/Pricing/Routing tabs.
+
+### Content Area Layout Patterns
+
+Detail panels and content areas follow these layout rules:
+
+**Section headers — normal case, not screaming:**
+- `text-sm font-semibold text-foreground` for titles (use `SectionHeader` component)
+- Description line under each header explaining what the section controls
+- Never use `text-[10px] uppercase tracking-wider` — that pattern is retired
+
+**Row separators — light dividers:**
+- Key-value rows use `divide-y divide-border/50` (50% opacity border)
+- No `rounded-lg border border-border` section wrappers in detail panels
+- Bordered cards only for interactive form areas (add-credential form) or floating elements
+
+**Section spacing:**
+- `space-y-7` (28px) between sections within a column
+- `gap-8` (32px) between columns in 2-column layouts
+- `mb-7` between full-width sections
+
+**Table content — no bold:**
+- Values in key-value rows use `font-mono` without `font-medium` or `font-semibold`
+- Section headers are the only bold elements — content stays regular weight
+
+**Two-column vs single-column — based on content growth:**
+- Analyze which sections are fixed-height vs growing (lists, credentials, models)
+- Fixed config goes in one column, growing lists in the other
+- Sections needing full width (tool chip wrapping, progress bars, data tables) stay single-column
+- Same tab can mix: 2-column row → 2-column row → single-column section
+
+**Current page layouts:**
+
+| Page | Tab | Layout |
+|------|-----|--------|
+| Provider Config | Left: Connection + Limits + Edit/Test. Right: Allowed Models (Sheet) + API Keys | 2-col |
+| Provider Ops | Left: Usage + Circuit + Metrics. Right: Top Agents + Top Models | 2-col |
+| Agent Config | Row 1 (2-col): Identity + Auth. Row 2 (2-col): Server Access (Sheet) + Model Access (Sheet). Row 3+: Budget, Permissions, Rules (1-col) | Mixed |
+| Agent Ops | Left: Tool Calls + Signals. Right: Model Usage + Top Models | 2-col |
+| Server Detail | Tools (1-col, full width for chip wrapping). Connection History (1-col) | 1-col |
+| Aliases/Pricing/Routing | Section header + DataTable (full width) | 1-col |
+| Settings | Left: Gateway Mode, Auth, Audit Storage. Right: Connect Agent, Approvals, Notifications, Observability. Bottom collapsed: Platform Connection | 2-col + collapsed |
+| Insights | Left: Recommendations (bg-card). Right: Compliance Preview (bg-card) | 2-col |
+| Activity | Feed (bg-card) + ContextDrawer sidebar (bg-card) | Main + sidebar |
+
+**Sheet pattern for growing lists:** Server Access, Model Access, and Provider Allowed Models all use slide-in Sheets for editing. View mode shows compact tags; pencil icon opens the Sheet. Changes are batched and saved together.
+
+**Provider API key management:** API keys are stored exclusively in the `provider_credentials` table (credential pool), never on `ProviderConfig.APIKey`. When creating a provider with an API key, the backend auto-creates a credential entry with label "default" and weight 1. The Connection section shows no API key row — key management lives in the API Keys section.
+
+**Model proxy auth enforcement:** When agent tokens exist in the system, anonymous callers are blocked on `/v1/chat/completions` (401). Same behavior as MCP `tools/call`. `/v1/models` remains open (like `tools/list`). Enforced via `AuthEnforced` func on `HandlerDeps`.
+
+**Streaming credential injection:** Both streaming and non-streaming model calls inject credentials from the `CredentialPool` into the request context. The Anthropic adapter sets `stream: true` in the request body for streaming calls.
+
+**OpenAI max_tokens compatibility:** The OpenAI adapter auto-converts `max_tokens` → `max_completion_tokens` for newer models. If client sends `max_completion_tokens` directly, it takes precedence.
+
+**Model list filtering:** `GET /v1/models` returns aliases (grouped under `owned_by: "aliases"`) + provider `allowed_models`. Pricing table models are only included for provider types where NO provider of that type has explicit `allowed_models` configured. Discovery endpoint (`/admin/v1/providers/{name}/discover`) injects credentials from the pool for live API discovery.
 
 ## Agent Authentication
 
@@ -386,7 +483,7 @@ Three methods active simultaneously, detected by `Authorization` header format:
 - **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS). All validation is local — JWKS public key fetched once, cached 1 hour, kid-miss triggers immediate re-fetch.
 - **Anonymous** (no header): Agent identified by `clientInfo.name` from MCP `initialize` handshake.
 
-When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`).
+When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`). When tokens exist, anonymous callers are blocked on tool calls and model completions.
 
 `tools/list` is never blocked for unauthorized clients — only `tools/call` requires auth.
 
@@ -402,6 +499,73 @@ When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `
 - Auto-detect: `transport: "http"` tries streamable HTTP first, falls back to SSE on 4xx at initialization.
 - SSE servers always get `ServerEra = "legacy"` regardless of protocol version.
 - Era must be set explicitly in both `Pool.Connect()` and `Pool.AddServer()` paths.
+
+## Model Proxy (internal/models/)
+
+OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gateway instead of providers directly.
+
+**Architecture:** Same agent identity resolution as MCP path (Bearer token, JWT, anonymous). Gateway holds real provider API keys — agents never see them (virtual keys).
+
+**Provider adapters:** OpenAI (passthrough), Anthropic (OpenAI→Messages API translation), Ollama (OpenAI-compat). Each implements `Adapter` interface with `Complete()` and `StreamComplete()`.
+
+**Resolution flow:** model name → check aliases → infer provider type from name → find best provider (priority + is_default + allowed_models) → call adapter.
+
+**Model governance rules:** Same rules engine, `rule_type: "model"`. Rule matching: tool→model (glob), server→provider, agent. Actions: allow, block, rate_limit. Evaluated before provider call.
+
+**PII detection:** `ContentScanner` scans all prompt messages before forwarding. Signals logged in audit (observe-only, not blocking).
+
+**Cost tracking:** `CostCalculator` with built-in price table (22 models seeded). Per-call usage in `model_usage` table. Cost computed from `model_pricing` table.
+
+**Streaming:** SSE proxy — chunks forwarded to agent via `http.Flusher`, tokens accumulated from final chunk for cost tracking. Anthropic SSE events translated to OpenAI chunk format on the fly.
+
+**Admin API:**
+- `GET/POST/PUT/DELETE /admin/v1/providers` — provider CRUD
+- `GET/POST /admin/v1/models/aliases`, `PUT/DELETE /admin/v1/models/aliases/{name}` — alias CRUD
+- `GET/PUT /admin/v1/models/pricing` — price table management
+- `GET /admin/v1/models/usage` — per-call usage records (filterable)
+- `GET /admin/v1/models/usage/summary` — aggregated stats (agent/provider filters)
+- `GET /admin/v1/models/usage/trend?period=7d` — daily cost/token totals
+
+**Provider API key handling:** `ProviderConfig.APIKey` uses `json:"-"` to prevent leaking in responses. Create/update handlers use `providerRequest` wrapper struct to decode `api_key` from request bodies, then assign it to the config before saving.
+
+**Config:** `providers` section in YAML with `${ENV_VAR}` expansion. `model_aliases` section. DB-only architecture — YAML seeds on first run, DB is authoritative.
+
+**Per-agent model access control:** `AgentConfig` has `AllowedModels` (glob patterns), `ModelAccessRestricted` (explicit restriction flag), `DefaultModel` (fallback when request omits model). `HasModelAccess()` method with case-insensitive glob matching. Enforced in `handler.go` before model resolution — 403 if denied. Fields auto-persist via JSON `data` column.
+
+**Model discovery:** `GET /v1/models` returns OpenAI-compatible model list. Sources: enabled aliases + provider `allowed_models`. Filtered by calling agent's `AllowedModels` patterns. Handler in `internal/models/models_list.go`.
+
+**Global model config:** `model_config` key-value table. `GET/PUT /admin/v1/models/config`. Supports `default_model` key — used when agent request has no model and agent has no `DefaultModel`. Handler resolution: agent default → global default → error.
+
+**Fallback provider chain:** `ModelAlias.Fallbacks` ordered list of `FallbackEntry{Provider, Model}`. Backward compat with legacy `fallback_provider`/`fallback_model`. `Registry.ResolveChain()` returns ordered list of candidates. Handler iterates chain, retrying on `IsRetryable()` errors (5xx, 429). Streaming uses first available provider only (no mid-stream retry).
+
+**Provider circuit breaker:** `ProviderCircuitManager` in `internal/models/circuit.go`. Per-provider, 3 consecutive failures → open, 30s probe. `AllowRequest()` filters chain before provider call. Circuit states exposed in `GET /admin/v1/providers` response (`circuit_states` field). Dashboard shows circuit state indicator on provider Operations tab.
+
+**Budget enforcement (Phase 2A):** `ModelBudget` on `AgentConfig` with `DailyUSD`, `MonthlyUSD`, `Action` (defer/block). `BudgetChecker` in `internal/models/budget.go` caches agent spend (60s TTL) via `AgentSpend()` query. Enforced in handler before model resolution — 429 (defer) or 403 (block) with `X-Budget-Remaining` header. `GET /admin/v1/models/budget/status?agent=X` returns spend vs limits. Budget config saved via agent update endpoint.
+
+**Model baselines (Phase 2B):** `RecordModelCall()` and `ModelObservation` in `internal/baseline/tracker.go`. Tracks per (agent, model) EWMA for tokens per call, cost per call, call rate. Key format: `"agent:model:{modelName}"`. `ModelAnomalies()` detects 3x-mean spikes in tokens or cost. Recorded in OnModelCall callback alongside audit.
+
+**Model compliance scoring (Phase 2C):** Extends 3 existing pillars in `internal/admin/insights_handlers.go`:
+- Tool Governance (400): model rules count alongside tool rules (governed = has `rule_type:"model"` rule)
+- Signal Safety (300): PII from model calls already in audit pipeline (no change)
+- Ops Readiness (300): 4 model checks in checklist: `provider_credentials`, `circuits_healthy`, `fallbacks_configured`, `budgets_configured`
+
+**Routing policies (Phase 3A):** `GET /admin/v1/models/routing` returns agent→model default mapping. `PUT /admin/v1/models/routing/bulk` assigns default model to agents (empty `agent_ids` = all). `UpdateDefaultModel()` on `AgentHandlers`.
+
+**Cost-aware provider selection (Phase 3B):** `SelectionStrategy` on `Registry` — `priority` (default), `cost`, `latency`. `ProviderMetrics` with `CostPerMillion` and `AvgLatencyMs`. `findBestProvider()` extended to compare by selected strategy with priority fallback on ties. Latency tracked via EWMA (alpha 0.3) in OnModelCall callback. Cost seeded from pricing table on startup. Strategy configurable via `model_config` key `selection_strategy`.
+
+**Multiple keys per provider (Phase 3C):** `ProviderCredential` model with ID, label, weight, enabled. `CredentialPool` in `internal/models/credentials.go` — weighted round-robin selection, 429 rate-limit marking (60s cooldown), per-key call counts. `CredentialFromContext` injects override API key via `context.Context`. All 3 adapters (openai, anthropic, ollama) check context before using stored key. `provider_credentials` table (SQLite + PostgreSQL). Admin API: `GET/POST/DELETE /admin/v1/providers/credentials/{name}[/{credID}]`. Credentials loaded from DB on startup, reloaded on CRUD operations.
+
+**Provider model discovery:** `POST /admin/v1/providers/{name}/discover` probes provider APIs for available models. `ModelDiscoverer` interface on adapters (optional). OpenAI adapter: `GET /models`. Ollama adapter: `GET /api/tags`. Anthropic/Azure/Bedrock: `KnownModelsForType()` static fallback. Dashboard: "Discover Models" button on Provider Config tab → checkbox list → save to `allowed_models`. `/v1/models` only lists aliases + explicit `allowed_models` + pricing table models — no guessing.
+
+**Provider update merge semantics:** `PUT /admin/v1/providers/{name}` uses merge — loads existing config from registry, applies only fields present in request body. Prevents partial updates from zeroing out unrelated fields. `FindProvider()` on Registry returns safe copy.
+
+**Dashboard UI patterns (Model Proxy):**
+- Agent Model Access: Sheet-based editor with provider-grouped checkboxes, per-provider all/none, manual glob input, default model dropdown from `/v1/models`
+- Agent Budget: Bordered card with 2px progress bars (green/amber/red), compact edit form (daily+monthly+action on one row), Remove Budget action
+- Alias form: `ProviderModelSelect` component — Select dropdown from provider's `allowed_models` when available, falls back to text input
+- Routing tab: Global default model + selection strategy settings, bulk assign with confirmation dialog, agent table with inherited/override indicators
+- Provider Config: Discover Models button, Allowed Models with tags, API Keys credential list with weights and call counts
+- Provider Operations: Circuit breaker always visible (defaults to "closed"), selection metrics (cost/token, count, avg cost/call)
 
 ## Rate Limiting
 

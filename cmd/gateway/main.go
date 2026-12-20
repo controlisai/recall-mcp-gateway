@@ -34,12 +34,17 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/dashboard"
+	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/engine"
 	"github.com/controlisai/recall-mcp-gateway/internal/platform"
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
 	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/models"
+	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
+	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"
+	modelopenai "github.com/controlisai/recall-mcp-gateway/internal/models/openai"
 	"github.com/controlisai/recall-mcp-gateway/internal/store"
 	"github.com/controlisai/recall-mcp-gateway/internal/tracing"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
@@ -757,15 +762,6 @@ func main() {
 	// Wire agent provider so recommendation engine and insights consider blockedTools
 	recEngine.SetAgentProvider(agentHandlers.Agents)
 	insightsAgentProvider = agentHandlers.Agents
-	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
-		Tracker: tracker, Profiler: proxyServer.Profiler(),
-		RuleEngine: ruleEngine, Auditor: auditor,
-		ReviewStore:     reviewStore,
-		AgentProvider:   insightsAgentProvider,
-		AuditPersistent: auditPersistent,
-		MetricsEnabled:  metricsOn,
-		TracingEnabled:  tracingOn,
-	}))
 	agentHandlers.RegisterRoutes(mux)
 
 	// Subscribe to config changes from other pods.
@@ -947,6 +943,259 @@ func main() {
 	} else {
 		mux.Handle("/mcp", mcpHandler)
 	}
+
+	// Model proxy — /v1/chat/completions
+	modelRegistry := models.NewRegistry()
+	providerCircuits := models.NewProviderCircuitManager()
+	credentialPool := models.NewCredentialPool()
+	var costCalc *models.CostCalculator
+	{
+		modelRegistry.RegisterFactory(models.ProviderOpenAI, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
+			return modelopenai.New(cfg, client)
+		})
+		modelRegistry.RegisterFactory(models.ProviderAnthropic, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
+			return modelanthropic.New(cfg, client)
+		})
+		modelRegistry.RegisterFactory(models.ProviderOllama, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
+			return modelollama.New(cfg, client)
+		})
+
+		// Load providers from DB (returns []models.ProviderConfig directly)
+		dbProviders, err := gwDB.LoadProviders()
+		if err != nil {
+			slog.Error("failed to load providers from DB", "error", err)
+		} else {
+			modelRegistry.LoadProviders(dbProviders)
+			if len(dbProviders) > 0 {
+				slog.Info("model proxy providers loaded", "count", len(dbProviders))
+			}
+
+			// Load provider credentials for multi-key rotation
+			if allCreds, err := gwDB.LoadCredentials(); err != nil {
+				slog.Warn("failed to load provider credentials", "error", err)
+			} else if len(allCreds) > 0 {
+				credentialPool.LoadAll(allCreds)
+				slog.Info("provider credentials loaded", "count", len(allCreds))
+			}
+		}
+
+		// Load model aliases from DB
+		dbAliases, err := gwDB.LoadAliases()
+		if err != nil {
+			slog.Error("failed to load model aliases from DB", "error", err)
+		} else if len(dbAliases) > 0 {
+			modelRegistry.LoadAliases(dbAliases)
+			slog.Info("model aliases loaded", "count", len(dbAliases))
+		}
+
+		// Cost calculator
+		costCalc = models.NewCostCalculator()
+		pricing, err := gwDB.LoadModelPricing()
+		if err != nil {
+			slog.Error("failed to load model pricing", "error", err)
+		} else {
+			costCalc.LoadPricing(pricing)
+			// Seed provider cost metrics from pricing table
+			for _, p := range pricing {
+				for _, prov := range modelRegistry.Providers() {
+					if string(prov.Type) == p.ProviderType && prov.Enabled {
+						modelRegistry.UpdateProviderMetrics(prov.Name, &models.ProviderMetrics{
+							CostPerMillion: p.InputPerMillion,
+						})
+						break
+					}
+				}
+			}
+		}
+
+		// Selection strategy from model config
+		if strategy, _ := gwDB.GetModelConfig("selection_strategy"); strategy != "" {
+			modelRegistry.SetSelectionStrategy(models.SelectionStrategy(strategy))
+		}
+
+		// PII/credential scanner for prompts
+		contentDetector := detect.NewContentDetector()
+		promptScanner := models.ScannerFunc(func(text string) []models.SignalEntry {
+			args := map[string]any{"content": text}
+			detectSignals := contentDetector.Scan(args)
+			var signals []models.SignalEntry
+			for _, s := range detectSignals {
+				signals = append(signals, models.SignalEntry{
+					Name:     s.Name,
+					Category: s.Category,
+					Severity: s.Severity,
+					Message:  s.Message,
+				})
+			}
+			return signals
+		})
+
+		// Model rule evaluator — bridges rules.Engine to models.RuleEvaluator
+		modelRuleEval := modelRuleEvaluator{engine: ruleEngine}
+		budgetChecker := models.NewBudgetChecker(func(agentID string) (*models.BudgetSpend, error) {
+			return gwDB.AgentSpend(agentID)
+		})
+
+		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
+			Registry:       modelRegistry,
+			CostCalculator: costCalc,
+			UsageStore:     gwDB,
+			Scanner:        promptScanner,
+			Rules:          &modelRuleEval,
+			CircuitManager: providerCircuits,
+			BudgetChecker:  budgetChecker,
+			CredentialPool: credentialPool,
+			AuthEnforced:   func() bool { return !auth.IsAnonymous() },
+			AgentResolver: func(r *http.Request) (string, string) {
+				res := auth.AuthenticateWithClaims(r)
+				if !res.OK {
+					return "anonymous", "anonymous"
+				}
+				return res.AgentID, res.Source
+			},
+			AgentLookup: func(agentID string) *config.AgentConfig {
+				for _, a := range agentHandlers.Agents() {
+					if a.ID == agentID {
+						return &a
+					}
+				}
+				return nil
+			},
+			DefaultModelLookup: func() string {
+				v, _ := gwDB.GetModelConfig("default_model")
+				return v
+			},
+			OnModelCall: func(event models.ModelCallEvent) {
+				// Pack token data into arguments so FeedRow can display it
+				args := map[string]any{
+					"input_tokens":  event.InputTokens,
+					"output_tokens": event.OutputTokens,
+					"cached_tokens": event.CachedTokens,
+				}
+				entry := audit.Entry{
+					Timestamp:      event.Timestamp,
+					RequestID:      event.RequestID,
+					AgentID:        event.AgentID,
+					Tool:           event.Model,
+					Server:         event.Provider,
+					Decision:       event.Decision,
+					DecisionReason: event.DecisionReason,
+					LatencyMs:      int64(event.LatencyMs),
+					Arguments:      args,
+					CostPerCall:    event.CostUSD,
+					IsError:        event.IsError,
+					ErrorMessage:   event.ErrorMessage,
+					IdentitySource: event.IdentitySource,
+					CallType:       "model",
+				}
+				// Map PII signals to audit signal entries
+				for _, s := range event.Signals {
+					entry.Signals = append(entry.Signals, audit.SignalEntry{
+						Name:     s.Name,
+						Category: s.Category,
+						Severity: s.Severity,
+						Message:  s.Message,
+					})
+				}
+				auditor.Log(entry)
+
+				// Update provider latency metrics for cost-aware selection
+				if !event.IsError && event.Provider != "" {
+					modelRegistry.UpdateProviderLatency(event.Provider, float64(event.LatencyMs))
+				}
+
+				// Record model baseline observation
+				if tracker != nil && !event.IsError {
+					tracker.RecordModelCall(baseline.ModelObservation{
+						AgentID:     event.AgentID,
+						Model:       event.Model,
+						Tokens:      event.InputTokens + event.OutputTokens,
+						CostUSD:     event.CostUSD,
+						SignalCount: len(event.Signals),
+						Timestamp:   event.Timestamp,
+					})
+				}
+			},
+		})
+
+		mux.Handle("/v1/chat/completions", modelHandler)
+
+		// GET /v1/models — OpenAI-compatible model listing, filtered by agent access
+		modelsListHandler := models.ModelsListHandler(models.ModelsListDeps{
+			Registry:      modelRegistry,
+			PricingModels: costCalc.PricingModels,
+			AgentResolver: func(r *http.Request) (string, string) {
+				res := auth.AuthenticateWithClaims(r)
+				if !res.OK {
+					return "anonymous", "anonymous"
+				}
+				return res.AgentID, res.Source
+			},
+			AgentLookup: func(agentID string) *config.AgentConfig {
+				for _, a := range agentHandlers.Agents() {
+					if a.ID == agentID {
+						return &a
+					}
+				}
+				return nil
+			},
+		})
+		mux.Handle("/v1/models", modelsListHandler)
+		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models"})
+
+		// Admin API for providers/usage/pricing
+		admin.NewProviderHandlers(admin.ProviderHandlerDeps{
+			Store:          gwDB,
+			Registry:       modelRegistry,
+			Cost:           costCalc,
+			Usage:          gwDB,
+			Pricing:        gwDB,
+			Aliases:        gwDB,
+			ModelConfig:    gwDB,
+			CircuitManager: providerCircuits,
+			BudgetChecker:   budgetChecker,
+			AgentProvider:   insightsAgentProvider,
+			CredentialStore: gwDB,
+			CredentialPool:  credentialPool,
+			AgentUpdater: func(agentIDs []string, defaultModel string) int {
+				agents := agentHandlers.Agents()
+				updated := 0
+				for _, a := range agents {
+					if a.ID == "system" || a.ID == "unauthorized" || a.ID == "anonymous" {
+						continue
+					}
+					if len(agentIDs) > 0 {
+						found := false
+						for _, id := range agentIDs {
+							if id == a.ID {
+								found = true
+								break
+							}
+						}
+						if !found {
+							continue
+						}
+					}
+					agentHandlers.UpdateDefaultModel(a.ID, defaultModel)
+					updated++
+				}
+				return updated
+			},
+		}).RegisterRoutes(mux)
+	}
+
+	// Insights handler — after model proxy setup so modelRegistry and providerCircuits are available
+	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
+		Tracker: tracker, Profiler: proxyServer.Profiler(),
+		RuleEngine: ruleEngine, Auditor: auditor,
+		ReviewStore:     reviewStore,
+		AgentProvider:   insightsAgentProvider,
+		AuditPersistent: auditPersistent,
+		MetricsEnabled:  metricsOn,
+		TracingEnabled:  tracingOn,
+		ModelRegistry:       modelRegistry,
+		ModelCircuitManager: providerCircuits,
+	}))
 
 	// Dashboard (with optional basic auth)
 	if cfg.Proxy.Dashboard {
@@ -1303,4 +1552,23 @@ func loadConfig(path string) (*config.Config, error) {
 		}
 	}
 	return config.Load(path)
+}
+
+// modelRuleEvaluator adapts rules.Engine to the models.RuleEvaluator interface.
+// It evaluates rules with rule_type="model", matching tool→model and server→provider.
+type modelRuleEvaluator struct {
+	engine *rules.Engine
+}
+
+func (m *modelRuleEvaluator) EvaluateModel(agentID, model, provider, archetype string) models.RuleDecision {
+	d := m.engine.EvaluateWithContext(agentID, model, rules.EvalContext{
+		ServerName: provider,
+		Archetype:  archetype,
+		RuleType:   "model",
+	})
+	return models.RuleDecision{
+		Action: d.Action,
+		Rule:   d.Rule,
+		Reason: d.Reason,
+	}
 }

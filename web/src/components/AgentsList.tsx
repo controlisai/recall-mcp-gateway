@@ -1,13 +1,16 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Bot, Pencil } from 'lucide-react'
+import { Bot, Pencil, Settings2, BarChart3 } from 'lucide-react'
+import { SectionHeader } from '@/components/ui/section-header'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
+import { DetailTabBar, SubTab } from '@/components/ui/sub-tab'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useGatewayStore } from '@/stores/gateway-store'
@@ -15,14 +18,20 @@ import { useFeedStore } from '@/stores/feed-store'
 import {
   fetchAgentConfigs,
   fetchRulesConfig,
+  fetchModelUsageSummary,
   createAgent,
   deleteAgent,
   updateAgentServers,
   updateAgentProduct,
   updateAgent,
   rotateAgentToken,
+  fetchBudgetStatus,
+  fetchModels,
   type AgentConfig,
+  type ModelEntry,
   type RuleEntry,
+  type ModelUsageSummary,
+  type BudgetStatus,
 } from '@/lib/api'
 import type { ToolProfile } from '@/lib/types'
 
@@ -168,18 +177,6 @@ export function AgentsList() {
     })
   }
 
-  const handleServerToggle = async (agent: AgentConfig, serverName: string, enabled: boolean) => {
-    const current = agent.allowedServers || []
-    const updated = enabled
-      ? [...current, serverName]
-      : current.filter(s => s !== serverName)
-    try {
-      await updateAgentServers(agent.id, updated)
-      await loadData()
-    } catch (e) {
-      setError(String(e))
-    }
-  }
 
   const handleRotateToken = (id: string) => {
     showConfirm({
@@ -369,7 +366,6 @@ export function AgentsList() {
                 authIssuer={authIssuer}
                 onDelete={() => handleDelete(selected.id)}
                 onRotateToken={() => handleRotateToken(selected.id)}
-                onServerToggle={(server, enabled) => handleServerToggle(selected, server, enabled)}
                 onUpdate={loadData}
               />
             ) : (
@@ -390,7 +386,7 @@ export function AgentsList() {
    Agent Detail Panel (right side)
    ═══════════════════════════════════════════════════════════════ */
 
-function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, authIssuer, onDelete, onRotateToken, onServerToggle, onUpdate }: {
+function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, authIssuer, onDelete, onRotateToken, onUpdate }: {
   agent: AgentConfig
   rules: RuleEntry[]
   servers: string[]
@@ -401,7 +397,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
   authIssuer: string
   onDelete: () => void
   onRotateToken: () => void
-  onServerToggle: (server: string, enabled: boolean) => void
+
   onUpdate: () => void
 }) {
   const [toolPopup, setToolPopup] = useState<{ name: string; pos: { x: number; y: number } } | null>(null)
@@ -430,6 +426,30 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
   }, [agent, servers])
 
   const isUnrestricted = !agent.serverAccessRestricted && (!agent.allowedServers || agent.allowedServers.length === 0)
+
+  // Server access state
+  const [editingServers, setEditingServers] = useState(false)
+  const [serverSelections, setServerSelections] = useState<string[]>([])
+  const [serverSaving, setServerSaving] = useState(false)
+
+  // Model access state
+  const [availableModels, setAvailableModels] = useState<ModelEntry[]>([])
+  useEffect(() => { fetchModels().then(r => setAvailableModels(r.data || [])).catch(() => {}) }, [])
+  const [editingModels, setEditingModels] = useState(false)
+  const [modelPatterns, setModelPatterns] = useState<string[]>(agent.allowedModels || [])
+  const [newModelPattern, setNewModelPattern] = useState('')
+  const [editDefaultModel, setEditDefaultModel] = useState(agent.defaultModel || '')
+  const [modelSaving, setModelSaving] = useState(false)
+  const isModelUnrestricted = !agent.modelAccessRestricted && (!agent.allowedModels || agent.allowedModels.length === 0)
+
+  // Budget state
+  const [budgetStatus, setBudgetStatus] = useState<BudgetStatus | null>(null)
+  const [editingBudget, setEditingBudget] = useState(false)
+  const [budgetForm, setBudgetForm] = useState({ dailyUsd: agent.budget?.dailyUsd || 0, weeklyUsd: agent.budget?.weeklyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' })
+  const [budgetSaving, setBudgetSaving] = useState(false)
+  useEffect(() => {
+    fetchBudgetStatus(agent.id).then(setBudgetStatus).catch(() => {})
+  }, [agent.id])
 
   const effectivePerms = useMemo(() => {
     const result: { server: string; tools: { tool: ToolProfile; status: { color: string; icon: string; label: string } }[] }[] = []
@@ -463,10 +483,24 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
     }
   }
 
+  const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
+  const [modelUsage, setModelUsage] = useState<ModelUsageSummary | null>(null)
+
+  // Fetch model usage when Operations tab is active
+  useEffect(() => {
+    if (detailTab !== 'operations') return
+    fetchModelUsageSummary({ agent: agent.id })
+      .then(setModelUsage)
+      .catch(() => setModelUsage(null))
+  }, [detailTab, agent.id])
+
+  // Reset tab when agent changes
+  useEffect(() => { setDetailTab('config') }, [agent.id])
+
   return (
     <div className="p-5">
       {/* Agent header */}
-      <div className="flex items-start justify-between mb-5">
+      <div className="flex items-start justify-between mb-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <h3 className="text-base font-semibold text-foreground font-mono">{agent.id}</h3>
@@ -481,83 +515,445 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
         </div>
       </div>
 
-      {/* Archetype + Auth — two columns */}
-      <div className="grid grid-cols-2 gap-4 mb-5">
+      {/* Config / Operations tabs */}
+      <DetailTabBar>
+        <SubTab active={detailTab === 'config'} onClick={() => setDetailTab('config')}>
+          <Settings2 size={14} /> Configuration
+        </SubTab>
+        <SubTab active={detailTab === 'operations'} onClick={() => setDetailTab('operations')}>
+          <BarChart3 size={14} /> Operations
+        </SubTab>
+      </DetailTabBar>
+
+      {/* Operations tab */}
+      {detailTab === 'operations' && (
+        <AgentOperations
+          agent={agent}
+          entries={entries}
+          callCount={callCount}
+          modelUsage={modelUsage}
+        />
+      )}
+
+      {/* Configuration tab */}
+      {detailTab === 'config' && <>
+
+      {/* Identity + Auth — two columns */}
+      <div className="grid grid-cols-2 gap-8 mb-7">
         <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-1">Archetype</div>
-          {editing ? (
-            <div className="flex items-center gap-2">
-              <Select value={editArchetype} onValueChange={v => setEditArchetype(v)}>
-                <SelectTrigger className="h-7 text-xs w-[160px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="autonomous">Autonomous</SelectItem>
-                  <SelectItem value="user_embedded">User-embedded</SelectItem>
-                  <SelectItem value="delegated">Delegated</SelectItem>
-                </SelectContent>
-              </Select>
-              <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={editSaving} onClick={async () => {
-                setEditSaving(true)
-                try {
-                  await updateAgent(agent.id, { archetype: editArchetype })
-                  onUpdate()
-                  setEditing(false)
-                } catch { /* ignore */ }
-                setEditSaving(false)
-              }}>
-                {editSaving ? '...' : 'Save'}
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditing(false)}>Cancel</Button>
+          <SectionHeader title="Identity" description="Agent type, behavior mode, and product assignment." />
+          <div className="divide-y divide-border/50">
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Archetype</span>
+              {editing ? (
+                <div className="flex items-center gap-2">
+                  <Select value={editArchetype} onValueChange={v => setEditArchetype(v)}>
+                    <SelectTrigger className="h-7 text-xs w-[140px]"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="autonomous">Autonomous</SelectItem>
+                      <SelectItem value="user_embedded">User-embedded</SelectItem>
+                      <SelectItem value="delegated">Delegated</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={editSaving} onClick={async () => {
+                    setEditSaving(true)
+                    try {
+                      await updateAgent(agent.id, { archetype: editArchetype })
+                      onUpdate()
+                      setEditing(false)
+                    } catch { /* ignore */ }
+                    setEditSaving(false)
+                  }}>
+                    {editSaving ? '...' : 'Save'}
+                  </Button>
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditing(false)}>Cancel</Button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span>{archetypeLabels[archetype] || archetype}</span>
+                  <button onClick={() => { setEditing(true); setEditArchetype(agent.archetype || 'autonomous') }}
+                    className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit archetype">
+                    <Pencil size={12} />
+                  </button>
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="flex items-center gap-1.5 text-sm text-foreground">
-              <span>{archetypeLabels[archetype] || archetype}</span>
-              <button onClick={() => { setEditing(true); setEditArchetype(agent.archetype || 'autonomous') }}
-                className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit archetype">
-                <Pencil size={12} />
-              </button>
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Product</span>
+              <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
             </div>
-          )}
-          <div className="mt-3">
-            <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-1">Product</div>
-            <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
           </div>
         </div>
         <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-1">Authentication</div>
+          <SectionHeader title="Authentication" description="How this agent identifies itself to the gateway." />
           <AuthSection agent={agent} hasAS={hasAS} authIssuer={authIssuer} onRotateToken={onRotateToken} onUpdate={onUpdate} />
         </div>
       </div>
 
-      {/* Server Access */}
-      <div className="mb-5">
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Server Access</span>
-          {isUnrestricted && <span className="text-[11px] font-semibold text-success">(ALL)</span>}
+      {/* Server Access + Model Access — two columns */}
+      <div className="grid grid-cols-2 gap-8 mb-7">
+      <div>
+        <SectionHeader title="Server Access" description={isUnrestricted ? 'All servers accessible.' : `${(agent.allowedServers || []).length} of ${servers.length} servers.`}>
+          <button onClick={() => { setEditingServers(true); setServerSelections(isUnrestricted ? [...servers] : [...(agent.allowedServers || [])]) }}
+            className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit server access">
+            <Pencil size={12} />
+          </button>
+        </SectionHeader>
+        <div className="space-y-1.5">
+          {isUnrestricted ? (
+            <div className="flex flex-wrap gap-1.5">
+              {servers.map(s => (
+                <span key={s} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{s}</span>
+              ))}
+            </div>
+          ) : (agent.allowedServers && agent.allowedServers.length > 0) ? (
+            <div className="flex flex-wrap gap-1.5">
+              {agent.allowedServers.map(s => (
+                <span key={s} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{s}</span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">All servers accessible</span>
+          )}
         </div>
-        <div className="flex flex-col gap-1.5">
-          {servers.map(serverName => {
-            const allowed = isUnrestricted || (agent.allowedServers || []).includes(serverName)
-            const serverToolCount = tools.filter(t => t.server === serverName).length
-            return (
-              <label key={serverName} className="flex items-center gap-2.5 text-sm cursor-pointer py-0.5">
-                <Switch
-                  checked={allowed}
-                  onCheckedChange={v => onServerToggle(serverName, v)}
+
+        {/* Server Access Sheet */}
+        <Sheet open={editingServers} onOpenChange={o => { if (!o) setEditingServers(false) }}>
+          <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
+            <SheetHeader>
+              <SheetTitle>Server Access — {agent.id}</SheetTitle>
+              <SheetDescription>Toggle which MCP servers this agent can reach.</SheetDescription>
+            </SheetHeader>
+            <div className="flex-1 overflow-y-auto py-4 space-y-1">
+              {servers.map(serverName => {
+                const checked = serverSelections.includes(serverName)
+                const serverToolCount = tools.filter(t => t.server === serverName).length
+                return (
+                  <label key={serverName} className="flex items-center gap-2.5 py-1.5 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
+                    <Switch
+                      checked={checked}
+                      onCheckedChange={v => {
+                        setServerSelections(prev => v ? [...prev, serverName] : prev.filter(s => s !== serverName))
+                      }}
+                    />
+                    <span className="font-mono text-sm">{serverName}</span>
+                    <span className="text-xs text-muted-foreground">{serverToolCount} tools</span>
+                  </label>
+                )
+              })}
+            </div>
+            <div className="flex items-center gap-2 pt-4 border-t border-border">
+              <Button className="flex-1" disabled={serverSaving} onClick={async () => {
+                setServerSaving(true)
+                try {
+                  await updateAgentServers(agent.id, serverSelections)
+                  onUpdate()
+                  setEditingServers(false)
+                } catch { /* ignore */ }
+                setServerSaving(false)
+              }}>
+                {serverSaving ? 'Saving...' : `Save (${serverSelections.length} servers)`}
+              </Button>
+              <Button variant="outline" onClick={() => setEditingServers(false)}>Cancel</Button>
+            </div>
+          </SheetContent>
+        </Sheet>
+      </div>
+
+      {/* Model Access */}
+      <div>
+        <SectionHeader title="Model Access" description={isModelUnrestricted ? 'All models accessible.' : 'Which LLM models this agent can use.'}>
+          <button onClick={() => { setEditingModels(true); setModelPatterns(agent.allowedModels || []); setEditDefaultModel(agent.defaultModel || '') }}
+            className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit model access">
+            <Pencil size={12} />
+          </button>
+        </SectionHeader>
+        <div className="space-y-1.5">
+          {(agent.allowedModels && agent.allowedModels.length > 0) ? (
+            <div className="flex flex-wrap gap-1.5">
+              {agent.allowedModels.map((p, i) => (
+                <span key={i} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{p}</span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">All models accessible</span>
+          )}
+          {agent.defaultModel && (
+            <div className="text-xs text-muted-foreground">
+              Default: <span className="font-mono text-foreground">{agent.defaultModel}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Model Access Sheet */}
+        <Sheet open={editingModels} onOpenChange={o => { if (!o) setEditingModels(false) }}>
+        <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
+          <SheetHeader>
+            <SheetTitle>Model Access — {agent.id}</SheetTitle>
+            <SheetDescription>Select which models this agent can use, or add glob patterns.</SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 overflow-y-auto space-y-4 py-4">
+            {/* Current selections */}
+            <div>
+              <Label className="text-xs font-medium text-muted-foreground">Selected ({modelPatterns.length})</Label>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {modelPatterns.map((p, i) => (
+                  <Badge key={i} variant="secondary" className="gap-1 font-mono font-normal cursor-default">
+                    {p}
+                    <button onClick={() => setModelPatterns(modelPatterns.filter((_, j) => j !== i))}
+                      className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
+                  </Badge>
+                ))}
+                {modelPatterns.length === 0 && <span className="text-xs text-muted-foreground italic">No restrictions — all models accessible</span>}
+              </div>
+            </div>
+
+            {/* Manual pattern input */}
+            <div>
+              <Label className="text-xs font-medium text-muted-foreground">Add Pattern</Label>
+              <div className="flex items-center gap-2 mt-1">
+                <Input
+                  value={newModelPattern}
+                  onChange={e => setNewModelPattern(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && newModelPattern.trim()) { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') } }}
+                  placeholder="e.g. claude-*, gpt-4o"
+                  className="h-8 text-xs font-mono flex-1"
                 />
-                <span className="font-mono text-sm">{serverName}</span>
-                <span className="text-xs text-muted-foreground">{serverToolCount} tools</span>
-              </label>
-            )
-          })}
-        </div>
+                <Button size="sm" variant="outline" className="h-8 px-3 text-xs" disabled={!newModelPattern.trim()}
+                  onClick={() => { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') }}>
+                  Add
+                </Button>
+              </div>
+            </div>
+
+            {/* Provider models with checkboxes */}
+            {availableModels.length > 0 && (() => {
+              const byProvider: Record<string, ModelEntry[]> = {}
+              for (const m of availableModels) {
+                const key = m.owned_by || 'unknown'
+                if (!byProvider[key]) byProvider[key] = []
+                byProvider[key].push(m)
+              }
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-medium text-muted-foreground">Available Models</Label>
+                    {modelPatterns.length < availableModels.length && (
+                      <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...availableModels.map(m => m.id)])])}
+                        className="text-[11px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">Select all</button>
+                    )}
+                  </div>
+                  {Object.entries(byProvider).map(([prov, models]) => {
+                    const selectedCount = models.filter(m => modelPatterns.includes(m.id)).length
+                    return (
+                      <div key={prov}>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-xs font-semibold text-foreground">{prov}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-muted-foreground">{selectedCount}/{models.length}</span>
+                            {selectedCount < models.length && (
+                              <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...models.map(m => m.id)])])}
+                                className="text-[10px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">all</button>
+                            )}
+                            {selectedCount > 0 && (
+                              <button onClick={() => setModelPatterns(modelPatterns.filter(p => !models.some(m => m.id === p)))}
+                                className="text-[10px] text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0">none</button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="space-y-0.5">
+                          {models.map(m => {
+                            const checked = modelPatterns.includes(m.id)
+                            return (
+                              <label key={m.id} className="flex items-center gap-2.5 py-1 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
+                                <Checkbox checked={checked}
+                                  onCheckedChange={() => checked ? setModelPatterns(modelPatterns.filter(p => p !== m.id)) : setModelPatterns([...modelPatterns, m.id])} />
+                                <span className="text-xs font-mono text-foreground">{m.id}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })()}
+
+            {/* Default Model */}
+            <div>
+              <Label className="text-xs font-medium text-muted-foreground">Default Model</Label>
+              <Select value={editDefaultModel || '__none__'} onValueChange={v => setEditDefaultModel(v === '__none__' ? '' : v)}>
+                <SelectTrigger className="h-8 text-xs font-mono mt-1"><SelectValue placeholder="(none)" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">(none)</SelectItem>
+                  {availableModels.map(m => (
+                    <SelectItem key={m.id} value={m.id}>{m.id}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center gap-2 pt-4 border-t border-border">
+            <Button className="flex-1" disabled={modelSaving} onClick={async () => {
+              setModelSaving(true)
+              try {
+                await updateAgent(agent.id, {
+                  allowedModels: modelPatterns,
+                  modelAccessRestricted: modelPatterns.length > 0,
+                  defaultModel: editDefaultModel || undefined,
+                })
+                onUpdate()
+                setEditingModels(false)
+              } catch { /* ignore */ }
+              setModelSaving(false)
+            }}>
+              {modelSaving ? 'Saving...' : `Save ${modelPatterns.length > 0 ? `(${modelPatterns.length} models)` : '(unrestricted)'}`}
+            </Button>
+            <Button variant="outline" onClick={() => setEditingModels(false)}>Cancel</Button>
+          </div>
+        </SheetContent>
+        </Sheet>
+      </div>
+      </div>
+
+      {/* Budget */}
+      <div className="mb-7">
+        <SectionHeader title="Budget" description="Spending limits and enforcement action.">
+          {!editingBudget && (
+            <button onClick={() => { setEditingBudget(true); setBudgetForm({ dailyUsd: agent.budget?.dailyUsd || 0, weeklyUsd: agent.budget?.weeklyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' }) }}
+              className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit budget">
+              <Pencil size={12} />
+            </button>
+          )}
+        </SectionHeader>
+        {editingBudget ? (
+          <div className="space-y-3">
+            <div className="flex items-end gap-3">
+              <div className="w-28">
+                <Label className="text-[10px] text-muted-foreground">Daily (USD)</Label>
+                <Input type="number" step="0.01" min="0" value={budgetForm.dailyUsd || ''} placeholder="0.00"
+                  className="h-7 text-xs font-mono mt-0.5"
+                  onChange={e => setBudgetForm(f => ({ ...f, dailyUsd: parseFloat(e.target.value) || 0 }))} />
+              </div>
+              <div className="w-28">
+                <Label className="text-[10px] text-muted-foreground">Weekly (USD)</Label>
+                <Input type="number" step="0.01" min="0" value={budgetForm.weeklyUsd || ''} placeholder="0.00"
+                  className="h-7 text-xs font-mono mt-0.5"
+                  onChange={e => setBudgetForm(f => ({ ...f, weeklyUsd: parseFloat(e.target.value) || 0 }))} />
+              </div>
+              <div className="w-28">
+                <Label className="text-[10px] text-muted-foreground">Monthly (USD)</Label>
+                <Input type="number" step="0.01" min="0" value={budgetForm.monthlyUsd || ''} placeholder="0.00"
+                  className="h-7 text-xs font-mono mt-0.5"
+                  onChange={e => setBudgetForm(f => ({ ...f, monthlyUsd: parseFloat(e.target.value) || 0 }))} />
+              </div>
+              <div>
+                <Label className="text-[10px] text-muted-foreground">On Exceed</Label>
+                <Select value={budgetForm.action} onValueChange={v => setBudgetForm(f => ({ ...f, action: v }))}>
+                  <SelectTrigger className="h-7 text-xs mt-0.5 w-[120px]"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="defer">Defer (429)</SelectItem>
+                    <SelectItem value="block">Block (403)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={budgetSaving} onClick={async () => {
+                setBudgetSaving(true)
+                try {
+                  const budget = budgetForm.dailyUsd > 0 || budgetForm.weeklyUsd > 0 || budgetForm.monthlyUsd > 0
+                    ? { dailyUsd: budgetForm.dailyUsd, weeklyUsd: budgetForm.weeklyUsd, monthlyUsd: budgetForm.monthlyUsd, action: budgetForm.action }
+                    : undefined
+                  await updateAgent(agent.id, { budget } as any)
+                  onUpdate()
+                  setEditingBudget(false)
+                  fetchBudgetStatus(agent.id).then(setBudgetStatus).catch(() => {})
+                } catch { /* ignore */ }
+                setBudgetSaving(false)
+              }}>
+                {budgetSaving ? '...' : 'Save'}
+              </Button>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditingBudget(false)}>Cancel</Button>
+              {(agent.budget?.dailyUsd || agent.budget?.weeklyUsd || agent.budget?.monthlyUsd) && (
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] text-destructive hover:text-destructive" onClick={async () => {
+                  setBudgetSaving(true)
+                  try {
+                    await updateAgent(agent.id, { budget: { dailyUsd: 0, weeklyUsd: 0, monthlyUsd: 0, action: 'defer' } })
+                    onUpdate()
+                    setEditingBudget(false)
+                  } catch { /* ignore */ }
+                  setBudgetSaving(false)
+                }}>Remove Budget</Button>
+              )}
+            </div>
+          </div>
+        ) : agent.budget && (agent.budget.dailyUsd > 0 || agent.budget.weeklyUsd > 0 || agent.budget.monthlyUsd > 0) ? (
+          <div className="divide-y divide-border/50 mt-3">
+            {agent.budget.dailyUsd > 0 && (
+              <div className="px-3 py-2.5">
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Daily</span>
+                  <span className="font-mono">{formatSpend(budgetStatus?.daily_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.dailyUsd.toFixed(2)}</span></span>
+                </div>
+                <div className="h-1.5 rounded-full bg-border overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.max(Math.min((budgetStatus?.daily_pct ?? 0), 100), 2)}%`,
+                      background: (budgetStatus?.daily_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.daily_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
+                    }} />
+                </div>
+              </div>
+            )}
+            {agent.budget.weeklyUsd > 0 && (
+              <div className="px-3 py-2.5">
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Weekly</span>
+                  <span className="font-mono">{formatSpend(budgetStatus?.weekly_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.weeklyUsd.toFixed(2)}</span></span>
+                </div>
+                <div className="h-1.5 rounded-full bg-border overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.max(Math.min((budgetStatus?.weekly_pct ?? 0), 100), 2)}%`,
+                      background: (budgetStatus?.weekly_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.weekly_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
+                    }} />
+                </div>
+              </div>
+            )}
+            {agent.budget.monthlyUsd > 0 && (
+              <div className="px-3 py-2.5">
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Monthly</span>
+                  <span className="font-mono">{formatSpend(budgetStatus?.monthly_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.monthlyUsd.toFixed(2)}</span></span>
+                </div>
+                <div className="h-1.5 rounded-full bg-border overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.max(Math.min((budgetStatus?.monthly_pct ?? 0), 100), 2)}%`,
+                      background: (budgetStatus?.monthly_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.monthly_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
+                    }} />
+                </div>
+              </div>
+            )}
+            <div className="flex items-center gap-1.5 px-3 py-2 text-xs">
+              <span className="text-muted-foreground">On exceed:</span>
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">
+                {agent.budget.action === 'block' ? 'Block 403' : 'Defer 429'}
+              </Badge>
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">No budget limits set</span>
+        )}
       </div>
 
       {/* Effective Permissions */}
       {effectivePerms.length > 0 && (
-        <div className="mb-5">
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-            Effective Permissions ({effectivePerms.reduce((n, g) => n + g.tools.length, 0)} tools)
-          </div>
+        <div className="mb-7">
+          <SectionHeader title={`Effective Permissions (${effectivePerms.reduce((n, g) => n + g.tools.length, 0)} tools)`} description="Combined tool access from server restrictions and governance rules." />
           {effectivePerms.map(group => (
             <div key={group.server} className="mb-3">
               <div className="text-xs text-primary font-medium mb-1.5">{group.server}</div>
@@ -625,9 +1021,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
       {/* Rules Affecting This Agent */}
       {affectingRules.length > 0 && (
         <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-            Rules Affecting This Agent ({affectingRules.length})
-          </div>
+          <SectionHeader title={`Rules Affecting This Agent (${affectingRules.length})`} description="Governance rules that apply to this agent's tool calls." />
           <div className="flex flex-col gap-1">
             {affectingRules.map((r, i) => (
               <div key={i} className="flex items-center gap-2 text-xs">
@@ -642,6 +1036,179 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           </div>
         </div>
       )}
+
+      </>}{/* end Configuration tab */}
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Agent Operations Tab
+   ═══════════════════════════════════════════════════════════════ */
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return String(n)
+}
+
+function formatSpend(usd: number): string {
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  if (usd >= 0.01) return `$${usd.toFixed(4)}`
+  if (usd > 0) return `$${usd.toFixed(6)}`
+  return '$0.00'
+}
+
+function AgentOperations({ agent, entries, callCount, modelUsage }: {
+  agent: AgentConfig
+  entries: import('@/lib/types').Entry[]
+  callCount: number
+  modelUsage: ModelUsageSummary | null
+}) {
+  // Compute tool call stats from recent entries
+  const toolStats = useMemo(() => {
+    let allowed = 0, blocked = 0, rateLimited = 0, approvals = 0, errors = 0
+    for (const e of entries) {
+      if (e.agentId !== agent.id) continue
+      if (e.callType === 'model') continue // model calls handled separately
+      if (e.decision === 'block') blocked++
+      else if (e.decision === 'rate_limited') rateLimited++
+      else if (e.decision === 'pending_approval' || e.decision === 'pending_consent') approvals++
+      else allowed++
+      if (e.isError) errors++
+    }
+    return { allowed, blocked, rateLimited, approvals, errors }
+  }, [entries, agent.id])
+
+  // Signal counts from recent entries
+  const signalCounts = useMemo(() => {
+    let pii = 0, credential = 0, destructive = 0
+    for (const e of entries) {
+      if (e.agentId !== agent.id || !e.signals) continue
+      for (const s of e.signals) {
+        if (s.category === 'pii') pii++
+        else if (s.category === 'credential') credential++
+        else if (s.category === 'destructive') destructive++
+      }
+    }
+    return { pii, credential, destructive }
+  }, [entries, agent.id])
+
+  const hasModelUsage = modelUsage && modelUsage.total_calls > 0
+
+  return (
+    <div className="grid grid-cols-2 gap-8">
+      {/* Left column */}
+      <div className="space-y-7">
+        {/* Tool Calls */}
+        <div>
+          <SectionHeader title="Tool Calls (session)" description="MCP tool call decisions for this agent." />
+          <div className="divide-y divide-border/50">
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Total</span>
+              <span className="font-mono text-foreground">{callCount}</span>
+            </div>
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Allowed</span>
+              <span className="font-mono" style={{ color: 'var(--green)' }}>{toolStats.allowed}</span>
+            </div>
+            {toolStats.blocked > 0 && (
+              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Blocked</span>
+                <span className="font-mono" style={{ color: 'var(--red)' }}>{toolStats.blocked}</span>
+              </div>
+            )}
+            {toolStats.rateLimited > 0 && (
+              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Rate limited</span>
+                <span className="font-mono" style={{ color: 'var(--amber)' }}>{toolStats.rateLimited}</span>
+              </div>
+            )}
+            {toolStats.approvals > 0 && (
+              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Approvals</span>
+                <span className="font-mono" style={{ color: 'var(--purple)' }}>{toolStats.approvals}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Signals */}
+        {(signalCounts.pii > 0 || signalCounts.credential > 0 || signalCounts.destructive > 0) && (
+          <div>
+            <SectionHeader title="Signals (session)" />
+            <div className="divide-y divide-border/50">
+              {signalCounts.pii > 0 && (
+                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">PII</span>
+                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{signalCounts.pii}</span>
+                </div>
+              )}
+              {signalCounts.credential > 0 && (
+                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">Credentials</span>
+                  <span className="font-mono" style={{ color: 'var(--red)' }}>{signalCounts.credential}</span>
+                </div>
+              )}
+              {signalCounts.destructive > 0 && (
+                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">Destructive</span>
+                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{signalCounts.destructive}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Right column */}
+      <div className="space-y-7">
+        {/* Model Usage */}
+        <div>
+          <SectionHeader title="Model Usage (24h)" description="LLM calls, tokens, and cost." />
+          {hasModelUsage ? (
+            <>
+              <div className="divide-y divide-border/50">
+                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">Calls</span>
+                  <span className="font-mono text-foreground">{modelUsage.total_calls}</span>
+                </div>
+                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">Tokens</span>
+                  <span className="font-mono">{formatTokens(modelUsage.total_input_tokens)} in · {formatTokens(modelUsage.total_output_tokens)} out</span>
+                </div>
+                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">Cost</span>
+                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatSpend(modelUsage.total_cost_usd)}</span>
+                </div>
+              </div>
+              {/* Top models */}
+              {modelUsage.by_model && Object.keys(modelUsage.by_model).length > 0 && (
+                <div className="mt-5">
+                  <SectionHeader title="Top Models" />
+                  <div className="divide-y divide-border/50">
+                    {Object.entries(modelUsage.by_model)
+                      .sort(([, a], [, b]) => b.cost_usd - a.cost_usd)
+                      .slice(0, 5)
+                      .map(([model, stats]) => (
+                        <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
+                          <span className="font-mono text-foreground truncate mr-2">{model}</span>
+                          <span className="text-muted-foreground font-mono shrink-0">
+                            {stats.calls} {stats.calls === 1 ? 'call' : 'calls'} · {formatSpend(stats.cost_usd)}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="text-xs text-muted-foreground px-3 py-2">
+              No model calls in last 24 hours
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

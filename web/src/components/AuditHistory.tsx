@@ -5,6 +5,19 @@ import type { Entry } from '@/lib/types'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { SortableTableHeader, TableRow, CellPrimary, CellSecondary } from '@/components/ui/data-table'
+
+const AUDIT_TEMPLATE = '120px 130px 120px 1fr 120px 130px 90px 80px'
+const AUDIT_COLS = [
+  { key: 'timestamp', label: 'Time' },
+  { key: 'agentId', label: 'Agent' },
+  { key: 'userId', label: 'User' },
+  { key: 'tool', label: 'Tool' },
+  { key: 'server', label: 'Server' },
+  { key: 'decision', label: 'Decision' },
+  { key: 'latencyMs', label: 'Latency' },
+  { key: 'isError', label: 'Error' },
+]
 
 type TimeRange = '1h' | '6h' | '24h' | '7d' | '30d'
 
@@ -221,41 +234,26 @@ export function AuditHistory() {
             </div>
           </div>
         ) : (
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr>
-                {[
-                  { key: 'timestamp', label: 'Time', pl: true },
-                  { key: 'agentId', label: 'Agent' },
-                  { key: 'userId', label: 'User' },
-                  { key: 'tool', label: 'Tool' },
-                  { key: 'server', label: 'Server' },
-                  { key: 'decision', label: 'Decision' },
-                  { key: 'latencyMs', label: 'Latency' },
-                  { key: 'isError', label: 'Error', pr: true },
-                ].map(col => (
-                  <th key={col.key}
-                    onClick={() => { setSortAsc(sortCol === col.key ? !sortAsc : false); setSortCol(col.key) }}
-                    className={`px-4 py-1.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-card sticky top-0 z-[1] border-b border-border cursor-pointer select-none ${col.pl ? 'pl-10' : ''} ${col.pr ? 'pr-10' : ''}`}
-                  >
-                    {col.label}
-                    {sortCol === col.key && <span className="ml-1 text-[10px]">{sortAsc ? '▲' : '▼'}</span>}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {[...results].sort((a, b) => {
-                const key = sortCol as keyof Entry
-                const va = a[key], vb = b[key]
-                const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb
-                  : String(va ?? '').localeCompare(String(vb ?? ''))
-                return sortAsc ? cmp : -cmp
-              }).map(e => (
-                <AuditRow key={e.requestId} entry={e} />
-              ))}
-            </tbody>
-          </table>
+          <>
+            <SortableTableHeader
+              columns={AUDIT_COLS}
+              template={AUDIT_TEMPLATE}
+              sortCol={sortCol}
+              sortAsc={sortAsc}
+              onSort={key => { setSortAsc(sortCol === key ? !sortAsc : false); setSortCol(key) }}
+              align={[undefined, undefined, undefined, undefined, undefined, undefined, 'right']}
+              borderTop={false}
+            />
+            {[...results].sort((a, b) => {
+              const key = sortCol as keyof Entry
+              const va = a[key], vb = b[key]
+              const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb
+                : String(va ?? '').localeCompare(String(vb ?? ''))
+              return sortAsc ? cmp : -cmp
+            }).map(e => (
+              <AuditRow key={e.requestId} entry={e} />
+            ))}
+          </>
         )}
       </div>
     </div>
@@ -278,37 +276,22 @@ function AuditRow({ entry }: { entry: Entry }) {
   })()
 
   return (
-    <tr className="audit-row">
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] pl-10 font-mono text-xs">
-        {time}
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] font-medium">
-        {entry.agentId}
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] text-muted-foreground">
-        {entry.userId || ''}
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] font-mono">
-        {entry.tool}
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px]">
-        {entry.server}
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px]">
+    <TableRow template={AUDIT_TEMPLATE}>
+      <CellSecondary className="font-mono text-xs">{time}</CellSecondary>
+      <CellPrimary>{entry.agentId}</CellPrimary>
+      <CellSecondary>{entry.userId || ''}</CellSecondary>
+      <CellPrimary className="font-mono">{entry.tool}</CellPrimary>
+      <CellSecondary>{entry.server}</CellSecondary>
+      <span>
         <span className="text-xs px-1.5 py-0.5 rounded font-medium"
-          style={{
-            background: `color-mix(in srgb, ${dc} 15%, transparent)`,
-            color: dc,
-          }}>
+          style={{ background: `color-mix(in srgb, ${dc} 15%, transparent)`, color: dc }}>
           {entry.decision}
         </span>
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] font-mono text-right">
-        {entry.latencyMs || 0} ms
-      </td>
-      <td className="px-4 py-2.5 border-b border-border align-middle whitespace-nowrap overflow-hidden text-ellipsis text-[13px] pr-10 text-xs" style={{ color: 'var(--red)' }}>
+      </span>
+      <CellSecondary className="font-mono text-right">{entry.latencyMs || 0} ms</CellSecondary>
+      <span className="text-xs truncate" style={{ color: 'var(--red)' }}>
         {entry.isError ? (entry.errorMessage || 'error') : ''}
-      </td>
-    </tr>
+      </span>
+    </TableRow>
   )
 }

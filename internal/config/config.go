@@ -12,16 +12,40 @@ import (
 
 // Config is the top-level proxy configuration.
 type Config struct {
-	Proxy    ProxyConfig    `yaml:"proxy"`
-	Servers  []ServerConfig `yaml:"servers"`
-	Products []ProductConfig `yaml:"products,omitempty"`
-	Agents   []AgentConfig  `yaml:"agents,omitempty"`
-	Rules    []RuleConfig        `yaml:"rules,omitempty"`
-	Alerts   []AlertConfig       `yaml:"alerts,omitempty"`
-	LLM      *LLMConfig          `yaml:"llm,omitempty"`
-	AuthServer *AuthServerConfig  `yaml:"auth_server,omitempty"`
-	Redis    *RedisConfig         `yaml:"redis,omitempty"`
-	Postgres *PostgresConfig      `yaml:"postgres,omitempty"`
+	Proxy     ProxyConfig          `yaml:"proxy"`
+	Servers   []ServerConfig       `yaml:"servers"`
+	Providers []ModelProviderConfig `yaml:"providers,omitempty"`
+	Products  []ProductConfig      `yaml:"products,omitempty"`
+	Agents    []AgentConfig        `yaml:"agents,omitempty"`
+	Rules     []RuleConfig         `yaml:"rules,omitempty"`
+	Alerts    []AlertConfig        `yaml:"alerts,omitempty"`
+	LLM       *LLMConfig           `yaml:"llm,omitempty"`
+	AuthServer *AuthServerConfig   `yaml:"auth_server,omitempty"`
+	Redis     *RedisConfig         `yaml:"redis,omitempty"`
+	Postgres  *PostgresConfig      `yaml:"postgres,omitempty"`
+}
+
+// ModelProviderConfig defines an upstream LLM provider in YAML config.
+type ModelProviderConfig struct {
+	Name          string         `yaml:"name" json:"name"`
+	Type          string         `yaml:"type" json:"type"`                                    // openai, anthropic, google, bedrock, azure, ollama
+	BaseURL       string         `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	APIKey        string         `yaml:"api_key,omitempty" json:"-"`                          // supports ${ENV_VAR}, never in JSON
+	AllowedModels []string       `yaml:"allowed_models,omitempty" json:"allowed_models,omitempty"`
+	IsDefault     bool           `yaml:"is_default,omitempty" json:"is_default,omitempty"`
+	Priority      int            `yaml:"priority,omitempty" json:"priority,omitempty"`
+	Enabled       *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty"`          // pointer: nil = true (default enabled)
+	TimeoutMs     int            `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
+	MaxRetries    int            `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
+	Config        map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
+}
+
+// IsEnabled returns true if the provider is enabled (default: true).
+func (m *ModelProviderConfig) IsEnabled() bool {
+	if m.Enabled == nil {
+		return true
+	}
+	return *m.Enabled
 }
 
 // PostgresConfig configures optional PostgreSQL for shared durable state.
@@ -214,6 +238,22 @@ type AgentConfig struct {
 	Source           string   `yaml:"-" json:"source,omitempty"` // "config", "dashboard", "auto-discovered"
 	AuthRiskAccepted bool     `yaml:"-" json:"authRiskAccepted,omitempty"` // user acknowledged no-auth risk
 	AuthMethod       string   `yaml:"auth_method,omitempty" json:"authMethod,omitempty"` // "token", "jwt", "" (unset = token if has hash, otherwise none)
+
+	// Model access control — parallel to AllowedServers for MCP servers
+	AllowedModels         []string `yaml:"allowed_models,omitempty" json:"allowedModels,omitempty"`          // glob patterns (e.g., "claude-*", "gpt-4o")
+	ModelAccessRestricted bool     `yaml:"model_access_restricted,omitempty" json:"modelAccessRestricted,omitempty"` // true = explicitly configured; empty AllowedModels means no access
+	DefaultModel          string   `yaml:"default_model,omitempty" json:"defaultModel,omitempty"`            // used when request has no model specified
+
+	// Budget enforcement (Phase 2A)
+	Budget *ModelBudget `yaml:"budget,omitempty" json:"budget,omitempty"`
+}
+
+// ModelBudget defines per-agent spend caps for model calls.
+type ModelBudget struct {
+	DailyUSD   float64 `json:"dailyUsd" yaml:"daily_usd"`
+	WeeklyUSD  float64 `json:"weeklyUsd" yaml:"weekly_usd"`
+	MonthlyUSD float64 `json:"monthlyUsd" yaml:"monthly_usd"`
+	Action     string  `json:"action" yaml:"action"` // "defer" (429) or "block" (403)
 }
 
 // Auth method constants for agent authentication preference.
@@ -246,8 +286,59 @@ func (a AgentConfig) HasServerAccess(server string) bool {
 	return false
 }
 
-// RuleConfig defines a governance rule for tool calls.
+// HasModelAccess checks if this agent has access to a given model.
+// Unrestricted agents (no AllowedModels, not ModelAccessRestricted) can access all models.
+// Glob patterns are supported (e.g., "claude-*", "gpt-4o").
+func (a AgentConfig) HasModelAccess(model string) bool {
+	if len(a.AllowedModels) == 0 {
+		if a.ModelAccessRestricted {
+			return false
+		}
+		return true // unrestricted
+	}
+	for _, pattern := range a.AllowedModels {
+		if matchModelGlob(pattern, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchModelGlob checks if a model name matches a glob pattern.
+// Supports * wildcards (e.g., "claude-*", "*-preview", "gpt-4*-mini").
+func matchModelGlob(pattern, name string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if !strings.Contains(pattern, "*") {
+		return strings.EqualFold(pattern, name)
+	}
+	pattern = strings.ToLower(pattern)
+	name = strings.ToLower(name)
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 2 {
+		return strings.HasPrefix(name, parts[0]) && strings.HasSuffix(name, parts[1])
+	}
+	remaining := name
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		idx := strings.Index(remaining, part)
+		if idx < 0 {
+			return false
+		}
+		if i == 0 && idx != 0 {
+			return false
+		}
+		remaining = remaining[idx+len(part):]
+	}
+	return true
+}
+
+// RuleConfig defines a governance rule for tool or model calls.
 type RuleConfig struct {
+	RuleType       string             `yaml:"rule_type,omitempty" json:"rule_type,omitempty"`       // "mcp" (default) or "model"
 	Tool           string             `yaml:"tool" json:"tool"`
 	Action         string             `yaml:"action,omitempty" json:"action,omitempty"`             // single action (deprecated — use Actions)
 	Actions        map[string]string  `yaml:"actions,omitempty" json:"actions,omitempty"`           // per-archetype: autonomous, user_embedded, delegated → action
@@ -344,6 +435,9 @@ func expandSecrets(cfg *Config) {
 	cfg.Proxy.Approval.SlackSigningSecret = os.ExpandEnv(cfg.Proxy.Approval.SlackSigningSecret)
 	if cfg.Postgres != nil {
 		cfg.Postgres.URL = os.ExpandEnv(cfg.Postgres.URL)
+	}
+	for i := range cfg.Providers {
+		cfg.Providers[i].APIKey = os.ExpandEnv(cfg.Providers[i].APIKey)
 	}
 }
 

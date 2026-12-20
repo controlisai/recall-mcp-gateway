@@ -76,6 +76,7 @@ type EvalContext struct {
 	ServerName     string
 	Classification string
 	Archetype      string // agent archetype for per-archetype action resolution
+	RuleType       string // "mcp" (default) or "model" — filters rules by type
 }
 
 // Evaluate checks a tool call against rules. Returns the decision.
@@ -92,7 +93,22 @@ func (e *Engine) EvaluateWithContext(agentID, toolName string, ctx EvalContext, 
 		toolArgs = args[0]
 	}
 
+	// Determine which rule type to evaluate
+	evalRuleType := ctx.RuleType
+	if evalRuleType == "" {
+		evalRuleType = "mcp"
+	}
+
 	for i, rule := range e.rules {
+		// Filter by rule type — "mcp" rules apply to tool calls, "model" rules apply to model calls
+		ruleType := rule.RuleType
+		if ruleType == "" {
+			ruleType = "mcp"
+		}
+		if ruleType != evalRuleType {
+			continue
+		}
+
 		if !MatchToolGlob(rule.Tool, toolName) {
 			continue
 		}
@@ -323,10 +339,14 @@ func saveRulsToDB(db *sql.DB, rules []config.RuleConfig) error {
 			continue
 		}
 		agentsJSON, _ := json.Marshal(r.Agents)
+		ruleType := r.RuleType
+		if ruleType == "" {
+			ruleType = "mcp"
+		}
 		if _, err = store.ExecDialectTx(tx,
-			"INSERT INTO rules (position, tool, server, action, agents, data) VALUES (?, ?, ?, ?, ?, ?)",
-			"INSERT INTO rules (position, tool, server, action, agents, data) VALUES ($1, $2, $3, $4, $5, $6)",
-			isPG, i, r.Tool, r.Server, r.Action, string(agentsJSON), string(data),
+			"INSERT INTO rules (position, tool, server, action, agents, data, rule_type) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			"INSERT INTO rules (position, tool, server, action, agents, data, rule_type) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+			isPG, i, r.Tool, r.Server, r.Action, string(agentsJSON), string(data), ruleType,
 		); err != nil {
 			return err
 		}
