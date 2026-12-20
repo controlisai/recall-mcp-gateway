@@ -11,22 +11,27 @@
 
 **Know what your AI agents do. Control what they're allowed to do.**
 
-An open-source governance gateway for MCP tool servers. Sits between AI agents and upstream tools, adding real-time visibility, behavioral detection, and policy control to every tool call.
+An open-source governance gateway for MCP tool servers **and LLM providers**. Sits between AI agents and upstream tools + models, adding real-time visibility, behavioral detection, cost tracking, and policy control.
 
 One binary. Zero config to start. Full governance when you need it.
 
 ```
 AI Agents (Claude, Cursor, n8n, LangChain, ServiceNow, ...)
     |
-    v
-Recall MCP Gateway (http://localhost:8090/mcp)
-    |-- Sees every tool call in real time
-    |-- Auto-detects risk (PII, credentials, destructive SQL)
-    |-- Learns behavior, alerts on anomalies
-    |-- Blocks, approves, rate-limits based on rules
-    |-- Per-agent server access control
-    v
-Upstream MCP Servers (databases, APIs, SaaS tools)
+    ├── MCP tools    POST /mcp
+    │     |-- Sees every tool call in real time
+    │     |-- Auto-detects risk (PII, credentials, destructive SQL)
+    │     |-- Blocks, approves, rate-limits based on rules
+    │     v
+    │   Upstream MCP Servers (databases, APIs, SaaS tools)
+    │
+    └── LLM models   POST /v1/chat/completions
+          |-- OpenAI-compatible API — drop-in replacement
+          |-- Routes to any provider (OpenAI, Anthropic, Ollama, ...)
+          |-- Per-agent model access, budget caps, cost tracking
+          |-- PII scanning on prompts, model governance rules
+          v
+        LLM Providers (OpenAI, Anthropic, Ollama, Azure, Google, Bedrock)
 ```
 
 ## Quick Start
@@ -75,6 +80,20 @@ Open http://localhost:8090/dashboard — no config needed. Add MCP servers, crea
 
 ## Features
 
+### Model Proxy (LLM Gateway)
+- **OpenAI-compatible API** — `POST /v1/chat/completions`, `GET /v1/models`. Drop-in replacement for any OpenAI SDK
+- **Multi-provider** — route to OpenAI, Anthropic, Ollama, Azure, Google, Bedrock from a single endpoint
+- **Model aliases** — virtual model names (`cheap`, `best-coder`) with fallback chains
+- **Credential pool** — multiple API keys per provider with weighted round-robin rotation
+- **Per-agent model access** — glob patterns (`claude-*`, `gpt-4o`) restrict which models each agent can use
+- **Budget enforcement** — daily/weekly/monthly spend caps per agent (defer 429 or block 403)
+- **Cost tracking** — built-in pricing table, automatic cost calculation, usage dashboards
+- **PII scanning** — detects sensitive content in prompts before forwarding
+- **Model governance rules** — block, rate-limit, or require approval for specific models
+- **Provider circuit breakers** — automatic failover on provider errors
+- **Streaming SSE** — full streaming support with chunk-by-chunk forwarding
+- **Selection strategies** — priority, cost-optimized, or latency-optimized provider selection
+
 ### Zero-Config Detection
 - **Tool risk profiling** — CRITICAL/HIGH/MEDIUM/LOW from schema analysis
 - **PII detection** — SSN, credit cards, emails, phone numbers in tool arguments
@@ -84,27 +103,34 @@ Open http://localhost:8090/dashboard — no config needed. Add MCP servers, crea
 - **Behavioral baselines** — EWMA-based anomaly detection with alerting
 
 ### Governance Rules
+
+Rules apply to both MCP tool calls (`rule_type: mcp`) and model proxy calls (`rule_type: model`):
+
 ```yaml
 rules:
+  # Block destructive database tools
   - tool: "db_*_delete"
     action: block
     reason: "Destructive database operations blocked"
 
+  # Require approval for Slack messages from pipeline bot
   - tool: "slack_send_message"
     action: require_approval
     agents: ["pipeline-bot"]
 
-  - tool: "*"
-    action: block
-    schedule:
-      cron: "* 9-17 * * 1-5"
-      inside: false
-    reason: "Block outside business hours"
+  # Rate-limit model calls
+  - tool: "gpt-4o"
+    rule_type: model
+    action: rate_limit
+    rate: "10/m"
+    reason: "Limit expensive model usage"
 
-  - tool: "create_*"
+  # Block a model for specific agents
+  - tool: "claude-opus-*"
+    rule_type: model
     action: block
     agents: ["junior-agent"]
-    reason: "Junior agent cannot create resources"
+    reason: "Use smaller models"
 ```
 
 Rules persist across restarts. Create from dashboard, feed actions, or YAML config.
@@ -119,7 +145,8 @@ Rules persist across restarts. Create from dashboard, feed actions, or YAML conf
 ### Agent Management
 - Auto-discovered from MCP handshake (zero config)
 - Bearer token or JWT authentication
-- Per-agent server access control
+- Per-agent server access control and model access control
+- Per-agent budget caps (daily/weekly/monthly) with enforcement actions
 - Per-agent rule scoping
 - Three archetypes with archetype-aware governance
 
@@ -134,29 +161,35 @@ Rules persist across restarts. Create from dashboard, feed actions, or YAML conf
 
 ### Dashboard
 
-Live dashboard at `http://localhost:8090/dashboard` with five tabs:
+Live dashboard at `http://localhost:8090/dashboard` with sidebar navigation:
 
-- **Discover** — real-time tool call feed, audit history, suspicious sequence detection
-- **Control** — servers, agents, rules management with inline editing
-- **Understand** — compliance score, recommendations, governance gap analysis
-- **Settings** — configuration, agent connection snippets, platform connection
-- **Docs** — built-in API reference, security guide, deployment guide
+- **Activity** — real-time feed of tool calls and model completions, audit history, suspicious sequences
+- **Insights** — compliance scoring (0-1000), actionable recommendations, governance gap analysis
+- **Servers** — upstream MCP servers, tools grouped by risk classification, connection history
+- **Models** — LLM providers, aliases, pricing, routing, cost tracking
+- **Agents** — identity, auth, server/model access, budget enforcement, effective permissions
+- **Rules** — MCP tool rules and model governance rules
+- **Settings** — gateway config, auth, webhooks, observability
+- **Docs** — built-in guides and API reference
 
-#### Discover — Real-time visibility into every tool call
-![Discover](docs/screenshots/discover.png)
+#### Activity — Real-time visibility into every tool call and model completion
+![Activity](docs/screenshots/activity.png)
 
-#### Understand — Compliance scoring and actionable recommendations
-![Understand](docs/screenshots/understand.png)
+#### Insights — Compliance scoring and actionable recommendations
+![Insights](docs/screenshots/insights.png)
 
-#### Control — Server connections, agent permissions, governance rules
-![Control](docs/screenshots/control.png)
+#### Servers — Upstream MCP servers with risk-classified tools
+![Servers](docs/screenshots/servers.png)
 
-#### Settings — Auth configuration, webhooks, platform connection
-![Settings](docs/screenshots/settings.png)
+#### Models — LLM providers, cost tracking, and model routing
+![Models](docs/screenshots/models.png)
+
+#### Agents — Identity, access control, budgets, and permissions
+![Agents](docs/screenshots/agents.png)
 
 ### Framework Support
 
-Works with any MCP-compatible agent — point at `http://localhost:8090/mcp`:
+**MCP tools** — point at `http://localhost:8090/mcp`:
 
 | Framework | Status |
 |-----------|--------|
@@ -169,6 +202,16 @@ Works with any MCP-compatible agent — point at `http://localhost:8090/mcp`:
 | Microsoft Copilot Studio | Supported |
 | n8n | Supported |
 | Any MCP client | Supported |
+
+**LLM models** — point at `http://localhost:8090/v1`:
+
+| SDK / Framework | Connection |
+|-----------------|------------|
+| OpenAI Python SDK | `OpenAI(base_url="http://localhost:8090/v1")` |
+| OpenAI Node SDK | `new OpenAI({ baseURL: "http://localhost:8090/v1" })` |
+| LangChain `ChatOpenAI` | `ChatOpenAI(base_url="http://localhost:8090/v1")` |
+| curl | `curl http://localhost:8090/v1/chat/completions` |
+| Any OpenAI-compatible client | Set `base_url` to gateway |
 
 ## Deployment
 
@@ -231,6 +274,8 @@ auth_server:                   # optional — enables JWT auth
 
 ## Admin API
 
+**Core:**
+
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
 | `/healthz` | GET | Liveness probe |
@@ -251,6 +296,23 @@ auth_server:                   # optional — enables JWT auth
 | `/admin/v1/audit/verify` | GET | Verify audit hash chain |
 | `/admin/v1/config/runtime` | PUT | Hot-reload config |
 | `/metrics` | GET | Prometheus metrics |
+
+**Model Proxy:**
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/v1/chat/completions` | POST | OpenAI-compatible chat completions |
+| `/v1/models` | GET | List available models (filtered by agent access) |
+| `/admin/v1/providers` | GET/POST | List/create LLM providers |
+| `/admin/v1/providers/:name` | PUT/DELETE | Update/delete provider |
+| `/admin/v1/providers/:name/discover` | POST | Discover models from provider API |
+| `/admin/v1/providers/credentials/:name` | GET/POST | Manage provider API key pool |
+| `/admin/v1/models/aliases` | GET/POST | Model alias management |
+| `/admin/v1/models/pricing` | GET/PUT | Pricing table management |
+| `/admin/v1/models/usage/summary` | GET | Usage stats (by agent/model/provider) |
+| `/admin/v1/models/budget/status` | GET | Per-agent budget spend vs. caps |
+| `/admin/v1/models/routing` | GET | Per-agent model routing |
+| `/admin/v1/models/config` | GET/PUT | Global model settings |
 
 The dashboard also exposes `/ws/audit` (SSE live feed) when `dashboard: true` is configured.
 
