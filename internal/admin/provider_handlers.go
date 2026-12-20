@@ -190,6 +190,13 @@ func (h *ProviderHandlers) handleProviderByName(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Check for /discover suffix
+	if strings.HasSuffix(path, "/discover") {
+		name := strings.TrimSuffix(path, "/discover")
+		h.discoverModels(w, r, name)
+		return
+	}
+
 	name := path
 
 	switch r.Method {
@@ -786,4 +793,56 @@ func (h *ProviderHandlers) reloadCredentials(providerName string) {
 		return
 	}
 	h.deps.CredentialPool.LoadCredentials(providerName, creds)
+}
+
+// discoverModels probes the provider API for available models.
+// For providers that support live discovery (OpenAI, Ollama), calls the API.
+// For others (Anthropic, Azure, Bedrock), returns a known models list.
+func (h *ProviderHandlers) discoverModels(w http.ResponseWriter, r *http.Request, name string) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	providers := h.deps.Registry.Providers()
+	var provider *models.ProviderConfig
+	for i := range providers {
+		if providers[i].Name == name {
+			provider = &providers[i]
+			break
+		}
+	}
+	if provider == nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "provider not found"})
+		return
+	}
+
+	// Try live discovery first via adapter
+	adapter := h.deps.Registry.GetAdapter(name)
+	if discoverer, ok := adapter.(models.ModelDiscoverer); ok && adapter != nil {
+		ctx := r.Context()
+		discovered, err := discoverer.DiscoverModels(ctx)
+		if err != nil {
+			slog.Warn("model discovery failed, falling back to known list", "provider", name, "error", err)
+		} else {
+			json.NewEncoder(w).Encode(map[string]any{
+				"provider": name,
+				"source":   "live",
+				"models":   discovered,
+				"count":    len(discovered),
+			})
+			return
+		}
+	}
+
+	// Fall back to known models for the provider type
+	known := models.KnownModelsForType(provider.Type)
+	json.NewEncoder(w).Encode(map[string]any{
+		"provider": name,
+		"source":   "known",
+		"models":   known,
+		"count":    len(known),
+	})
 }

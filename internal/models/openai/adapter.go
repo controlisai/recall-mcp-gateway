@@ -173,3 +173,47 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 
 	return usage, nil
 }
+
+// DiscoverModels probes the OpenAI-compatible /models endpoint.
+func (a *Adapter) DiscoverModels(ctx context.Context) ([]string, error) {
+	url := a.cfg.EffectiveBaseURL() + "/models"
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("list models: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("list models: HTTP %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("decode models: %w", err)
+	}
+
+	ids := make([]string, len(result.Data))
+	for i, m := range result.Data {
+		ids[i] = m.ID
+	}
+	return ids, nil
+}

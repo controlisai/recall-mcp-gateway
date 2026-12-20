@@ -164,3 +164,50 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 
 	return usage, nil
 }
+
+// DiscoverModels probes Ollama's /api/tags endpoint for installed models.
+func (a *Adapter) DiscoverModels(ctx context.Context) ([]string, error) {
+	baseURL := a.cfg.EffectiveBaseURL()
+	url := baseURL + "/api/tags"
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+
+	apiKey := models.CredentialFromContext(ctx)
+	if apiKey == "" {
+		apiKey = a.cfg.APIKey
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("list models: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("list models: HTTP %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("decode models: %w", err)
+	}
+
+	ids := make([]string, len(result.Models))
+	for i, m := range result.Models {
+		ids[i] = m.Name
+	}
+	return ids, nil
+}

@@ -289,6 +289,15 @@ export function deleteProviderCredential(providerName: string, credID: string) {
   )
 }
 
+// --- Provider Discovery ---
+
+export function discoverProviderModels(providerName: string) {
+  return apiFetch<{ provider: string; source: string; models: string[]; count: number }>(
+    `/admin/v1/providers/${encodeURIComponent(providerName)}/discover`,
+    { method: 'POST' },
+  )
+}
+
 // --- Model Config ---
 
 export function fetchModelConfig() {

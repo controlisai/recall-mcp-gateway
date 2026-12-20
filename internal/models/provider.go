@@ -109,6 +109,34 @@ type Adapter interface {
 	ProviderName() string
 }
 
+// ModelDiscoverer is optionally implemented by adapters that can list available models.
+type ModelDiscoverer interface {
+	// DiscoverModels probes the provider API and returns available model IDs.
+	DiscoverModels(ctx context.Context) ([]string, error)
+}
+
+// KnownModelsForType returns a static list of known models for provider types
+// that don't support live discovery (e.g., Anthropic).
+func KnownModelsForType(pt ProviderType) []string {
+	switch pt {
+	case ProviderAnthropic:
+		return []string{
+			"claude-opus-4-6-20260801", "claude-sonnet-4-6-20260610",
+			"claude-opus-4-5-20250918", "claude-sonnet-4-5-20250514",
+			"claude-haiku-4-5-20251001",
+		}
+	case ProviderAzure:
+		return []string{"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini", "o4-mini"}
+	case ProviderBedrock:
+		return []string{
+			"anthropic.claude-sonnet-4-5-20250514-v1:0", "anthropic.claude-haiku-4-5-20251001-v1:0",
+			"amazon.nova-pro-v1:0", "amazon.nova-lite-v1:0",
+		}
+	default:
+		return nil
+	}
+}
+
 // AdapterFactory creates an Adapter for a given provider configuration.
 type AdapterFactory func(cfg ProviderConfig, client *http.Client) Adapter
 

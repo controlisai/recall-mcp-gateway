@@ -33,6 +33,7 @@ import {
   deleteProviderCredential,
   fetchModelConfig,
   updateModelConfig,
+  discoverProviderModels,
   type ProviderConfig,
   type ModelAlias,
   type FallbackEntry,
@@ -486,15 +487,11 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
                   ? <Input type="number" value={editForm.max_retries} onChange={e => setEditForm(f => ({ ...f, max_retries: parseInt(e.target.value) || 0 }))} className="h-7 text-xs font-mono w-20" />
                   : <span className="font-mono text-xs">{provider.max_retries}</span>
               } />
-              <ConfigRow label="Allowed Models" value={
-                <span className="text-xs">
-                  {provider.allowed_models && provider.allowed_models.length > 0
-                    ? provider.allowed_models.join(', ')
-                    : '(all models)'}
-                </span>
-              } />
             </div>
           </div>
+
+          {/* Allowed Models with discovery */}
+          <AllowedModelsSection provider={provider} onUpdate={onUpdate} />
 
           {/* API Keys (multi-key rotation) */}
           <CredentialSection providerName={provider.name} />
@@ -1553,6 +1550,138 @@ function CredentialSection({ providerName }: { providerName: string }) {
           {adding ? '...' : 'Add'}
         </Button>
       </div>
+    </div>
+  )
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Allowed Models Section with Discovery (Provider Config tab)
+   ═══════════════════════════════════════════════════════════════ */
+
+function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig; onUpdate: () => Promise<void> }) {
+  const [discovering, setDiscovering] = useState(false)
+  const [discovered, setDiscovered] = useState<string[] | null>(null)
+  const [discoverySource, setDiscoverySource] = useState<string>('')
+  const [selected, setSelected] = useState<Set<string>>(new Set(provider.allowed_models || []))
+  const [manualModel, setManualModel] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const handleDiscover = async () => {
+    setDiscovering(true)
+    try {
+      const res = await discoverProviderModels(provider.name)
+      setDiscovered(res.models || [])
+      setDiscoverySource(res.source)
+      // Pre-select currently allowed models
+      const sel = new Set(provider.allowed_models || [])
+      for (const m of (res.models || [])) {
+        if (provider.allowed_models?.includes(m)) sel.add(m)
+      }
+      setSelected(sel)
+    } catch {
+      setDiscovered([])
+      setDiscoverySource('error')
+    }
+    setDiscovering(false)
+  }
+
+  const toggleModel = (model: string) => {
+    setSelected(prev => {
+      const next = new Set(prev)
+      if (next.has(model)) next.delete(model)
+      else next.add(model)
+      return next
+    })
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      await updateProvider(provider.name, { allowed_models: Array.from(selected) })
+      await onUpdate()
+      setDiscovered(null)
+    } catch { /* ignore */ }
+    setSaving(false)
+  }
+
+  const handleAddManual = () => {
+    if (manualModel.trim()) {
+      setSelected(prev => new Set([...prev, manualModel.trim()]))
+      setManualModel('')
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">
+          Allowed Models ({provider.allowed_models?.length || 0})
+        </div>
+        <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={discovering} onClick={handleDiscover}>
+          {discovering ? 'Discovering...' : 'Discover Models'}
+        </Button>
+      </div>
+
+      {/* Current allowed models */}
+      {!discovered && (
+        <div className="flex flex-wrap gap-1.5 mb-2">
+          {(provider.allowed_models && provider.allowed_models.length > 0) ? (
+            provider.allowed_models.map(m => (
+              <span key={m} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{m}</span>
+            ))
+          ) : (
+            <span className="text-xs text-muted-foreground italic">No models specified — provider accepts any model name</span>
+          )}
+        </div>
+      )}
+
+      {/* Discovery results */}
+      {discovered !== null && (
+        <div className="rounded-lg border border-border p-3 space-y-3">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{discoverySource === 'live' ? 'Discovered from provider API' : discoverySource === 'known' ? 'Known models for this provider type' : 'Discovery failed'}</span>
+            <span className="font-mono">({discovered.length} models)</span>
+          </div>
+
+          {/* Model checkboxes */}
+          <div className="max-h-48 overflow-y-auto space-y-1">
+            {discovered.map(m => (
+              <label key={m} className="flex items-center gap-2 text-xs cursor-pointer py-0.5 hover:bg-muted/30 rounded px-1">
+                <input type="checkbox" checked={selected.has(m)} onChange={() => toggleModel(m)}
+                  className="rounded border-border" />
+                <span className="font-mono">{m}</span>
+              </label>
+            ))}
+            {/* Show manually added models not in discovered list */}
+            {Array.from(selected).filter(m => !discovered.includes(m)).map(m => (
+              <label key={m} className="flex items-center gap-2 text-xs cursor-pointer py-0.5 hover:bg-muted/30 rounded px-1">
+                <input type="checkbox" checked={true} onChange={() => toggleModel(m)}
+                  className="rounded border-border" />
+                <span className="font-mono text-foreground">{m}</span>
+                <span className="text-[9px] text-muted-foreground">(manual)</span>
+              </label>
+            ))}
+          </div>
+
+          {/* Manual entry */}
+          <div className="flex items-center gap-2 pt-1 border-t border-border">
+            <Input value={manualModel} onChange={e => setManualModel(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') handleAddManual() }}
+              placeholder="Add model manually" className="h-7 text-xs font-mono flex-1" />
+            <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" disabled={!manualModel.trim()} onClick={handleAddManual}>Add</Button>
+          </div>
+
+          {/* Save / Cancel */}
+          <div className="flex items-center gap-2 pt-1">
+            <Button size="sm" className="h-7 px-3 text-[11px]" disabled={saving} onClick={handleSave}>
+              {saving ? '...' : `Save ${selected.size} models`}
+            </Button>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setDiscovered(null)}>Cancel</Button>
+            <span className="text-[10px] text-muted-foreground ml-auto">{selected.size} selected</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
