@@ -34,11 +34,13 @@ import {
   fetchModelConfig,
   updateModelConfig,
   discoverProviderModels,
+  fetchModels,
   type ProviderConfig,
   type ModelAlias,
   type FallbackEntry,
   type ModelPricing,
   type ModelUsageSummary,
+  type ModelEntry,
   type RoutingEntry,
   type ProviderCredential,
 } from '@/lib/api'
@@ -1359,6 +1361,7 @@ function RoutingTab() {
   const [error, setError] = useState<string | null>(null)
   const [globalConfig, setGlobalConfig] = useState<Record<string, string>>({})
   const [globalSaving, setGlobalSaving] = useState(false)
+  const [availableModels, setAvailableModels] = useState<ModelEntry[]>([])
 
   const loadRouting = useCallback(async () => {
     try {
@@ -1374,18 +1377,23 @@ function RoutingTab() {
     } catch { /* ignore */ }
   }, [])
 
-  useEffect(() => { loadRouting(); loadConfig() }, [loadRouting, loadConfig])
+  const loadModels = useCallback(async () => {
+    try {
+      const res = await fetchModels()
+      setAvailableModels(res.data || [])
+    } catch { /* ignore */ }
+  }, [])
+
+  useEffect(() => { loadRouting(); loadConfig(); loadModels() }, [loadRouting, loadConfig, loadModels])
 
   const handleBulkAssign = async () => {
-    if (!bulkModel.trim()) return
+    if (!bulkModel) return
     setBulkSaving(true)
     setError(null)
     try {
-      const res = await bulkUpdateRouting(bulkModel.trim())
-      setError(null)
+      await bulkUpdateRouting(bulkModel)
       setBulkModel('')
       await loadRouting()
-      void res
     } catch (e) {
       setError(String(e))
     }
@@ -1401,6 +1409,8 @@ function RoutingTab() {
     setGlobalSaving(false)
   }
 
+  const globalDefault = globalConfig.default_model || ''
+
   return (
     <div className="bg-card border-t border-border">
       {/* Global model config */}
@@ -1409,14 +1419,23 @@ function RoutingTab() {
         <div className="flex flex-wrap gap-4">
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground">Default Model:</span>
-            <Input
-              value={globalConfig.default_model || ''}
-              onChange={e => setGlobalConfig(c => ({ ...c, default_model: e.target.value }))}
-              onBlur={() => handleGlobalSave('default_model', globalConfig.default_model || '')}
-              placeholder="none"
-              className="h-7 text-xs font-mono w-56"
+            <Select
+              value={globalConfig.default_model || '__none__'}
+              onValueChange={v => {
+                const val = v === '__none__' ? '' : v
+                setGlobalConfig(c => ({ ...c, default_model: val }))
+                handleGlobalSave('default_model', val)
+              }}
               disabled={globalSaving}
-            />
+            >
+              <SelectTrigger className="h-7 text-xs font-mono w-56"><SelectValue placeholder="(none)" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">(none)</SelectItem>
+                {availableModels.map(m => (
+                  <SelectItem key={m.id} value={m.id}>{m.id}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground">Selection Strategy:</span>
@@ -1435,14 +1454,16 @@ function RoutingTab() {
       {/* Bulk assign bar */}
       <div className="px-5 py-3 flex items-center gap-3 border-b border-border">
         <span className="text-xs text-muted-foreground shrink-0">Set all agents to:</span>
-        <Input
-          value={bulkModel}
-          onChange={e => setBulkModel(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') handleBulkAssign() }}
-          placeholder="e.g. claude-haiku-4-5-20251001"
-          className="h-7 text-xs font-mono flex-1 max-w-xs"
-        />
-        <Button size="sm" className="h-7 px-3 text-[11px]" disabled={bulkSaving || !bulkModel.trim()} onClick={handleBulkAssign}>
+        <Select value={bulkModel || '__pick__'} onValueChange={v => setBulkModel(v === '__pick__' ? '' : v)}>
+          <SelectTrigger className="h-7 text-xs font-mono max-w-xs"><SelectValue placeholder="Select model..." /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__pick__" disabled className="text-muted-foreground">(select model)</SelectItem>
+            {availableModels.map(m => (
+              <SelectItem key={m.id} value={m.id}>{m.id}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button size="sm" className="h-7 px-3 text-[11px]" disabled={bulkSaving || !bulkModel} onClick={handleBulkAssign}>
           {bulkSaving ? '...' : 'Assign All'}
         </Button>
         {error && <span className="text-xs text-destructive">{error}</span>}
@@ -1454,14 +1475,29 @@ function RoutingTab() {
         </div>
       ) : (
         <>
-          <TableHeader columns={['Agent', 'Archetype', 'Default Model']} template="35% 20% 45%" />
-          {routing.map(r => (
-            <TableRow key={r.agent_id} template="35% 20% 45%">
-              <CellPrimary>{r.agent_id}</CellPrimary>
-              <CellSecondary>{r.archetype || 'autonomous'}</CellSecondary>
-              <CellSecondary>{r.default_model || '—'}</CellSecondary>
-            </TableRow>
-          ))}
+          <TableHeader columns={['Agent', 'Archetype', 'Default Model', '']} template="30% 18% 38% 14%" />
+          {routing.map(r => {
+            const hasOwnDefault = !!r.default_model
+            const effectiveModel = r.default_model || globalDefault
+            const isInherited = !hasOwnDefault && !!globalDefault
+            return (
+              <TableRow key={r.agent_id} template="30% 18% 38% 14%">
+                <CellPrimary>{r.agent_id}</CellPrimary>
+                <CellSecondary>{r.archetype || 'autonomous'}</CellSecondary>
+                <span className="font-mono text-sm truncate" style={{ color: effectiveModel ? undefined : 'var(--muted)' }}>
+                  {effectiveModel || '—'}
+                </span>
+                <span>
+                  {isInherited && (
+                    <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 text-muted-foreground">inherited</Badge>
+                  )}
+                  {hasOwnDefault && (
+                    <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4 bg-primary/10 text-primary border-0">override</Badge>
+                  )}
+                </span>
+              </TableRow>
+            )
+          })}
         </>
       )}
     </div>
