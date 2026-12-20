@@ -263,7 +263,7 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 		), 0)
 		FROM model_usage u
 		LEFT JOIN providers prov ON u.provider = prov.name
-		LEFT JOIN model_pricing p ON u.model = p.model AND prov.type = p.provider_type
+		LEFT JOIN model_pricing p ON u.model = p.model AND prov.provider_type = p.provider_type
 		WHERE 1=1`
 	var args []any
 	argN := 0
@@ -485,7 +485,7 @@ func (g *GatewayDB) AgentSpend(agentID string) (*models.BudgetSpend, error) {
 	), 0)
 	FROM model_usage u
 	LEFT JOIN providers prov ON u.provider = prov.name
-	LEFT JOIN model_pricing p ON u.model = p.model AND prov.type = p.provider_type
+	LEFT JOIN model_pricing p ON u.model = p.model AND prov.provider_type = p.provider_type
 	WHERE u.agent_id = ? AND u.timestamp >= ?`
 
 	// Daily spend

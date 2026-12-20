@@ -10,6 +10,13 @@ function isModelCall(entry: Entry): boolean {
   return entry.callType === 'model'
 }
 
+function formatCost(usd: number): string {
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  if (usd >= 0.01) return `$${usd.toFixed(4)}`
+  if (usd >= 0.0001) return `$${usd.toFixed(6)}`
+  return `$${usd.toPrecision(2)}`
+}
+
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
@@ -26,7 +33,7 @@ function modelArgSummary(entry: Entry): string | null {
   if (input != null) parts.push(`${formatTokens(input)} in`)
   if (output != null) parts.push(`${formatTokens(output)} out`)
   if (entry.costPerCall != null && entry.costPerCall > 0) {
-    parts.push(`$${entry.costPerCall.toFixed(4)}`)
+    parts.push(formatCost(entry.costPerCall))
   }
   return parts.join(' · ')
 }
@@ -362,7 +369,7 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
             fontSize: '10px', fontFamily: MONO, color: 'var(--muted)',
             marginTop: '1px',
           }}>
-            ${entry.costPerCall.toFixed(4)}
+            {formatCost(entry.costPerCall)}
           </div>
         )}
       </div>

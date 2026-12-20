@@ -897,7 +897,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <div className="px-3 py-2.5">
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-muted-foreground">Daily</span>
-                  <span className="font-mono">${budgetStatus?.daily_spend?.toFixed(2) ?? '0.00'} <span className="text-muted-foreground">/ ${agent.budget.dailyUsd.toFixed(2)}</span></span>
+                  <span className="font-mono">{formatSpend(budgetStatus?.daily_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.dailyUsd.toFixed(2)}</span></span>
                 </div>
                 <div className="h-1.5 rounded-full bg-border overflow-hidden">
                   <div className="h-full rounded-full transition-all"
@@ -912,7 +912,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <div className="px-3 py-2.5">
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-muted-foreground">Weekly</span>
-                  <span className="font-mono">${budgetStatus?.weekly_spend?.toFixed(2) ?? '0.00'} <span className="text-muted-foreground">/ ${agent.budget.weeklyUsd.toFixed(2)}</span></span>
+                  <span className="font-mono">{formatSpend(budgetStatus?.weekly_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.weeklyUsd.toFixed(2)}</span></span>
                 </div>
                 <div className="h-1.5 rounded-full bg-border overflow-hidden">
                   <div className="h-full rounded-full transition-all"
@@ -927,7 +927,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <div className="px-3 py-2.5">
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-muted-foreground">Monthly</span>
-                  <span className="font-mono">${budgetStatus?.monthly_spend?.toFixed(2) ?? '0.00'} <span className="text-muted-foreground">/ ${agent.budget.monthlyUsd.toFixed(2)}</span></span>
+                  <span className="font-mono">{formatSpend(budgetStatus?.monthly_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.monthlyUsd.toFixed(2)}</span></span>
                 </div>
                 <div className="h-1.5 rounded-full bg-border overflow-hidden">
                   <div className="h-full rounded-full transition-all"
@@ -1052,6 +1052,13 @@ function formatTokens(n: number): string {
   return String(n)
 }
 
+function formatSpend(usd: number): string {
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  if (usd >= 0.01) return `$${usd.toFixed(4)}`
+  if (usd > 0) return `$${usd.toFixed(6)}`
+  return '$0.00'
+}
+
 function AgentOperations({ agent, entries, callCount, modelUsage }: {
   agent: AgentConfig
   entries: import('@/lib/types').Entry[]
@@ -1172,7 +1179,7 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
                 </div>
                 <div className="flex items-center justify-between px-3 py-2 text-xs">
                   <span className="text-muted-foreground">Cost</span>
-                  <span className="font-mono" style={{ color: 'var(--amber)' }}>${modelUsage.total_cost_usd.toFixed(4)}</span>
+                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatSpend(modelUsage.total_cost_usd)}</span>
                 </div>
               </div>
               {/* Top models */}
@@ -1187,7 +1194,7 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
                         <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
                           <span className="font-mono text-foreground truncate mr-2">{model}</span>
                           <span className="text-muted-foreground font-mono shrink-0">
-                            {stats.calls} {stats.calls === 1 ? 'call' : 'calls'} · ${stats.cost_usd.toFixed(4)}
+                            {stats.calls} {stats.calls === 1 ? 'call' : 'calls'} · {formatSpend(stats.cost_usd)}
                           </span>
                         </div>
                       ))}
