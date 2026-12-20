@@ -622,20 +622,43 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Model Access</span>
             {isModelUnrestricted && <span className="text-[11px] font-semibold text-success">(ALL)</span>}
           </div>
-          {!editingModels && (
-            <button onClick={() => { setEditingModels(true); setModelPatterns(agent.allowedModels || []); setEditDefaultModel(agent.defaultModel || '') }}
-              className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit model access">
-              <Pencil size={12} />
-            </button>
+          <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]"
+            onClick={() => { setEditingModels(true); setModelPatterns(agent.allowedModels || []); setEditDefaultModel(agent.defaultModel || '') }}>
+            <Pencil size={10} className="mr-1" /> Edit
+          </Button>
+        </div>
+        <div className="space-y-1.5">
+          {(agent.allowedModels && agent.allowedModels.length > 0) ? (
+            <div className="flex flex-wrap gap-1.5">
+              {agent.allowedModels.map((p, i) => (
+                <span key={i} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{p}</span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">All models accessible</span>
+          )}
+          {agent.defaultModel && (
+            <div className="text-xs text-muted-foreground">
+              Default: <span className="font-mono text-foreground">{agent.defaultModel}</span>
+            </div>
           )}
         </div>
-        {editingModels ? (
-          <div className="space-y-3">
+      </div>
+
+      {/* Model Access Sheet */}
+      <Sheet open={editingModels} onOpenChange={o => { if (!o) setEditingModels(false) }}>
+        <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
+          <SheetHeader>
+            <SheetTitle>Model Access — {agent.id}</SheetTitle>
+            <SheetDescription>Select which models this agent can use, or add glob patterns.</SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 overflow-y-auto space-y-4 py-4">
+            {/* Current selections */}
             <div>
-              <Label className="text-[10px] text-muted-foreground">Allowed Models (glob patterns)</Label>
-              <div className="flex flex-wrap gap-1.5 mt-1 mb-2">
+              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Selected ({modelPatterns.length})</Label>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
                 {modelPatterns.map((p, i) => (
-                  <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">
+                  <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-primary/10 border border-primary/20 text-foreground">
                     {p}
                     <button onClick={() => setModelPatterns(modelPatterns.filter((_, j) => j !== i))}
                       className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
@@ -643,78 +666,86 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 ))}
                 {modelPatterns.length === 0 && <span className="text-xs text-muted-foreground italic">No restrictions — all models accessible</span>}
               </div>
-              <div className="flex items-center gap-2">
+            </div>
+
+            {/* Manual pattern input */}
+            <div>
+              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Add Pattern</Label>
+              <div className="flex items-center gap-2 mt-1">
                 <Input
                   value={newModelPattern}
                   onChange={e => setNewModelPattern(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' && newModelPattern.trim()) {
-                      setModelPatterns([...modelPatterns, newModelPattern.trim()])
-                      setNewModelPattern('')
-                    }
-                  }}
+                  onKeyDown={e => { if (e.key === 'Enter' && newModelPattern.trim()) { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') } }}
                   placeholder="e.g. claude-*, gpt-4o"
-                  className="h-7 text-xs font-mono flex-1"
+                  className="h-8 text-xs font-mono flex-1"
                 />
-                <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" disabled={!newModelPattern.trim()}
+                <Button size="sm" variant="outline" className="h-8 px-3 text-xs" disabled={!newModelPattern.trim()}
                   onClick={() => { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') }}>
                   Add
                 </Button>
               </div>
-              {/* Available models grouped by provider — click to add */}
-              {availableModels.length > 0 && (() => {
-                const byProvider: Record<string, ModelEntry[]> = {}
-                for (const m of availableModels) {
-                  if (modelPatterns.includes(m.id)) continue
-                  const key = m.owned_by || 'unknown'
-                  if (!byProvider[key]) byProvider[key] = []
-                  byProvider[key].push(m)
-                }
-                const providers = Object.keys(byProvider)
-                if (providers.length === 0) return null
-                return (
-                  <div className="mt-2 rounded border border-dashed border-border p-2 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[9px] text-muted-foreground uppercase tracking-wider">Available from providers</span>
-                      <button onClick={() => {
-                        const all = availableModels.map(m => m.id)
-                        setModelPatterns([...new Set([...modelPatterns, ...all])])
-                      }}
-                        className="text-[10px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">
-                        Add all
-                      </button>
-                    </div>
-                    {providers.map(prov => (
+            </div>
+
+            {/* Provider models with checkboxes */}
+            {availableModels.length > 0 && (() => {
+              const byProvider: Record<string, ModelEntry[]> = {}
+              for (const m of availableModels) {
+                const key = m.owned_by || 'unknown'
+                if (!byProvider[key]) byProvider[key] = []
+                byProvider[key].push(m)
+              }
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Available Models</Label>
+                    {modelPatterns.length < availableModels.length && (
+                      <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...availableModels.map(m => m.id)])])}
+                        className="text-[11px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">Select all</button>
+                    )}
+                  </div>
+                  {Object.entries(byProvider).map(([prov, models]) => {
+                    const selectedCount = models.filter(m => modelPatterns.includes(m.id)).length
+                    return (
                       <div key={prov}>
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="text-[10px] font-medium text-muted-foreground">{prov}</span>
-                          <button onClick={() => {
-                            const provModels = byProvider[prov].map(m => m.id)
-                            setModelPatterns([...new Set([...modelPatterns, ...provModels])])
-                          }}
-                            className="text-[9px] text-primary/70 hover:text-primary cursor-pointer bg-transparent border-0 p-0">
-                            add all
-                          </button>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-xs font-semibold text-foreground">{prov}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-muted-foreground">{selectedCount}/{models.length}</span>
+                            {selectedCount < models.length && (
+                              <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...models.map(m => m.id)])])}
+                                className="text-[10px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">all</button>
+                            )}
+                            {selectedCount > 0 && (
+                              <button onClick={() => setModelPatterns(modelPatterns.filter(p => !models.some(m => m.id === p)))}
+                                className="text-[10px] text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0">none</button>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {byProvider[prov].map(m => (
-                            <button key={m.id}
-                              onClick={() => setModelPatterns([...modelPatterns, m.id])}
-                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono bg-transparent border border-dashed border-border text-muted-foreground hover:border-primary hover:text-primary cursor-pointer transition-colors">
-                              + {m.id}
-                            </button>
-                          ))}
+                        <div className="space-y-0.5">
+                          {models.map(m => {
+                            const checked = modelPatterns.includes(m.id)
+                            return (
+                              <label key={m.id} className="flex items-center gap-2.5 py-1 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
+                                <input type="checkbox" checked={checked}
+                                  onChange={() => checked ? setModelPatterns(modelPatterns.filter(p => p !== m.id)) : setModelPatterns([...modelPatterns, m.id])}
+                                  className="rounded border-border accent-primary" />
+                                <span className="text-xs font-mono text-foreground">{m.id}</span>
+                              </label>
+                            )
+                          })}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                )
-              })()}
-            </div>
+                    )
+                  })}
+                </div>
+              )
+            })()}
+
+            {/* Default Model */}
             <div>
-              <Label className="text-[10px] text-muted-foreground">Default Model</Label>
+              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Default Model</Label>
               <Select value={editDefaultModel || '__none__'} onValueChange={v => setEditDefaultModel(v === '__none__' ? '' : v)}>
-                <SelectTrigger className="h-7 text-xs font-mono mt-1"><SelectValue placeholder="(none)" /></SelectTrigger>
+                <SelectTrigger className="h-8 text-xs font-mono mt-1"><SelectValue placeholder="(none)" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__none__">(none)</SelectItem>
                   {availableModels.map(m => (
@@ -723,44 +754,29 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex gap-2">
-              <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={modelSaving} onClick={async () => {
-                setModelSaving(true)
-                try {
-                  await updateAgent(agent.id, {
-                    allowedModels: modelPatterns,
-                    modelAccessRestricted: modelPatterns.length > 0,
-                    defaultModel: editDefaultModel || undefined,
-                  })
-                  onUpdate()
-                  setEditingModels(false)
-                } catch { /* ignore */ }
-                setModelSaving(false)
-              }}>
-                {modelSaving ? '...' : 'Save'}
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditingModels(false)}>Cancel</Button>
-            </div>
           </div>
-        ) : (
-          <div className="space-y-1.5">
-            {(agent.allowedModels && agent.allowedModels.length > 0) ? (
-              <div className="flex flex-wrap gap-1.5">
-                {agent.allowedModels.map((p, i) => (
-                  <span key={i} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{p}</span>
-                ))}
-              </div>
-            ) : (
-              <span className="text-xs text-muted-foreground">All models accessible</span>
-            )}
-            {agent.defaultModel && (
-              <div className="text-xs text-muted-foreground">
-                Default: <span className="font-mono text-foreground">{agent.defaultModel}</span>
-              </div>
-            )}
+
+          {/* Footer */}
+          <div className="flex items-center gap-2 pt-4 border-t border-border">
+            <Button className="flex-1" disabled={modelSaving} onClick={async () => {
+              setModelSaving(true)
+              try {
+                await updateAgent(agent.id, {
+                  allowedModels: modelPatterns,
+                  modelAccessRestricted: modelPatterns.length > 0,
+                  defaultModel: editDefaultModel || undefined,
+                })
+                onUpdate()
+                setEditingModels(false)
+              } catch { /* ignore */ }
+              setModelSaving(false)
+            }}>
+              {modelSaving ? 'Saving...' : `Save ${modelPatterns.length > 0 ? `(${modelPatterns.length} models)` : '(unrestricted)'}`}
+            </Button>
+            <Button variant="outline" onClick={() => setEditingModels(false)}>Cancel</Button>
           </div>
-        )}
-      </div>
+        </SheetContent>
+      </Sheet>
 
       {/* Budget */}
       <div className="mb-5">
