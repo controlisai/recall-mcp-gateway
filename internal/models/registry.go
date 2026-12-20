@@ -400,16 +400,12 @@ func (r *Registry) ListModels() []ModelInfo {
 		}
 	}
 
-	// 2. Provider models — explicit allowed_models or well-known models for the type
+	// 2. Provider allowed_models entries (only explicit — empty means "accepts any" but nothing to list)
 	for _, p := range r.providers {
 		if !p.Enabled {
 			continue
 		}
-		modelList := p.AllowedModels
-		if len(modelList) == 0 {
-			modelList = wellKnownModels(p.Type)
-		}
-		for _, m := range modelList {
+		for _, m := range p.AllowedModels {
 			if !seen[m] {
 				seen[m] = true
 				models = append(models, ModelInfo{ID: m, OwnedBy: p.Name})
@@ -418,23 +414,6 @@ func (r *Registry) ListModels() []ModelInfo {
 	}
 
 	return models
-}
-
-// wellKnownModels returns common model names for a provider type.
-// Used when provider has no explicit allowed_models (accepts all).
-func wellKnownModels(pt ProviderType) []string {
-	switch pt {
-	case ProviderOpenAI:
-		return []string{"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "o3", "o3-mini", "o4-mini"}
-	case ProviderAnthropic:
-		return []string{"claude-sonnet-4-5-20250514", "claude-haiku-4-5-20251001", "claude-opus-4-5-20250918", "claude-sonnet-4-6-20260610", "claude-opus-4-6-20260801"}
-	case ProviderOllama:
-		return []string{"llama3.2", "llama3.1", "mistral", "codellama", "phi3"}
-	case ProviderGoogle:
-		return []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"}
-	default:
-		return nil
-	}
 }
 
 // ResolveChain returns an ordered list of (provider, model, adapter) candidates
