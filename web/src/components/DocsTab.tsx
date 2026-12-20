@@ -11,6 +11,8 @@ const sections = [
   { key: 'servers', label: 'MCP Servers' },
   { key: 'approvals', label: 'Approval Flow' },
   { key: 'security', label: 'Security' },
+  { key: 'models', label: 'Models & Providers' },
+  { key: 'budget', label: 'Agent Budget' },
   { key: 'platform', label: 'Platform Connection' },
   { key: 'observability', label: 'Observability' },
   { key: 'api', label: 'API Reference' },
