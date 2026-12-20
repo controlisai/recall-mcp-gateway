@@ -47,18 +47,24 @@ func ModelsListHandler(deps ModelsListDeps) http.Handler {
 		// Get all available models from registry (aliases + provider allowed_models)
 		allModels := deps.Registry.ListModels()
 
-		// Source 3: Models from pricing table where a matching provider type is enabled
+		// Source 3: Models from pricing table — only for provider types where
+		// NO provider of that type has explicit allowed_models configured.
+		// If a provider has allowed_models, its entries are authoritative.
 		if deps.PricingModels != nil {
 			seen := make(map[string]bool, len(allModels))
 			for _, m := range allModels {
 				seen[m.ID] = true
 			}
 			providers := deps.Registry.Providers()
-			enabledTypes := make(map[ProviderType]string) // type → first enabled provider name
+			enabledTypes := make(map[ProviderType]string)    // type → first enabled provider name
+			typesWithAllowedModels := make(map[ProviderType]bool) // types that have explicit allowed_models
 			for _, p := range providers {
 				if p.Enabled {
 					if _, ok := enabledTypes[p.Type]; !ok {
 						enabledTypes[p.Type] = p.Name
+					}
+					if len(p.AllowedModels) > 0 {
+						typesWithAllowedModels[p.Type] = true
 					}
 				}
 			}
@@ -66,7 +72,12 @@ func ModelsListHandler(deps ModelsListDeps) http.Handler {
 				if seen[pm.Model] {
 					continue
 				}
-				if ownerName, ok := enabledTypes[ProviderType(pm.ProviderType)]; ok {
+				pt := ProviderType(pm.ProviderType)
+				// Skip pricing entries for provider types that have explicit allowed_models
+				if typesWithAllowedModels[pt] {
+					continue
+				}
+				if ownerName, ok := enabledTypes[pt]; ok {
 					seen[pm.Model] = true
 					allModels = append(allModels, ModelInfo{ID: pm.Model, OwnedBy: ownerName})
 				}

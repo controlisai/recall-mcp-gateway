@@ -415,6 +415,67 @@ Three shared components enforce visual consistency across all dashboard pages. *
 - Stats data fetched in the hook, not in the page component. Pages that need stats add a case in `use-page-stats.ts`.
 - Never render an inline stats strip inside a page — always go through the hook.
 
+**SectionHeader** (`web/src/components/ui/section-header.tsx`): Section title + description for detail panels and content areas.
+- Title: `text-sm font-semibold text-foreground`. Description: `text-xs text-muted-foreground`.
+- Optional `children` slot for right-aligned actions (buttons, links).
+- Always use this for section headers in detail panels — never use `text-[10px] uppercase tracking-wider`.
+- Used by: Provider Config/Ops, Agent Config/Ops, Server detail, Aliases/Pricing/Routing tabs.
+
+### Content Area Layout Patterns
+
+Detail panels and content areas follow these layout rules:
+
+**Section headers — normal case, not screaming:**
+- `text-sm font-semibold text-foreground` for titles (use `SectionHeader` component)
+- Description line under each header explaining what the section controls
+- Never use `text-[10px] uppercase tracking-wider` — that pattern is retired
+
+**Row separators — light dividers:**
+- Key-value rows use `divide-y divide-border/50` (50% opacity border)
+- No `rounded-lg border border-border` section wrappers in detail panels
+- Bordered cards only for interactive form areas (add-credential form) or floating elements
+
+**Section spacing:**
+- `space-y-7` (28px) between sections within a column
+- `gap-8` (32px) between columns in 2-column layouts
+- `mb-7` between full-width sections
+
+**Table content — no bold:**
+- Values in key-value rows use `font-mono` without `font-medium` or `font-semibold`
+- Section headers are the only bold elements — content stays regular weight
+
+**Two-column vs single-column — based on content growth:**
+- Analyze which sections are fixed-height vs growing (lists, credentials, models)
+- Fixed config goes in one column, growing lists in the other
+- Sections needing full width (tool chip wrapping, progress bars, data tables) stay single-column
+- Same tab can mix: 2-column row → 2-column row → single-column section
+
+**Current page layouts:**
+
+| Page | Tab | Layout |
+|------|-----|--------|
+| Provider Config | Left: Connection + Limits + Edit/Test. Right: Allowed Models (Sheet) + API Keys | 2-col |
+| Provider Ops | Left: Usage + Circuit + Metrics. Right: Top Agents + Top Models | 2-col |
+| Agent Config | Row 1 (2-col): Identity + Auth. Row 2 (2-col): Server Access (Sheet) + Model Access (Sheet). Row 3+: Budget, Permissions, Rules (1-col) | Mixed |
+| Agent Ops | Left: Tool Calls + Signals. Right: Model Usage + Top Models | 2-col |
+| Server Detail | Tools (1-col, full width for chip wrapping). Connection History (1-col) | 1-col |
+| Aliases/Pricing/Routing | Section header + DataTable (full width) | 1-col |
+| Settings | Left: Gateway Mode, Auth, Audit Storage. Right: Connect Agent, Approvals, Notifications, Observability. Bottom collapsed: Platform Connection | 2-col + collapsed |
+| Insights | Left: Recommendations (bg-card). Right: Compliance Preview (bg-card) | 2-col |
+| Activity | Feed (bg-card) + ContextDrawer sidebar (bg-card) | Main + sidebar |
+
+**Sheet pattern for growing lists:** Server Access, Model Access, and Provider Allowed Models all use slide-in Sheets for editing. View mode shows compact tags; pencil icon opens the Sheet. Changes are batched and saved together.
+
+**Provider API key management:** API keys are stored exclusively in the `provider_credentials` table (credential pool), never on `ProviderConfig.APIKey`. When creating a provider with an API key, the backend auto-creates a credential entry with label "default" and weight 1. The Connection section shows no API key row — key management lives in the API Keys section.
+
+**Model proxy auth enforcement:** When agent tokens exist in the system, anonymous callers are blocked on `/v1/chat/completions` (401). Same behavior as MCP `tools/call`. `/v1/models` remains open (like `tools/list`). Enforced via `AuthEnforced` func on `HandlerDeps`.
+
+**Streaming credential injection:** Both streaming and non-streaming model calls inject credentials from the `CredentialPool` into the request context. The Anthropic adapter sets `stream: true` in the request body for streaming calls.
+
+**OpenAI max_tokens compatibility:** The OpenAI adapter auto-converts `max_tokens` → `max_completion_tokens` for newer models. If client sends `max_completion_tokens` directly, it takes precedence.
+
+**Model list filtering:** `GET /v1/models` returns aliases (grouped under `owned_by: "aliases"`) + provider `allowed_models`. Pricing table models are only included for provider types where NO provider of that type has explicit `allowed_models` configured. Discovery endpoint (`/admin/v1/providers/{name}/discover`) injects credentials from the pool for live API discovery.
+
 ## Agent Authentication
 
 Three methods active simultaneously, detected by `Authorization` header format:
@@ -422,7 +483,7 @@ Three methods active simultaneously, detected by `Authorization` header format:
 - **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS). All validation is local — JWKS public key fetched once, cached 1 hour, kid-miss triggers immediate re-fetch.
 - **Anonymous** (no header): Agent identified by `clientInfo.name` from MCP `initialize` handshake.
 
-When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`).
+When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`). When tokens exist, anonymous callers are blocked on tool calls and model completions.
 
 `tools/list` is never blocked for unauthorized clients — only `tools/call` requires auth.
 

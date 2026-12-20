@@ -1045,6 +1045,7 @@ func main() {
 			CircuitManager: providerCircuits,
 			BudgetChecker:  budgetChecker,
 			CredentialPool: credentialPool,
+			AuthEnforced:   func() bool { return !auth.IsAnonymous() },
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {

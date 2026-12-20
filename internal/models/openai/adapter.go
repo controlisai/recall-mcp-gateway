@@ -30,12 +30,23 @@ func New(cfg models.ProviderConfig, client *http.Client) models.Adapter {
 // ProviderName returns the provider instance name.
 func (a *Adapter) ProviderName() string { return a.cfg.Name }
 
+// normalizeMaxTokens converts max_tokens to max_completion_tokens for newer OpenAI models.
+// If the client sends max_tokens (legacy), move it to max_completion_tokens and clear max_tokens.
+// If both are set, max_completion_tokens takes precedence.
+func normalizeMaxTokens(req *models.ChatCompletionRequest) {
+	if req.MaxCompletionTokens == nil && req.MaxTokens != nil {
+		req.MaxCompletionTokens = req.MaxTokens
+		req.MaxTokens = nil
+	}
+}
+
 // Complete sends a non-streaming chat completion request to OpenAI.
 func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	// Force stream off for non-streaming path
 	reqCopy := *req
 	reqCopy.Stream = false
 	reqCopy.StreamOptions = nil
+	normalizeMaxTokens(&reqCopy)
 
 	body, err := json.Marshal(reqCopy)
 	if err != nil {
@@ -95,8 +106,8 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletionRequest, onChunk models.StreamChunkCallback) (*models.Usage, error) {
 	reqCopy := *req
 	reqCopy.Stream = true
-	// Request usage in final chunk
 	reqCopy.StreamOptions = json.RawMessage(`{"include_usage":true}`)
+	normalizeMaxTokens(&reqCopy)
 
 	body, err := json.Marshal(reqCopy)
 	if err != nil {

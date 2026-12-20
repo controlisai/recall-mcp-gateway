@@ -123,7 +123,7 @@ export function InsightsPage() {
       {/* Two-column content */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left column: Recommendations */}
-        <div className="flex-1 flex flex-col border-r border-border overflow-hidden">
+        <div className="flex-1 flex flex-col border-r border-border overflow-hidden bg-card">
           <div className="flex items-center justify-between px-5 py-3 shrink-0">
             <div className="flex items-center gap-2">
               <Lightbulb size={16} strokeWidth={1.5} style={{ color: 'var(--amber)' }} />
@@ -176,7 +176,7 @@ export function InsightsPage() {
         </div>
 
         {/* Right column: Compliance Preview */}
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="flex-1 flex flex-col overflow-hidden bg-card">
           <div className="flex items-center justify-between px-5 py-3 shrink-0">
             <div className="flex items-center gap-2">
               <ShieldCheck size={16} strokeWidth={1.5} className="text-primary" />
@@ -196,7 +196,7 @@ export function InsightsPage() {
             <div className="mt-5 rounded-lg border border-border p-4">
               <div className="flex items-center gap-1.5 mb-2">
                 <Cpu size={14} className="text-muted-foreground" />
-                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">PII in Prompts (session)</span>
+                <span className="text-xs font-semibold text-foreground">PII in Prompts (session)</span>
               </div>
               {piiSignals.total > 0 ? (
                 <>
@@ -246,7 +246,7 @@ export function InsightsPage() {
                 <div className="mt-4 rounded-lg border border-border p-4">
                   <div className="flex items-center gap-1.5 mb-2">
                     <TrendingUp size={14} className="text-muted-foreground" />
-                    <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Model Usage Anomalies</span>
+                    <span className="text-xs font-semibold text-foreground">Model Usage Anomalies</span>
                   </div>
                   <div className="space-y-1.5">
                     {anomalies.slice(0, 5).map((a, i) => (
@@ -318,7 +318,7 @@ function RecommendationCard({ rec, agents, rules, tools, onDismiss, onApply }: {
       </div>
 
       {/* Description */}
-      <div className="text-xs text-muted-foreground mb-1.5">{rec.description}</div>
+      <div className="text-xs text-foreground/70 mb-1.5">{rec.description}</div>
 
       {/* Impact + Evidence */}
       <div className="flex items-center gap-2 mb-1.5 flex-wrap">
@@ -494,7 +494,7 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
 
       {/* Score Breakdown header */}
       <div className="flex items-center justify-between mb-2">
-        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Score Breakdown</div>
+        <div className="text-sm font-semibold text-foreground">Score Breakdown</div>
         <span onClick={() => { window.location.hash = 'docs' }} className="text-[11px] text-primary cursor-pointer hover:underline">How scoring works →</span>
       </div>
 
@@ -642,7 +642,7 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
         {/* Risk accepted section */}
         {acknowledged.length > 0 && (
           <>
-            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--amber)' }}>
+            <div className="px-3 py-1 text-xs font-medium" style={{ color: 'var(--amber)' }}>
               Risk accepted
             </div>
             {acknowledged.map(a => (
@@ -657,7 +657,7 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
         {/* Already protected section */}
         {governed.length > 0 && (
           <>
-            <div className="px-3 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+            <div className="px-3 py-1 text-xs font-medium text-muted-foreground">
               Already protected
             </div>
             {governed.map(g => (
@@ -671,7 +671,7 @@ function AgentDropdown({ agents, rules, toolName, mode, onSelect, onClose }: {
 
         {/* Without server access */}
         {noAccess.length > 0 && (
-          <div className="px-3 py-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider border-t border-border">
+          <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground border-t border-border">
             {noAccess.length} without server access
           </div>
         )}
@@ -784,7 +784,7 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
         return (
           <div className="mt-1 border-t border-dashed border-border pt-1.5">
             <div className="flex justify-between mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Checklist</span>
+              <span className="text-xs font-semibold text-foreground">Checklist</span>
               <span className="text-[11px] font-semibold" style={{ color: met === opsRequired.length ? 'var(--green)' : 'var(--amber)' }}>
                 {met}/{opsRequired.length} required
               </span>
@@ -815,7 +815,7 @@ function PillarCard({ title, score, max, color, icon, description, detail, gap, 
               return (
                 <>
                   <div className="flex justify-between mt-2 mb-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Model Governance</span>
+                    <span className="text-xs font-semibold text-foreground">Model Governance</span>
                     <span className="text-[11px] text-muted-foreground">{modelMet}/{modelChecks.length}</span>
                   </div>
                   {modelChecks.map(c => {

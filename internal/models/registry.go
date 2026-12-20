@@ -412,11 +412,11 @@ func (r *Registry) ListModels() []ModelInfo {
 	seen := make(map[string]bool)
 	var models []ModelInfo
 
-	// 1. Enabled aliases
+	// 1. Enabled aliases — grouped under "aliases" (gateway-level abstractions, not provider-native)
 	for _, a := range r.aliases {
 		if a.Enabled && !seen[a.Alias] {
 			seen[a.Alias] = true
-			models = append(models, ModelInfo{ID: a.Alias, OwnedBy: a.Provider})
+			models = append(models, ModelInfo{ID: a.Alias, OwnedBy: "aliases"})
 		}
 	}
 

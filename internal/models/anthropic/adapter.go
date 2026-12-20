@@ -42,6 +42,7 @@ type messagesRequest struct {
 	Temperature *float64          `json:"temperature,omitempty"`
 	TopP        *float64          `json:"top_p,omitempty"`
 	Stop        json.RawMessage   `json:"stop_sequences,omitempty"`
+	Stream      bool              `json:"stream,omitempty"`
 }
 
 type anthropicMsg struct {
@@ -120,6 +121,7 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 // StreamComplete sends a streaming request to Anthropic and translates SSE events to OpenAI format.
 func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletionRequest, onChunk models.StreamChunkCallback) (*models.Usage, error) {
 	anthropicReq := a.translateRequest(req)
+	anthropicReq.Stream = true
 
 	body, err := json.Marshal(anthropicReq)
 	if err != nil {

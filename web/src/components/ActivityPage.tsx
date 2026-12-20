@@ -64,7 +64,7 @@ export function ActivityPage() {
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {subTab === 'live' ? (
           <>
-            <div className="flex-1 min-w-0 flex flex-col">
+            <div className="flex-1 min-w-0 flex flex-col bg-card">
               <FeedList searchOverride={toolSearch} onAgentClick={setSelectedAgent} />
             </div>
             <ContextDrawer collapsed={drawerCollapsed} onToggle={toggleDrawer} onAgentClick={setSelectedAgent} onToolClick={name => setToolSearch(name)} />

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -153,11 +154,10 @@ func (h *ProviderHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	credHash := ""
-	if cfg.APIKey != "" {
-		credHash = "configured"
-	}
-	cfg.CredentialHash = credHash
+	// Store the API key to create a credential entry, but don't persist it on the provider config
+	apiKey := cfg.APIKey
+	cfg.APIKey = ""
+	cfg.CredentialHash = ""
 	cfg.UpdatedAt = time.Now().UTC()
 
 	if err := h.deps.Store.SaveProvider(&cfg); err != nil {
@@ -166,9 +166,29 @@ func (h *ProviderHandlers) addProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Auto-create a credential entry from the provided API key
+	if apiKey != "" && h.deps.CredentialStore != nil {
+		cred := &models.ProviderCredential{
+			ID:           fmt.Sprintf("%s-%d", cfg.Name, time.Now().UnixNano()),
+			ProviderName: cfg.Name,
+			Label:        "default",
+			APIKey:       apiKey,
+			Weight:       1,
+			Enabled:      true,
+		}
+		if err := h.deps.CredentialStore.SaveCredential(cred); err != nil {
+			slog.Error("failed to auto-create credential for new provider", "provider", cfg.Name, "error", err)
+			// Non-fatal: provider is created, credential can be added manually
+		} else {
+			h.reloadCredentials(cfg.Name)
+			// Update provider to reflect that credentials exist
+			cfg.CredentialHash = "configured"
+			_ = h.deps.Store.SaveProvider(&cfg)
+		}
+	}
+
 	h.reloadProviders()
 
-	cfg.APIKey = ""
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(cfg)
 }
@@ -870,6 +890,13 @@ func (h *ProviderHandlers) discoverModels(w http.ResponseWriter, r *http.Request
 	adapter := h.deps.Registry.GetAdapter(name)
 	if discoverer, ok := adapter.(models.ModelDiscoverer); ok && adapter != nil {
 		ctx := r.Context()
+		// Inject credential from pool so the adapter can authenticate
+		if h.deps.CredentialPool != nil && h.deps.CredentialPool.HasCredentials(name) {
+			_, apiKey := h.deps.CredentialPool.SelectCredential(name)
+			if apiKey != "" {
+				ctx = context.WithValue(ctx, models.CredentialOverrideKey, apiKey)
+			}
+		}
 		discovered, err := discoverer.DiscoverModels(ctx)
 		if err != nil {
 			slog.Warn("model discovery failed, falling back to known list", "provider", name, "error", err)

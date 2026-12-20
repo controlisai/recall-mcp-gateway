@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Cpu, Settings2, BarChart3, Plus, Pencil, Trash2, Zap, ArrowRightLeft, DollarSign, Layers, Bot, Key } from 'lucide-react'
+import { Cpu, Settings2, BarChart3, Plus, Pencil, Trash2, Zap, ArrowRightLeft, DollarSign, Layers, Bot } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
+import { SectionHeader } from '@/components/ui/section-header'
 import { SubTabBar, SubTab, DetailTabBar } from '@/components/ui/sub-tab'
 import { TableHeader, TableRow, TableAction, CellPrimary, CellSecondary } from '@/components/ui/data-table'
 import { Button } from '@/components/ui/button'
@@ -188,7 +189,6 @@ export function ModelsPage() {
       {topTab === 'providers' && (
         <ProvidersTab
           providers={providers}
-          aliases={aliases}
           summary={summary}
           selectedProvider={selectedProvider}
           selected={selected || null}
@@ -239,9 +239,8 @@ export function ModelsPage() {
    Providers Tab — master-detail
    ═══════════════════════════════════════════════════════════════ */
 
-function ProvidersTab({ providers, aliases, summary, selectedProvider, selected, onSelect, onDelete, onUpdate, error, setError, circuitStates }: {
+function ProvidersTab({ providers, summary, selectedProvider, selected, onSelect, onDelete, onUpdate, error, setError, circuitStates }: {
   providers: ProviderConfig[]
-  aliases: ModelAlias[]
   summary: ModelUsageSummary | null
   selectedProvider: string | null
   selected: ProviderConfig | null
@@ -310,7 +309,6 @@ function ProvidersTab({ providers, aliases, summary, selectedProvider, selected,
         {selected ? (
           <ProviderDetail
             provider={selected}
-            aliases={aliases.filter(a => a.provider === selected.name)}
             onDelete={() => onDelete(selected.name)}
             onUpdate={onUpdate}
             error={error}
@@ -332,9 +330,8 @@ function ProvidersTab({ providers, aliases, summary, selectedProvider, selected,
    Provider Detail Panel
    ═══════════════════════════════════════════════════════════════ */
 
-function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError, circuitState }: {
+function ProviderDetail({ provider, onDelete, onUpdate, error, setError, circuitState }: {
   provider: ProviderConfig
-  aliases: ModelAlias[]
   onDelete: () => void
   onUpdate: () => Promise<void>
   error: string | null
@@ -351,7 +348,6 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
     priority: provider.priority,
     timeout_ms: provider.timeout_ms,
     max_retries: provider.max_retries,
-    api_key: '',
     base_url: provider.base_url || '',
   })
   const [saving, setSaving] = useState(false)
@@ -367,7 +363,6 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
       priority: provider.priority,
       timeout_ms: provider.timeout_ms,
       max_retries: provider.max_retries,
-      api_key: '',
       base_url: provider.base_url || '',
     })
   }, [provider.name, provider.enabled, provider.is_default, provider.priority, provider.timeout_ms, provider.max_retries, provider.base_url])
@@ -398,10 +393,7 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
       if (editForm.base_url !== (provider.base_url || '')) {
         updates.base_url = editForm.base_url
       }
-      if (editForm.api_key) {
-        updates.api_key = editForm.api_key
-      }
-      await updateProvider(provider.name, updates as Partial<ProviderConfig> & { api_key?: string })
+      await updateProvider(provider.name, updates as Partial<ProviderConfig>)
       setEditing(false)
       await onUpdate()
     } catch (e) {
@@ -441,109 +433,87 @@ function ProviderDetail({ provider, aliases, onDelete, onUpdate, error, setError
 
       {/* Configuration tab */}
       {detailTab === 'config' && (
-        <div className="space-y-5">
-          {/* Connection */}
-          <div>
-            <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">Connection</div>
-            <div className="rounded-lg border border-border divide-y divide-border">
-              <ConfigRow label="Type" value={PROVIDER_LABELS[provider.type] || provider.type} />
-              <ConfigRow label="Base URL" value={
-                editing
-                  ? <Input value={editForm.base_url} onChange={e => setEditForm(f => ({ ...f, base_url: e.target.value }))} placeholder="Leave empty for default" className="h-7 text-xs font-mono w-full" />
-                  : <span className="font-mono text-xs">{provider.base_url || '(default)'}</span>
-              } />
-              <ConfigRow label="API Key" value={
-                editing
-                  ? <Input value={editForm.api_key} onChange={e => setEditForm(f => ({ ...f, api_key: e.target.value }))} placeholder="Leave empty to keep current" type="password" className="h-7 text-xs font-mono w-full" />
-                  : <span className="text-xs">{provider.credential_set ? '••••••configured' : 'not set'}</span>
-              } />
-              <ConfigRow label="Default" value={
-                editing
-                  ? <Switch checked={editForm.is_default} onCheckedChange={v => setEditForm(f => ({ ...f, is_default: v }))} />
-                  : <span className="text-xs">{provider.is_default ? 'Yes' : 'No'}</span>
-              } />
-              <ConfigRow label="Enabled" value={
-                editing
-                  ? <Switch checked={editForm.enabled} onCheckedChange={v => setEditForm(f => ({ ...f, enabled: v }))} />
-                  : <span className="text-xs">{provider.enabled ? 'Yes' : 'No'}</span>
-              } />
-              <ConfigRow label="Priority" value={
-                editing
-                  ? <Input type="number" value={editForm.priority} onChange={e => setEditForm(f => ({ ...f, priority: parseInt(e.target.value) || 0 }))} className="h-7 text-xs font-mono w-20" />
-                  : <span className="font-mono text-xs">{provider.priority}</span>
-              } />
-            </div>
-          </div>
-
-          {/* Limits */}
-          <div>
-            <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">Limits</div>
-            <div className="rounded-lg border border-border divide-y divide-border">
-              <ConfigRow label="Timeout" value={
-                editing
-                  ? <Input type="number" value={editForm.timeout_ms} onChange={e => setEditForm(f => ({ ...f, timeout_ms: parseInt(e.target.value) || 30000 }))} className="h-7 text-xs font-mono w-24" />
-                  : <span className="font-mono text-xs">{(provider.timeout_ms / 1000).toFixed(0)}s</span>
-              } />
-              <ConfigRow label="Max Retries" value={
-                editing
-                  ? <Input type="number" value={editForm.max_retries} onChange={e => setEditForm(f => ({ ...f, max_retries: parseInt(e.target.value) || 0 }))} className="h-7 text-xs font-mono w-20" />
-                  : <span className="font-mono text-xs">{provider.max_retries}</span>
-              } />
-            </div>
-          </div>
-
-          {/* Allowed Models with discovery */}
-          <AllowedModelsSection provider={provider} onUpdate={onUpdate} />
-
-          {/* API Keys (multi-key rotation) */}
-          <CredentialSection providerName={provider.name} />
-
-          {/* Aliases pointing to this provider */}
-          {aliases.length > 0 && (
+        <div className="grid grid-cols-2 gap-8">
+          {/* Left column — fixed config */}
+          <div className="space-y-7">
+            {/* Connection */}
             <div>
-              <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-                Aliases ({aliases.length})
-              </div>
-              <div className="rounded-lg border border-border divide-y divide-border">
-                {aliases.map(a => (
-                  <div key={a.alias} className="px-3 py-2 flex items-center gap-2 text-xs">
-                    <ArrowRightLeft size={11} className="text-muted-foreground" />
-                    <span className="font-mono font-semibold">{a.alias}</span>
-                    <span className="text-muted-foreground">{'→'}</span>
-                    <span className="font-mono">{a.model}</span>
-                    {!a.enabled && <Badge variant="outline" className="text-[9px] px-1 py-0 h-3.5">disabled</Badge>}
-                  </div>
-                ))}
+              <SectionHeader title="Connection" description="Endpoint and authentication." />
+              <div className="divide-y divide-border/50">
+                <ConfigRow label="Type" value={PROVIDER_LABELS[provider.type] || provider.type} />
+                <ConfigRow label="Base URL" value={
+                  editing
+                    ? <Input value={editForm.base_url} onChange={e => setEditForm(f => ({ ...f, base_url: e.target.value }))} placeholder="Leave empty for default" className="h-7 text-xs font-mono w-full" />
+                    : <span className="font-mono text-xs">{provider.base_url || '(default)'}</span>
+                } />
+                <ConfigRow label="Default" value={
+                  editing
+                    ? <Switch checked={editForm.is_default} onCheckedChange={v => setEditForm(f => ({ ...f, is_default: v }))} />
+                    : <span className="text-xs">{provider.is_default ? 'Yes' : 'No'}</span>
+                } />
+                <ConfigRow label="Enabled" value={
+                  editing
+                    ? <Switch checked={editForm.enabled} onCheckedChange={v => setEditForm(f => ({ ...f, enabled: v }))} />
+                    : <span className="text-xs">{provider.enabled ? 'Yes' : 'No'}</span>
+                } />
+                <ConfigRow label="Priority" value={
+                  editing
+                    ? <Input type="number" value={editForm.priority} onChange={e => setEditForm(f => ({ ...f, priority: parseInt(e.target.value) || 0 }))} className="h-7 text-xs font-mono w-20" />
+                    : <span className="font-mono text-xs">{provider.priority}</span>
+                } />
               </div>
             </div>
-          )}
 
-          {/* Actions */}
-          <div className="flex items-center gap-2">
-            {editing ? (
-              <>
-                <Button size="sm" onClick={handleSave} disabled={saving}>
-                  {saving ? 'Saving...' : 'Save'}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
-              </>
-            ) : (
-              <>
-                <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-                  <Pencil size={12} className="mr-1" /> Edit
-                </Button>
-                <Button variant="outline" size="sm" onClick={handleTest} disabled={testing}>
-                  <Zap size={12} className="mr-1" /> {testing ? 'Testing...' : 'Test Connection'}
-                </Button>
-              </>
-            )}
-            {testResult && (
-              <span className={cn("text-xs font-semibold", testResult === 'reachable' ? 'text-green-500' : 'text-red-500')}>
-                {testResult === 'reachable' ? 'Reachable' : 'Unreachable'}
-              </span>
-            )}
+            {/* Limits */}
+            <div>
+              <SectionHeader title="Limits" description="Timeout and retry settings." />
+              <div className="divide-y divide-border/50">
+                <ConfigRow label="Timeout" value={
+                  editing
+                    ? <Input type="number" value={editForm.timeout_ms} onChange={e => setEditForm(f => ({ ...f, timeout_ms: parseInt(e.target.value) || 30000 }))} className="h-7 text-xs font-mono w-24" />
+                    : <span className="font-mono text-xs">{(provider.timeout_ms / 1000).toFixed(0)}s</span>
+                } />
+                <ConfigRow label="Max Retries" value={
+                  editing
+                    ? <Input type="number" value={editForm.max_retries} onChange={e => setEditForm(f => ({ ...f, max_retries: parseInt(e.target.value) || 0 }))} className="h-7 text-xs font-mono w-20" />
+                    : <span className="font-mono text-xs">{provider.max_retries}</span>
+                } />
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center gap-2">
+              {editing ? (
+                <>
+                  <Button size="sm" onClick={handleSave} disabled={saving}>
+                    {saving ? 'Saving...' : 'Save'}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                    <Pencil size={12} className="mr-1" /> Edit
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={handleTest} disabled={testing}>
+                    <Zap size={12} className="mr-1" /> {testing ? 'Testing...' : 'Test Connection'}
+                  </Button>
+                </>
+              )}
+              {testResult && (
+                <span className={cn("text-xs font-semibold", testResult === 'reachable' ? 'text-green-500' : 'text-red-500')}>
+                  {testResult === 'reachable' ? 'Reachable' : 'Unreachable'}
+                </span>
+              )}
+            </div>
+            {error && <p className="text-xs text-destructive">{error}</p>}
           </div>
-          {error && <p className="text-xs text-destructive">{error}</p>}
+
+          {/* Right column — growing lists */}
+          <div className="space-y-7">
+            <AllowedModelsSection provider={provider} onUpdate={onUpdate} />
+            <CredentialSection providerName={provider.name} />
+          </div>
         </div>
       )}
 
@@ -603,119 +573,115 @@ function ProviderOperations({ provider, circuitState }: {
   }, [ps])
 
   return (
-    <div className="space-y-5">
-      {/* Usage (24h) */}
-      <div>
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-          Usage (24h)
-        </div>
-        <div className="rounded-lg border border-border p-3 space-y-1.5">
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg font-semibold font-mono text-foreground">{totalCalls.toLocaleString()}</span>
-            <span className="text-xs text-muted-foreground">calls</span>
+    <div className="grid grid-cols-2 gap-8">
+      {/* Left column — fixed metrics */}
+      <div className="space-y-7">
+        {/* Usage (24h) */}
+        <div>
+          <SectionHeader title="Usage (24h)" description="Request volume, tokens, and cost." />
+          <div className="divide-y divide-border/50">
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Calls</span>
+              <span className="font-mono text-foreground">{totalCalls.toLocaleString()}</span>
+            </div>
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Tokens</span>
+              <span className="font-mono">{formatTokens(totalTokens)}</span>
+            </div>
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Cost</span>
+              <span className="font-mono" style={{ color: totalCost > 0 ? 'var(--amber)' : undefined }}>{formatCost(totalCost)}</span>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            <span className="text-muted-foreground">
-              Tokens: <span className="font-semibold font-mono">{formatTokens(totalTokens)}</span>
-            </span>
-            <span className="text-muted-foreground">
-              Cost: <span style={{ color: totalCost > 0 ? 'var(--amber)' : undefined }} className="font-semibold font-mono">{formatCost(totalCost)}</span>
-            </span>
-          </div>
         </div>
+
+        {/* Circuit Breaker */}
+        {(() => {
+          const state = circuitState || 'closed'
+          return (
+            <div>
+              <SectionHeader title="Circuit Breaker" />
+              <div className="flex items-center justify-between px-3 py-2 text-xs border-t border-border/50">
+                <div className="flex items-center gap-2">
+                  <span className={cn(
+                    "w-2 h-2 rounded-full",
+                    state === 'closed' ? 'bg-green-500' :
+                    state === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
+                  )} />
+                  <span className="text-sm text-foreground">
+                    {state === 'closed' ? 'Healthy' :
+                     state === 'half_open' ? 'Probing' : 'Open (tripped)'}
+                  </span>
+                </div>
+                <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">{state}</Badge>
+              </div>
+            </div>
+          )
+        })()}
+
+        {/* Selection Metrics */}
+        {totalCalls > 0 && (
+          <div>
+            <SectionHeader title="Selection Metrics" />
+            <div className="divide-y divide-border/50">
+              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Avg Cost/Token (input)</span>
+                <span className="font-mono">{(ps?.total_input_tokens ?? 0) > 0 ? `$${((ps?.total_cost_usd ?? 0) / (ps?.total_input_tokens ?? 1) * 1_000_000).toFixed(2)}/M` : '—'}</span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Selection Count (24h)</span>
+                <span className="font-mono">{totalCalls.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Avg Cost/Call</span>
+                <span className="font-mono">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Circuit State — always shown, defaults to closed */}
-      {(() => {
-        const state = circuitState || 'closed'
-        return (
+      {/* Right column — top usage lists */}
+      <div className="space-y-7">
+        {/* Top Agents */}
+        {topAgents.length > 0 && (
           <div>
-            <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-              Circuit Breaker
-            </div>
-            <div className="rounded-lg border border-border p-3">
-              <div className="flex items-center gap-2">
-                <span className={cn(
-                  "w-2 h-2 rounded-full",
-                  state === 'closed' ? 'bg-green-500' :
-                  state === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
-                )} />
-                <span className="text-sm font-medium">
-                  {state === 'closed' ? 'Healthy' :
-                   state === 'half_open' ? 'Probing' : 'Open (tripped)'}
-                </span>
-                <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 ml-auto font-mono">{state}</Badge>
-              </div>
-            </div>
-          </div>
-        )
-      })()}
-
-      {/* Selection Metrics */}
-      {totalCalls > 0 && (
-        <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-            Selection Metrics
-          </div>
-          <div className="rounded-lg border border-border p-3 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">Avg Cost/Token (input)</span>
-              <span className="font-mono font-medium">{(ps?.total_input_tokens ?? 0) > 0 ? `$${((ps?.total_cost_usd ?? 0) / (ps?.total_input_tokens ?? 1) * 1_000_000).toFixed(2)}/M` : '—'}</span>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">Selection Count (24h)</span>
-              <span className="font-mono font-medium">{totalCalls.toLocaleString()}</span>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">Avg Cost/Call</span>
-              <span className="font-mono font-medium">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Top Agents */}
-      {topAgents.length > 0 && (
-        <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-            Top Agents
-          </div>
-          <div className="rounded-lg border border-border divide-y divide-border">
-            {topAgents.map(([agentId, stats]) => (
-              <div key={agentId} className="flex items-center justify-between px-3 py-2 text-xs">
-                <span className="font-mono font-medium">{agentId}</span>
-                <div className="flex items-center gap-3 text-muted-foreground">
-                  <span>{stats.calls} calls</span>
-                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+            <SectionHeader title="Top Agents" />
+            <div className="divide-y divide-border/50">
+              {topAgents.map(([agentId, stats]) => (
+                <div key={agentId} className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="font-mono">{agentId}</span>
+                  <div className="flex items-center gap-3 text-muted-foreground">
+                    <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
+                    <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Top Models */}
-      {topModels.length > 0 && (
-        <div>
-          <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-            Top Models
-          </div>
-          <div className="rounded-lg border border-border divide-y divide-border">
-            {topModels.map(([model, stats]) => (
-              <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
-                <span className="font-mono font-medium">{model}</span>
-                <div className="flex items-center gap-3 text-muted-foreground">
-                  <span>{stats.calls} calls</span>
-                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+        {/* Top Models */}
+        {topModels.length > 0 && (
+          <div>
+            <SectionHeader title="Top Models" />
+            <div className="divide-y divide-border/50">
+              {topModels.map(([model, stats]) => (
+                <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="font-mono">{model}</span>
+                  <div className="flex items-center gap-3 text-muted-foreground">
+                    <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
+                    <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {totalCalls === 0 && (
-        <div className="text-sm text-muted-foreground text-center py-6">
+        <div className="col-span-2 text-sm text-muted-foreground text-center py-6">
           No usage data for this provider in the last 24 hours.
         </div>
       )}
@@ -887,13 +853,12 @@ function AliasesTab({ aliases, providers, onUpdate }: {
 
   return (
     <div className="flex-1 bg-card overflow-auto">
-      <div className="flex items-center justify-between px-5 py-3">
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">
-          Model Aliases ({aliases.length})
-        </div>
-        <Button size="sm" className="h-7 text-xs" onClick={() => { setShowAdd(true); setEditingAlias(null) }}>
-          <Plus size={12} className="mr-1" /> Add Alias
-        </Button>
+      <div className="px-5 py-3">
+        <SectionHeader title={`Model Aliases (${aliases.length})`} description="Virtual model names that map to provider models.">
+          <Button size="sm" className="h-7 text-xs" onClick={() => { setShowAdd(true); setEditingAlias(null) }}>
+            <Plus size={12} className="mr-1" /> Add Alias
+          </Button>
+        </SectionHeader>
       </div>
 
         {aliases.length === 0 ? (
@@ -1171,13 +1136,12 @@ function PricingTab({ pricing, onUpdate }: {
 
   return (
     <div className="flex-1 bg-card overflow-auto">
-      <div className="flex items-center justify-between px-5 py-3">
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">
-          Model Pricing ({pricing.length})
-        </div>
-        <Button size="sm" className="h-7 text-xs" onClick={() => setShowAdd(true)}>
-          <Plus size={12} className="mr-1" /> Add Custom Price
-        </Button>
+      <div className="px-5 py-3">
+        <SectionHeader title={`Model Pricing (${pricing.length})`} description="Token costs per model for usage tracking.">
+          <Button size="sm" className="h-7 text-xs" onClick={() => setShowAdd(true)}>
+            <Plus size={12} className="mr-1" /> Add Custom Price
+          </Button>
+        </SectionHeader>
       </div>
 
       {pricing.length === 0 ? (
@@ -1429,7 +1393,7 @@ function RoutingTab() {
       {confirmModal}
       {/* Global config + bulk action */}
       <div className="px-5 py-3 space-y-3">
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Global Settings</div>
+        <SectionHeader title="Global Settings" description="Default model and selection strategy for all agents." />
         <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 items-center text-xs">
           <span className="text-muted-foreground">Default Model</span>
           <div className="flex items-center gap-2">
@@ -1466,7 +1430,7 @@ function RoutingTab() {
 
         {/* Bulk assign — action, not a setting */}
         <div className="flex items-center gap-2 pt-2 border-t border-dashed border-border">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Bulk Action</span>
+          <span className="text-xs text-muted-foreground">Bulk Action</span>
           <span className="text-xs text-muted-foreground">Assign default to all agents:</span>
           <Select value={bulkModel || '__pick__'} onValueChange={v => setBulkModel(v === '__pick__' ? '' : v)}>
             <SelectTrigger className="h-7 text-xs font-mono w-64"><SelectValue placeholder="Select model..." /></SelectTrigger>
@@ -1570,14 +1534,12 @@ function CredentialSection({ providerName }: { providerName: string }) {
   return (
     <div>
       {confirmModal}
-      <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">
-        <Key size={12} className="inline mr-1" />API Keys ({creds.length})
-      </div>
+      <SectionHeader title={`API Keys (${creds.length})`} description="Credentials for weighted round-robin rotation." />
 
       {creds.length > 0 && (
-        <div className="rounded-lg border border-border mb-3 overflow-hidden">
-          {creds.map((c, i) => (
-            <div key={c.id} className={cn("flex items-center gap-3 px-3 py-2 text-xs", i > 0 && "border-t border-border")}>
+        <div className="divide-y divide-border/50 mb-3">
+          {creds.map((c) => (
+            <div key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
               <span className={cn("w-2 h-2 rounded-full shrink-0", c.enabled ? 'bg-green-500' : 'bg-muted-foreground/30')} />
               <span className="font-mono font-medium text-foreground truncate flex-1">{c.label || c.id}</span>
               <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">w:{c.weight}</Badge>
@@ -1663,6 +1625,7 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
       await updateProvider(provider.name, { allowed_models: Array.from(selected) })
       await onUpdate()
       setDiscovered(null)
+      setSheetOpen(false)
     } catch { /* ignore */ }
     setSaving(false)
   }
@@ -1674,76 +1637,123 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
     }
   }
 
+  const [sheetOpen, setSheetOpen] = useState(false)
+
+  const openSheet = async () => {
+    setSheetOpen(true)
+    // Auto-discover when opening
+    if (!discovered) {
+      handleDiscover()
+    }
+  }
+
   return (
     <div>
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">
-          Allowed Models ({provider.allowed_models?.length || 0})
-        </div>
-        <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={discovering} onClick={handleDiscover}>
-          {discovering ? 'Discovering...' : 'Discover Models'}
-        </Button>
-      </div>
+      <SectionHeader title={`Allowed Models (${provider.allowed_models?.length || 0})`} description="Models this provider can serve.">
+        <button onClick={openSheet}
+          className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit allowed models">
+          <Pencil size={12} />
+        </button>
+      </SectionHeader>
 
       {/* Current allowed models */}
-      {!discovered && (
-        <div className="flex flex-wrap gap-1.5 mb-2">
-          {(provider.allowed_models && provider.allowed_models.length > 0) ? (
-            provider.allowed_models.map(m => (
-              <span key={m} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{m}</span>
-            ))
-          ) : (
-            <span className="text-xs text-muted-foreground italic">No models specified — provider accepts any model name</span>
-          )}
-        </div>
-      )}
+      <div className="flex flex-wrap gap-1.5">
+        {(provider.allowed_models && provider.allowed_models.length > 0) ? (
+          provider.allowed_models.map(m => (
+            <span key={m} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{m}</span>
+          ))
+        ) : (
+          <span className="text-xs text-muted-foreground italic">No models specified — provider accepts any model name</span>
+        )}
+      </div>
 
-      {/* Discovery results */}
-      {discovered !== null && (
-        <div className="rounded-lg border border-border p-3 space-y-3">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{discoverySource === 'live' ? 'Discovered from provider API' : discoverySource === 'known' ? 'Known models for this provider type' : 'Discovery failed'}</span>
-            <span className="font-mono">({discovered.length} models)</span>
+      {/* Allowed Models Sheet */}
+      <Sheet open={sheetOpen} onOpenChange={o => { if (!o) { setSheetOpen(false); setDiscovered(null) } }}>
+        <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
+          <SheetHeader>
+            <SheetTitle>Allowed Models — {provider.name}</SheetTitle>
+            <SheetDescription>Select which models this provider can serve, or add manually.</SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 overflow-y-auto space-y-4 py-4">
+            {/* Selected models */}
+            <div>
+              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Selected ({selected.size})</Label>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {Array.from(selected).map(m => (
+                  <span key={m} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-primary/10 border border-primary/20 text-foreground">
+                    {m}
+                    <button onClick={() => toggleModel(m)}
+                      className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
+                  </span>
+                ))}
+                {selected.size === 0 && <span className="text-xs text-muted-foreground italic">No models selected — provider accepts any model name</span>}
+              </div>
+            </div>
+
+            {/* Manual entry */}
+            <div>
+              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Add Manually</Label>
+              <div className="flex items-center gap-2 mt-1">
+                <Input value={manualModel} onChange={e => setManualModel(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && manualModel.trim()) handleAddManual() }}
+                  placeholder="e.g. gpt-4o-mini" className="h-8 text-xs font-mono flex-1" />
+                <Button size="sm" variant="outline" className="h-8 px-3 text-xs" disabled={!manualModel.trim()} onClick={handleAddManual}>Add</Button>
+              </div>
+            </div>
+
+            {/* Discovered / known models */}
+            {discovering && (
+              <div className="text-xs text-muted-foreground py-4 text-center">Discovering models...</div>
+            )}
+            {discovered !== null && discovered.length > 0 && (
+              <div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    {discoverySource === 'live' ? 'From Provider API' : 'Known Models'} ({discovered.length})
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    {selected.size < discovered.length && (
+                      <button onClick={() => { const next = new Set(selected); discovered.forEach(m => next.add(m)); setSelected(next) }}
+                        className="text-[11px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">Select all</button>
+                    )}
+                    {selected.size > 0 && (
+                      <button onClick={() => { const next = new Set(selected); discovered.forEach(m => next.delete(m)); setSelected(next) }}
+                        className="text-[11px] text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0">Clear</button>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-0.5 mt-1.5">
+                  {discovered.map(m => {
+                    const checked = selected.has(m)
+                    return (
+                      <label key={m} className="flex items-center gap-2.5 py-1 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
+                        <input type="checkbox" checked={checked} onChange={() => toggleModel(m)}
+                          className="rounded border-border accent-primary" />
+                        <span className="text-xs font-mono text-foreground">{m}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Discover button if not yet discovered */}
+            {!discovering && discovered === null && (
+              <Button variant="outline" size="sm" className="w-full" onClick={handleDiscover}>
+                Discover Models from Provider
+              </Button>
+            )}
           </div>
 
-          {/* Model checkboxes */}
-          <div className="max-h-48 overflow-y-auto space-y-1">
-            {discovered.map(m => (
-              <label key={m} className="flex items-center gap-2 text-xs cursor-pointer py-0.5 hover:bg-muted/30 rounded px-1">
-                <input type="checkbox" checked={selected.has(m)} onChange={() => toggleModel(m)}
-                  className="rounded border-border" />
-                <span className="font-mono">{m}</span>
-              </label>
-            ))}
-            {/* Show manually added models not in discovered list */}
-            {Array.from(selected).filter(m => !discovered.includes(m)).map(m => (
-              <label key={m} className="flex items-center gap-2 text-xs cursor-pointer py-0.5 hover:bg-muted/30 rounded px-1">
-                <input type="checkbox" checked={true} onChange={() => toggleModel(m)}
-                  className="rounded border-border" />
-                <span className="font-mono text-foreground">{m}</span>
-                <span className="text-[9px] text-muted-foreground">(manual)</span>
-              </label>
-            ))}
-          </div>
-
-          {/* Manual entry */}
-          <div className="flex items-center gap-2 pt-1 border-t border-border">
-            <Input value={manualModel} onChange={e => setManualModel(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleAddManual() }}
-              placeholder="Add model manually" className="h-7 text-xs font-mono flex-1" />
-            <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" disabled={!manualModel.trim()} onClick={handleAddManual}>Add</Button>
-          </div>
-
-          {/* Save / Cancel */}
-          <div className="flex items-center gap-2 pt-1">
-            <Button size="sm" className="h-7 px-3 text-[11px]" disabled={saving} onClick={handleSave}>
-              {saving ? '...' : `Save ${selected.size} models`}
+          {/* Footer */}
+          <div className="flex items-center gap-2 pt-4 border-t border-border">
+            <Button className="flex-1" disabled={saving} onClick={handleSave}>
+              {saving ? 'Saving...' : `Save ${selected.size > 0 ? `(${selected.size} models)` : '(unrestricted)'}`}
             </Button>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setDiscovered(null)}>Cancel</Button>
-            <span className="text-[10px] text-muted-foreground ml-auto">{selected.size} selected</span>
+            <Button variant="outline" onClick={() => { setSheetOpen(false); setDiscovered(null) }}>Cancel</Button>
           </div>
-        </div>
-      )}
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }

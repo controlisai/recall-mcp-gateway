@@ -86,6 +86,7 @@ type HandlerDeps struct {
 	OnModelCall         EventCallback              // optional: audit + SSE
 	Scanner             ContentScanner             // optional: PII detection on prompts
 	Rules               RuleEvaluator              // optional: model governance rules
+	AuthEnforced        func() bool                // optional: returns true when tokens exist (anonymous blocked)
 }
 
 // ChatCompletionsHandler returns an http.Handler for POST /v1/chat/completions.
@@ -101,6 +102,14 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 
 		// Resolve agent identity
 		agentID, identitySource := deps.AgentResolver(r)
+
+		// Block anonymous callers when auth is enforced (tokens exist)
+		if identitySource == "anonymous" && deps.AuthEnforced != nil && deps.AuthEnforced() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":{"message":"authentication required — provide a valid agent token via Authorization: Bearer header","type":"authentication_error"}}`))
+			return
+		}
 
 		// Parse request body
 		body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20)) // 10MB limit
@@ -411,7 +420,16 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 		return
 	}
 
-	usage, err := resolved.Adapter.StreamComplete(r.Context(), req, func(chunk []byte) error {
+	// Inject credential from pool if available
+	streamCtx := r.Context()
+	if deps.CredentialPool != nil && deps.CredentialPool.HasCredentials(resolved.Provider.Name) {
+		_, apiKey := deps.CredentialPool.SelectCredential(resolved.Provider.Name)
+		if apiKey != "" {
+			streamCtx = context.WithValue(streamCtx, CredentialOverrideKey, apiKey)
+		}
+	}
+
+	usage, err := resolved.Adapter.StreamComplete(streamCtx, req, func(chunk []byte) error {
 		_, writeErr := w.Write(chunk)
 		if writeErr != nil {
 			return writeErr

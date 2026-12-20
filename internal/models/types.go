@@ -15,7 +15,8 @@ type ChatCompletionRequest struct {
 	Stream           bool            `json:"stream,omitempty"`
 	Temperature      *float64        `json:"temperature,omitempty"`
 	TopP             *float64        `json:"top_p,omitempty"`
-	MaxTokens        *int            `json:"max_tokens,omitempty"`
+	MaxTokens             *int            `json:"max_tokens,omitempty"`
+	MaxCompletionTokens   *int            `json:"max_completion_tokens,omitempty"`
 	Stop             json.RawMessage `json:"stop,omitempty"`          // string or []string
 	Tools            json.RawMessage `json:"tools,omitempty"`         // pass through to provider
 	ToolChoice       json.RawMessage `json:"tool_choice,omitempty"`   // pass through to provider

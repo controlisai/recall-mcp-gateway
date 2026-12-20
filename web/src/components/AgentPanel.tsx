@@ -202,7 +202,7 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="border-b border-border">
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground px-5 pt-3 pb-1.5">
+      <div className="text-xs font-semibold text-foreground px-5 pt-3 pb-1.5">
         {title}
       </div>
       <div className="px-5 pb-3">{children}</div>

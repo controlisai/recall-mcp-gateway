@@ -13,7 +13,7 @@ function redactPII(text: string): string {
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="mb-2">
-      <div className="text-[11px] text-muted-foreground uppercase tracking-wider font-semibold mb-1">{label}</div>
+      <div className="text-xs font-semibold text-foreground mb-1">{label}</div>
       <div className="text-xs font-mono text-foreground whitespace-pre-wrap break-all leading-relaxed">{children}</div>
     </div>
   )

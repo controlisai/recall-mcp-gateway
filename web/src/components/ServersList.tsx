@@ -4,6 +4,7 @@ import { reconnectSSE } from '@/hooks/use-sse'
 import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -589,15 +590,13 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
 
       {/* Tools grouped by risk */}
       <div className="mb-5">
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-3">
-          Tools ({tools.length})
-        </div>
+        <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk classification." />
         {riskOrder.map(risk => {
           const riskTools = toolsByRisk[risk]
           if (!riskTools?.length) return null
           return (
             <div key={risk} className="mb-4">
-              <div className="text-[10px] font-semibold uppercase tracking-wider mb-2" style={{ color: riskColor(risk) }}>
+              <div className="text-xs font-medium mb-2" style={{ color: riskColor(risk) }}>
                 {risk} ({riskTools.length})
               </div>
               <div className="flex flex-wrap gap-2">
@@ -676,15 +675,14 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
       {/* Connection events timeline */}
       {server.events && server.events.length > 0 && (
         <div className="pt-4">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Connection History</span>
+          <SectionHeader title="Connection History">
             <button
               onClick={() => { window.location.hash = 'activity' }}
               className="text-[11px] text-primary hover:underline"
             >
               View full history →
             </button>
-          </div>
+          </SectionHeader>
           <div className="flex flex-col gap-1.5">
             {server.events.slice(-5).reverse().map((evt: ConnectionEvent, i: number) => {
               const dot = eventDot(evt)
