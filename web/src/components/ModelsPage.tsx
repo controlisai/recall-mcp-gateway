@@ -1028,7 +1028,7 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label className="text-xs font-medium">Provider</Label>
-              <Select value={form.provider} onValueChange={v => setForm(f => ({ ...f, provider: v }))}>
+              <Select value={form.provider} onValueChange={v => setForm(f => ({ ...f, provider: v, model: '' }))}>
                 <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="Select..." /></SelectTrigger>
                 <SelectContent>
                   {providers.map(p => (
@@ -1039,9 +1039,13 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-medium">Model</Label>
-              <Input value={form.model} placeholder="e.g., gpt-4o-mini"
-                className="h-9 text-sm font-mono"
-                onChange={e => setForm(f => ({ ...f, model: e.target.value }))} />
+              <ProviderModelSelect
+                provider={form.provider}
+                providers={providers}
+                value={form.model}
+                onChange={v => setForm(f => ({ ...f, model: v }))}
+                className="h-9 text-sm"
+              />
             </div>
           </div>
           <div className="space-y-2">
@@ -1060,7 +1064,7 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
                 <span className="text-[10px] text-muted-foreground font-mono w-4 shrink-0">{i + 1}.</span>
                 <Select value={fb.provider} onValueChange={v => {
                   const updated = [...form.fallbacks]
-                  updated[i] = { ...updated[i], provider: v }
+                  updated[i] = { ...updated[i], provider: v, model: '' }
                   setForm(f => ({ ...f, fallbacks: updated }))
                 }}>
                   <SelectTrigger className="h-7 text-xs flex-1"><SelectValue /></SelectTrigger>
@@ -1070,13 +1074,17 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
                     ))}
                   </SelectContent>
                 </Select>
-                <Input value={fb.model} placeholder="model name"
-                  className="h-7 text-xs font-mono flex-1"
-                  onChange={e => {
+                <ProviderModelSelect
+                  provider={fb.provider}
+                  providers={providers}
+                  value={fb.model}
+                  onChange={v => {
                     const updated = [...form.fallbacks]
-                    updated[i] = { ...updated[i], model: e.target.value }
+                    updated[i] = { ...updated[i], model: v }
                     setForm(f => ({ ...f, fallbacks: updated }))
-                  }} />
+                  }}
+                  className="h-7 text-xs flex-1"
+                />
                 <button onClick={() => setForm(f => ({ ...f, fallbacks: f.fallbacks.filter((_, j) => j !== i) }))}
                   className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0">
                   <Trash2 size={12} />
@@ -1683,5 +1691,43 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
         </div>
       )}
     </div>
+  )
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Provider Model Select — dropdown from allowed_models or free text
+   ═══════════════════════════════════════════════════════════════ */
+
+function ProviderModelSelect({ provider, providers, value, onChange, className }: {
+  provider: string
+  providers: ProviderConfig[]
+  value: string
+  onChange: (v: string) => void
+  className?: string
+}) {
+  const provCfg = providers.find(p => p.name === provider)
+  const models = provCfg?.allowed_models || []
+
+  // If provider has allowed_models configured, show Select dropdown
+  if (models.length > 0) {
+    return (
+      <Select value={value || '__pick__'} onValueChange={v => onChange(v === '__pick__' ? '' : v)}>
+        <SelectTrigger className={cn('font-mono', className)}><SelectValue placeholder="Select model..." /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__pick__" disabled className="text-muted-foreground">(select model)</SelectItem>
+          {models.map(m => (
+            <SelectItem key={m} value={m}>{m}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    )
+  }
+
+  // No allowed_models — free text input
+  return (
+    <Input value={value} placeholder="e.g., gpt-4o-mini"
+      className={cn('font-mono', className)}
+      onChange={e => onChange(e.target.value)} />
   )
 }
