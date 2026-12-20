@@ -1362,6 +1362,7 @@ function RoutingTab() {
   const [globalConfig, setGlobalConfig] = useState<Record<string, string>>({})
   const [globalSaving, setGlobalSaving] = useState(false)
   const [availableModels, setAvailableModels] = useState<ModelEntry[]>([])
+  const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
   const loadRouting = useCallback(async () => {
     try {
@@ -1386,18 +1387,30 @@ function RoutingTab() {
 
   useEffect(() => { loadRouting(); loadConfig(); loadModels() }, [loadRouting, loadConfig, loadModels])
 
-  const handleBulkAssign = async () => {
+  const handleBulkAssign = () => {
     if (!bulkModel) return
-    setBulkSaving(true)
-    setError(null)
-    try {
-      await bulkUpdateRouting(bulkModel)
-      setBulkModel('')
-      await loadRouting()
-    } catch (e) {
-      setError(String(e))
-    }
-    setBulkSaving(false)
+    const agentsWithOverride = routing.filter(r => r.default_model && r.default_model !== bulkModel)
+    const msg = agentsWithOverride.length > 0
+      ? `This will override ${agentsWithOverride.length} agent${agentsWithOverride.length > 1 ? 's' : ''} that ${agentsWithOverride.length > 1 ? 'have' : 'has'} a different default model. All ${routing.length} agents will be set to "${bulkModel}".`
+      : `Set "${bulkModel}" as default model for all ${routing.length} agents.`
+    showConfirm({
+      title: 'Assign default model to all agents',
+      message: msg,
+      confirmLabel: 'Assign All',
+      variant: agentsWithOverride.length > 0 ? 'danger' : undefined,
+      onConfirm: async () => {
+        setBulkSaving(true)
+        setError(null)
+        try {
+          await bulkUpdateRouting(bulkModel)
+          setBulkModel('')
+          await loadRouting()
+        } catch (e) {
+          setError(String(e))
+        }
+        setBulkSaving(false)
+      },
+    })
   }
 
   const handleGlobalSave = async (key: string, value: string) => {
@@ -1413,8 +1426,9 @@ function RoutingTab() {
 
   return (
     <div className="bg-card border-t border-border">
+      {confirmModal}
       {/* Global config + bulk action */}
-      <div className="px-5 py-3 border-b border-border space-y-3">
+      <div className="px-5 py-3 space-y-3">
         <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Global Settings</div>
         <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 items-center text-xs">
           <span className="text-muted-foreground">Default Model</span>
