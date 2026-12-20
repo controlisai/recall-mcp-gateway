@@ -1413,12 +1413,12 @@ function RoutingTab() {
 
   return (
     <div className="bg-card border-t border-border">
-      {/* Global model config */}
-      <div className="px-5 py-3 border-b border-border">
-        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider mb-2">Global Settings</div>
-        <div className="flex flex-wrap gap-4">
+      {/* Global config + bulk action */}
+      <div className="px-5 py-3 border-b border-border space-y-3">
+        <div className="text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider">Global Settings</div>
+        <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 items-center text-xs">
+          <span className="text-muted-foreground">Default Model</span>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">Default Model:</span>
             <Select
               value={globalConfig.default_model || '__none__'}
               onValueChange={v => {
@@ -1428,7 +1428,7 @@ function RoutingTab() {
               }}
               disabled={globalSaving}
             >
-              <SelectTrigger className="h-7 text-xs font-mono w-56"><SelectValue placeholder="(none)" /></SelectTrigger>
+              <SelectTrigger className="h-7 text-xs font-mono w-64"><SelectValue placeholder="(none)" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none__">(none)</SelectItem>
                 {availableModels.map(m => (
@@ -1436,37 +1436,38 @@ function RoutingTab() {
                 ))}
               </SelectContent>
             </Select>
+            <span className="text-[10px] text-muted-foreground">Fallback when agent has no default</span>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">Selection Strategy:</span>
-            <Select value={globalConfig.selection_strategy || 'priority'} onValueChange={v => { setGlobalConfig(c => ({ ...c, selection_strategy: v })); handleGlobalSave('selection_strategy', v) }}>
-              <SelectTrigger className="h-7 text-xs w-28"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="priority">Priority</SelectItem>
-                <SelectItem value="cost">Cost</SelectItem>
-                <SelectItem value="latency">Latency</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </div>
 
-      {/* Bulk assign bar */}
-      <div className="px-5 py-3 flex items-center gap-3 border-b border-border">
-        <span className="text-xs text-muted-foreground shrink-0">Set all agents to:</span>
-        <Select value={bulkModel || '__pick__'} onValueChange={v => setBulkModel(v === '__pick__' ? '' : v)}>
-          <SelectTrigger className="h-7 text-xs font-mono max-w-xs"><SelectValue placeholder="Select model..." /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__pick__" disabled className="text-muted-foreground">(select model)</SelectItem>
-            {availableModels.map(m => (
-              <SelectItem key={m.id} value={m.id}>{m.id}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button size="sm" className="h-7 px-3 text-[11px]" disabled={bulkSaving || !bulkModel} onClick={handleBulkAssign}>
-          {bulkSaving ? '...' : 'Assign All'}
-        </Button>
-        {error && <span className="text-xs text-destructive">{error}</span>}
+          <span className="text-muted-foreground">Selection Strategy</span>
+          <Select value={globalConfig.selection_strategy || 'priority'} onValueChange={v => { setGlobalConfig(c => ({ ...c, selection_strategy: v })); handleGlobalSave('selection_strategy', v) }}>
+            <SelectTrigger className="h-7 text-xs w-28"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="priority">Priority</SelectItem>
+              <SelectItem value="cost">Cost</SelectItem>
+              <SelectItem value="latency">Latency</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Bulk assign — action, not a setting */}
+        <div className="flex items-center gap-2 pt-2 border-t border-dashed border-border">
+          <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Bulk Action</span>
+          <span className="text-xs text-muted-foreground">Assign default to all agents:</span>
+          <Select value={bulkModel || '__pick__'} onValueChange={v => setBulkModel(v === '__pick__' ? '' : v)}>
+            <SelectTrigger className="h-7 text-xs font-mono w-64"><SelectValue placeholder="Select model..." /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__pick__" disabled className="text-muted-foreground">(select model)</SelectItem>
+              {availableModels.map(m => (
+                <SelectItem key={m.id} value={m.id}>{m.id}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button size="sm" className="h-7 px-3 text-[11px]" disabled={bulkSaving || !bulkModel} onClick={handleBulkAssign}>
+            {bulkSaving ? '...' : 'Assign All'}
+          </Button>
+          {error && <span className="text-xs text-destructive">{error}</span>}
+        </div>
       </div>
 
       {routing.length === 0 ? (
