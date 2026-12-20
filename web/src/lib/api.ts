@@ -64,6 +64,7 @@ export interface AgentConfig {
   defaultModel?: string
   budget?: {
     dailyUsd: number
+    weeklyUsd: number
     monthlyUsd: number
     action: string // "defer" or "block"
   }
@@ -316,10 +317,13 @@ export function updateModelConfig(config: Record<string, string>) {
 export interface BudgetStatus {
   agent: string
   daily_spend: number
+  weekly_spend: number
   monthly_spend: number
   daily_limit?: number
+  weekly_limit?: number
   monthly_limit?: number
   daily_pct?: number
+  weekly_pct?: number
   monthly_pct?: number
   action?: string
 }
@@ -662,7 +666,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string; budget?: { dailyUsd: number; monthlyUsd: number; action: string } }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

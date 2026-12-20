@@ -163,7 +163,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		if deps.BudgetChecker != nil && deps.AgentLookup != nil {
 			if ac := deps.AgentLookup(agentID); ac != nil && ac.Budget != nil {
 				budget := ac.Budget
-				if budget.DailyUSD > 0 || budget.MonthlyUSD > 0 {
+				if budget.DailyUSD > 0 || budget.WeeklyUSD > 0 || budget.MonthlyUSD > 0 {
 					spend, err := deps.BudgetChecker.GetSpend(agentID)
 					if err == nil && spend != nil {
 						exceeded := false
@@ -171,6 +171,9 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 						if budget.DailyUSD > 0 && spend.DailyUSD >= budget.DailyUSD {
 							exceeded = true
 							reason = fmt.Sprintf("daily budget exceeded ($%.2f/$%.2f)", spend.DailyUSD, budget.DailyUSD)
+						} else if budget.WeeklyUSD > 0 && spend.WeeklyUSD >= budget.WeeklyUSD {
+							exceeded = true
+							reason = fmt.Sprintf("weekly budget exceeded ($%.2f/$%.2f)", spend.WeeklyUSD, budget.WeeklyUSD)
 						} else if budget.MonthlyUSD > 0 && spend.MonthlyUSD >= budget.MonthlyUSD {
 							exceeded = true
 							reason = fmt.Sprintf("monthly budget exceeded ($%.2f/$%.2f)", spend.MonthlyUSD, budget.MonthlyUSD)

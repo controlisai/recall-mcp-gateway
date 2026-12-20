@@ -253,8 +253,18 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 		ByProvider: make(map[string]*models.ProviderUsageSummary),
 	}
 
-	query := `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
-		FROM model_usage WHERE 1=1`
+	query := `SELECT u.agent_id, u.provider, u.model, COUNT(*), COALESCE(SUM(u.input_tokens),0), COALESCE(SUM(u.output_tokens),0),
+		COALESCE(SUM(
+			CASE WHEN u.estimated_cost_usd > 0 THEN u.estimated_cost_usd
+			ELSE (u.input_tokens * COALESCE(p.input_per_million, 0)
+				+ u.output_tokens * COALESCE(p.output_per_million, 0)
+				+ u.cached_tokens * COALESCE(p.cached_per_million, 0)) / 1000000.0
+			END
+		), 0)
+		FROM model_usage u
+		LEFT JOIN providers prov ON u.provider = prov.name
+		LEFT JOIN model_pricing p ON u.model = p.model AND prov.type = p.provider_type
+		WHERE 1=1`
 	var args []any
 	argN := 0
 
@@ -274,16 +284,16 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 	if filter.From != "" {
 		argN++
 		if g.isPostgres {
-			query += fmt.Sprintf(" AND timestamp >= $%d", argN)
+			query += fmt.Sprintf(" AND u.timestamp >= $%d", argN)
 		} else {
-			query += " AND timestamp >= ?"
+			query += " AND u.timestamp >= ?"
 		}
 		args = append(args, filter.From)
 	}
-	addFilter("agent_id", filter.AgentID)
-	addFilter("provider", filter.Provider)
+	addFilter("u.agent_id", filter.AgentID)
+	addFilter("u.provider", filter.Provider)
 
-	query += " GROUP BY agent_id, provider, model"
+	query += " GROUP BY u.agent_id, u.provider, u.model"
 
 	rows, err := g.db.Query(query, args...)
 	if err != nil {
@@ -446,22 +456,52 @@ func (g *GatewayDB) ModelUsageSummary(from string) (*models.UsageSummary, error)
 	return summary, rows.Err()
 }
 
-// AgentSpend returns accumulated cost for an agent (daily and monthly).
+// AgentSpend returns accumulated cost for an agent (daily, weekly, monthly).
+// For records where estimated_cost_usd is 0 (recorded before pricing was configured),
+// cost is recalculated from tokens using the current pricing table.
+// Weekly period is Monday–Sunday (ISO standard).
 func (g *GatewayDB) AgentSpend(agentID string) (*models.BudgetSpend, error) {
 	now := time.Now().UTC()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	// Week starts Monday (ISO 8601): back up to most recent Monday 00:00 UTC.
+	weekday := now.Weekday()
+	if weekday == time.Sunday {
+		weekday = 7
+	}
+	daysBack := int(weekday) - int(time.Monday)
+	weekStart := time.Date(now.Year(), now.Month(), now.Day()-daysBack, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
 
 	spend := &models.BudgetSpend{FetchedAt: now}
 
+	// Join with providers + model_pricing to recalculate cost for records stored with $0.
+	// CASE: use stored cost if >0, otherwise compute from tokens × pricing.
+	spendSQL := `SELECT COALESCE(SUM(
+		CASE WHEN u.estimated_cost_usd > 0 THEN u.estimated_cost_usd
+		ELSE (u.input_tokens * COALESCE(p.input_per_million, 0)
+			+ u.output_tokens * COALESCE(p.output_per_million, 0)
+			+ u.cached_tokens * COALESCE(p.cached_per_million, 0)) / 1000000.0
+		END
+	), 0)
+	FROM model_usage u
+	LEFT JOIN providers prov ON u.provider = prov.name
+	LEFT JOIN model_pricing p ON u.model = p.model AND prov.type = p.provider_type
+	WHERE u.agent_id = ? AND u.timestamp >= ?`
+
 	// Daily spend
-	dailyQ := RebindQuery(g.db, "SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM model_usage WHERE agent_id = ? AND timestamp >= ?")
+	dailyQ := RebindQuery(g.db, spendSQL)
 	if err := g.db.QueryRow(dailyQ, agentID, dayStart).Scan(&spend.DailyUSD); err != nil {
 		return nil, fmt.Errorf("query daily spend: %w", err)
 	}
 
+	// Weekly spend (Monday–Sunday)
+	weeklyQ := RebindQuery(g.db, spendSQL)
+	if err := g.db.QueryRow(weeklyQ, agentID, weekStart).Scan(&spend.WeeklyUSD); err != nil {
+		return nil, fmt.Errorf("query weekly spend: %w", err)
+	}
+
 	// Monthly spend
-	monthlyQ := RebindQuery(g.db, "SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM model_usage WHERE agent_id = ? AND timestamp >= ?")
+	monthlyQ := RebindQuery(g.db, spendSQL)
 	if err := g.db.QueryRow(monthlyQ, agentID, monthStart).Scan(&spend.MonthlyUSD); err != nil {
 		return nil, fmt.Errorf("query monthly spend: %w", err)
 	}

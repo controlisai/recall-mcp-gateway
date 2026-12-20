@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -212,6 +213,7 @@ export function ModelsPage() {
       {topTab === 'pricing' && (
         <PricingTab
           pricing={pricing}
+          providers={providers}
           onUpdate={loadPricing}
         />
       )}
@@ -1084,8 +1086,9 @@ function AliasDialog({ open, onOpenChange, alias, providers, onSaved }: {
    Pricing Tab
    ═══════════════════════════════════════════════════════════════ */
 
-function PricingTab({ pricing, onUpdate }: {
+function PricingTab({ pricing, providers, onUpdate }: {
   pricing: ModelPricing[]
+  providers: ProviderConfig[]
   onUpdate: () => void
 }) {
   const [editingRow, setEditingRow] = useState<string | null>(null) // "model|provider_type"
@@ -1093,15 +1096,65 @@ function PricingTab({ pricing, onUpdate }: {
   const [saving, setSaving] = useState(false)
   const [showAdd, setShowAdd] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showAll, setShowAll] = useState(false)
 
-  // Sort: custom first, then alphabetical
-  const sorted = useMemo(() =>
-    [...pricing].sort((a, b) => {
-      if (a.source !== b.source) return a.source === 'custom' ? -1 : 1
+  // Build model→providerType map from configured providers' allowed_models
+  const providerModelMap = useMemo(() => {
+    const map = new Map<string, string>() // model → provider_type
+    for (const p of providers) {
+      if (p.allowed_models) {
+        for (const m of p.allowed_models) map.set(m, p.type)
+      }
+    }
+    return map
+  }, [providers])
+
+  // Set of configured provider types (for "all provider models" filter)
+  const configuredTypes = useMemo(() => {
+    const set = new Set<string>()
+    for (const p of providers) set.add(p.type)
+    return set
+  }, [providers])
+
+  // Filter + sort
+  const sorted = useMemo(() => {
+    if (providerModelMap.size === 0) {
+      // No allowed_models on any provider — show all pricing for configured types
+      const filtered = pricing.filter(row => configuredTypes.has(row.provider_type) || row.source === 'custom')
+      return [...filtered].sort((a, b) => {
+        if (a.source !== b.source) return a.source === 'custom' ? -1 : 1
+        return a.model.localeCompare(b.model)
+      })
+    }
+    if (showAll) {
+      // All models from configured provider types + custom
+      const filtered = pricing.filter(row => configuredTypes.has(row.provider_type) || row.source === 'custom')
+      return [...filtered].sort((a, b) => {
+        if (a.source !== b.source) return a.source === 'custom' ? -1 : 1
+        return a.model.localeCompare(b.model)
+      })
+    }
+    // Allowed models only: pricing rows matching provider allowed_models + custom
+    const matched = pricing.filter(row => providerModelMap.has(row.model) || row.source === 'custom')
+    const pricedModels = new Set(pricing.map(r => r.model))
+    // Add placeholder rows for provider models missing from pricing table
+    const placeholders: ModelPricing[] = []
+    for (const [model, provType] of providerModelMap) {
+      if (!pricedModels.has(model)) {
+        placeholders.push({
+          model, provider_type: provType,
+          input_per_million: 0, output_per_million: 0, cached_per_million: 0,
+          source: 'unpriced',
+        })
+      }
+    }
+    return [...matched, ...placeholders].sort((a, b) => {
+      // Unpriced first so they're visible, then custom, then builtin
+      const order = (s: string) => s === 'unpriced' ? 0 : s === 'custom' ? 1 : 2
+      if (a.source !== b.source) return order(a.source) - order(b.source)
       return a.model.localeCompare(b.model)
-    }),
-    [pricing]
-  )
+    })
+  }, [pricing, showAll, providerModelMap])
 
   const handleEdit = (row: ModelPricing) => {
     setEditingRow(`${row.model}|${row.provider_type}`)
@@ -1137,16 +1190,24 @@ function PricingTab({ pricing, onUpdate }: {
   return (
     <div className="flex-1 bg-card overflow-auto">
       <div className="px-5 py-3">
-        <SectionHeader title={`Model Pricing (${pricing.length})`} description="Token costs per model for usage tracking.">
-          <Button size="sm" className="h-7 text-xs" onClick={() => setShowAdd(true)}>
-            <Plus size={12} className="mr-1" /> Add Custom Price
-          </Button>
+        <SectionHeader title={`Model Pricing (${sorted.length})`} description="Built-in prices are approximate defaults. Update them to reflect your actual provider rates.">
+          <div className="flex items-center gap-3">
+            {providerModelMap.size > 0 && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <span className="text-xs text-muted-foreground">{showAll ? 'All provider models' : 'Allowed models'}</span>
+                <Switch checked={showAll} onCheckedChange={setShowAll} />
+              </label>
+            )}
+            <Button size="sm" className="h-7 text-xs" onClick={() => setShowAdd(true)}>
+              <Plus size={12} className="mr-1" /> Add Custom Price
+            </Button>
+          </div>
         </SectionHeader>
       </div>
 
-      {pricing.length === 0 ? (
+      {sorted.length === 0 ? (
         <div className="text-sm text-muted-foreground text-center py-12">
-          No pricing data loaded.
+          {pricing.length === 0 ? 'No pricing data loaded.' : 'No pricing entries match configured provider models.'}
         </div>
       ) : (
         <>
@@ -1164,6 +1225,9 @@ function PricingTab({ pricing, onUpdate }: {
                   {row.model}
                   {row.source === 'custom' && (
                     <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4 bg-blue-500/10 text-blue-600 border-0 shrink-0">custom</Badge>
+                  )}
+                  {row.source === 'unpriced' && (
+                    <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4 bg-amber-500/10 text-amber-600 border-0 shrink-0">needs pricing</Badge>
                   )}
                 </span>
                 <CellSecondary>{row.provider_type}</CellSecondary>
@@ -1677,14 +1741,14 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
           <div className="flex-1 overflow-y-auto space-y-4 py-4">
             {/* Selected models */}
             <div>
-              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Selected ({selected.size})</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Selected ({selected.size})</Label>
               <div className="flex flex-wrap gap-1.5 mt-1.5">
                 {Array.from(selected).map(m => (
-                  <span key={m} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-primary/10 border border-primary/20 text-foreground">
+                  <Badge key={m} variant="secondary" className="gap-1 font-mono font-normal cursor-default">
                     {m}
                     <button onClick={() => toggleModel(m)}
                       className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
-                  </span>
+                  </Badge>
                 ))}
                 {selected.size === 0 && <span className="text-xs text-muted-foreground italic">No models selected — provider accepts any model name</span>}
               </div>
@@ -1692,7 +1756,7 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
 
             {/* Manual entry */}
             <div>
-              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Add Manually</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Add Manually</Label>
               <div className="flex items-center gap-2 mt-1">
                 <Input value={manualModel} onChange={e => setManualModel(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && manualModel.trim()) handleAddManual() }}
@@ -1708,7 +1772,7 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
             {discovered !== null && discovered.length > 0 && (
               <div>
                 <div className="flex items-center justify-between">
-                  <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                  <Label className="text-xs font-medium text-muted-foreground">
                     {discoverySource === 'live' ? 'From Provider API' : 'Known Models'} ({discovered.length})
                   </Label>
                   <div className="flex items-center gap-2">
@@ -1727,8 +1791,7 @@ function AllowedModelsSection({ provider, onUpdate }: { provider: ProviderConfig
                     const checked = selected.has(m)
                     return (
                       <label key={m} className="flex items-center gap-2.5 py-1 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
-                        <input type="checkbox" checked={checked} onChange={() => toggleModel(m)}
-                          className="rounded border-border accent-primary" />
+                        <Checkbox checked={checked} onCheckedChange={() => toggleModel(m)} />
                         <span className="text-xs font-mono text-foreground">{m}</span>
                       </label>
                     )

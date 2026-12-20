@@ -2,6 +2,7 @@ package models
 
 import (
 	"log/slog"
+	"regexp"
 	"sync"
 )
 
@@ -37,6 +38,10 @@ func (c *CostCalculator) Calculate(model, providerType string, usage *Usage) flo
 
 	c.mu.RLock()
 	p, ok := c.pricing[pricingKey(model, providerType)]
+	if !ok {
+		// Try stripping date suffix (e.g., "gpt-5.4-nano-2026-04-21" → "gpt-5.4-nano")
+		p, ok = c.fuzzyMatch(model, providerType)
+	}
 	c.mu.RUnlock()
 
 	if !ok {
@@ -66,6 +71,21 @@ func (c *CostCalculator) PricingModels() []ModelPricing {
 		out = append(out, p)
 	}
 	return out
+}
+
+// dateSuffix matches trailing date patterns like -20260421, -2026-04-21, -20250514
+var dateSuffix = regexp.MustCompile(`-\d{4}-?\d{2}-?\d{2}$`)
+
+// fuzzyMatch tries to find pricing by stripping date suffixes from the model name.
+// Must be called while c.mu is held (at least RLock).
+func (c *CostCalculator) fuzzyMatch(model, providerType string) (ModelPricing, bool) {
+	base := dateSuffix.ReplaceAllString(model, "")
+	if base != model {
+		if p, ok := c.pricing[pricingKey(base, providerType)]; ok {
+			return p, true
+		}
+	}
+	return ModelPricing{}, false
 }
 
 func pricingKey(model, providerType string) string {

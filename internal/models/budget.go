@@ -8,6 +8,7 @@ import (
 // BudgetSpend holds cached spend data for an agent.
 type BudgetSpend struct {
 	DailyUSD   float64
+	WeeklyUSD  float64
 	MonthlyUSD float64
 	FetchedAt  time.Time
 }

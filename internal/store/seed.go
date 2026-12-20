@@ -184,14 +184,10 @@ func (g *GatewayDB) SeedProviders(providers []config.ModelProviderConfig) int {
 	return len(providers)
 }
 
-// SeedModelPricing populates the model_pricing table with built-in prices if empty.
-// Only inserts rows with source="builtin"; user-customized prices are never overwritten.
+// SeedModelPricing populates the model_pricing table with built-in prices.
+// Uses INSERT OR IGNORE / ON CONFLICT DO NOTHING so custom prices are never overwritten.
+// Runs every startup to backfill new models added in updates.
 func (g *GatewayDB) SeedModelPricing() int {
-	var count int
-	g.db.QueryRow("SELECT COUNT(*) FROM model_pricing").Scan(&count)
-	if count > 0 {
-		return 0
-	}
 
 	// Built-in pricing (USD per 1M tokens) — Dec 2026 prices.
 	type price struct {
@@ -199,30 +195,53 @@ func (g *GatewayDB) SeedModelPricing() int {
 		inputPerM, outputPerM, cachedPerM float64
 	}
 	builtinPrices := []price{
-		// OpenAI
+		// OpenAI — GPT series
 		{"gpt-4o", "openai", 2.50, 10.00, 1.25},
 		{"gpt-4o-mini", "openai", 0.15, 0.60, 0.075},
 		{"gpt-4o-audio-preview", "openai", 2.50, 10.00, 0},
+		{"gpt-4.1", "openai", 2.00, 8.00, 0.50},
+		{"gpt-4.1-mini", "openai", 0.40, 1.60, 0.10},
+		{"gpt-4.1-nano", "openai", 0.10, 0.40, 0.025},
+		{"gpt-5", "openai", 2.00, 8.00, 0.50},
+		{"gpt-5-mini", "openai", 0.40, 1.60, 0.10},
+		{"gpt-5-nano", "openai", 0.10, 0.40, 0.025},
+		{"gpt-5.2-pro", "openai", 3.00, 12.00, 0.75},
+		{"gpt-5.3-codex", "openai", 3.00, 12.00, 0.75},
+		{"gpt-5.4-nano", "openai", 0.10, 0.40, 0.025},
+		{"gpt-5.4-pro", "openai", 3.00, 12.00, 0.75},
+		{"gpt-5.5-pro", "openai", 3.00, 12.00, 0.75},
+		// OpenAI — o-series reasoning
 		{"o1", "openai", 15.00, 60.00, 7.50},
 		{"o1-mini", "openai", 3.00, 12.00, 1.50},
 		{"o1-pro", "openai", 150.00, 600.00, 0},
 		{"o3", "openai", 10.00, 40.00, 2.50},
 		{"o3-mini", "openai", 1.10, 4.40, 0.55},
+		{"o3-pro", "openai", 20.00, 80.00, 5.00},
 		{"o4-mini", "openai", 1.10, 4.40, 0.55},
-		{"gpt-4.1", "openai", 2.00, 8.00, 0.50},
-		{"gpt-4.1-mini", "openai", 0.40, 1.60, 0.10},
-		{"gpt-4.1-nano", "openai", 0.10, 0.40, 0.025},
 		// Anthropic
 		{"claude-opus-4-5-20250514", "anthropic", 15.00, 75.00, 1.50},
+		{"claude-opus-4-5-20250918", "anthropic", 15.00, 75.00, 1.50},
 		{"claude-sonnet-4-5-20250514", "anthropic", 3.00, 15.00, 0.30},
 		{"claude-haiku-4-5-20251001", "anthropic", 0.80, 4.00, 0.08},
 		{"claude-sonnet-4-20250514", "anthropic", 3.00, 15.00, 0.30},
 		{"claude-opus-4-6", "anthropic", 15.00, 75.00, 1.50},
+		{"claude-opus-4-6-20260801", "anthropic", 15.00, 75.00, 1.50},
 		{"claude-sonnet-4-6", "anthropic", 3.00, 15.00, 0.30},
+		{"claude-sonnet-4-6-20260610", "anthropic", 3.00, 15.00, 0.30},
 		// Google
 		{"gemini-2.0-flash", "google", 0.10, 0.40, 0.025},
 		{"gemini-2.5-pro", "google", 1.25, 10.00, 0.3125},
 		{"gemini-2.5-flash", "google", 0.15, 0.60, 0.0375},
+		// Ollama (local — free)
+		{"llama3", "ollama", 0, 0, 0},
+		{"llama3.1", "ollama", 0, 0, 0},
+		{"mistral", "ollama", 0, 0, 0},
+		{"mixtral", "ollama", 0, 0, 0},
+		{"codellama", "ollama", 0, 0, 0},
+		{"phi3:mini", "ollama", 0, 0, 0},
+		{"qwen2.5:0.5b", "ollama", 0, 0, 0},
+		{"qwen:32b", "ollama", 0, 0, 0},
+		{"gemma4:latest", "ollama", 0, 0, 0},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)

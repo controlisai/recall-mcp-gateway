@@ -112,10 +112,12 @@ func (h *ProviderHandlers) handleProviders(w http.ResponseWriter, r *http.Reques
 
 func (h *ProviderHandlers) listProviders(w http.ResponseWriter, _ *http.Request) {
 	providers := h.deps.Registry.Providers()
-	// Redact credentials
+	// Redact credentials — also check credential pool for providers using pool-only keys
 	for i := range providers {
 		providers[i].APIKey = ""
 		if providers[i].CredentialHash != "" {
+			providers[i].CredentialHash = "configured"
+		} else if h.deps.CredentialPool != nil && h.deps.CredentialPool.HasCredentials(providers[i].Name) {
 			providers[i].CredentialHash = "configured"
 		}
 	}
@@ -648,6 +650,7 @@ func (h *ProviderHandlers) handleBudgetStatus(w http.ResponseWriter, r *http.Req
 	resp := map[string]any{
 		"agent":         agentID,
 		"daily_spend":   spend.DailyUSD,
+		"weekly_spend":  spend.WeeklyUSD,
 		"monthly_spend": spend.MonthlyUSD,
 	}
 
@@ -656,10 +659,14 @@ func (h *ProviderHandlers) handleBudgetStatus(w http.ResponseWriter, r *http.Req
 		for _, a := range h.deps.AgentProvider() {
 			if a.ID == agentID && a.Budget != nil {
 				resp["daily_limit"] = a.Budget.DailyUSD
+				resp["weekly_limit"] = a.Budget.WeeklyUSD
 				resp["monthly_limit"] = a.Budget.MonthlyUSD
 				resp["action"] = a.Budget.Action
 				if a.Budget.DailyUSD > 0 {
 					resp["daily_pct"] = spend.DailyUSD / a.Budget.DailyUSD * 100
+				}
+				if a.Budget.WeeklyUSD > 0 {
+					resp["weekly_pct"] = spend.WeeklyUSD / a.Budget.WeeklyUSD * 100
 				}
 				if a.Budget.MonthlyUSD > 0 {
 					resp["monthly_pct"] = spend.MonthlyUSD / a.Budget.MonthlyUSD * 100

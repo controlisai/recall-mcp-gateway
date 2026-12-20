@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useGatewayStore } from '@/stores/gateway-store'
@@ -444,7 +445,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
   // Budget state
   const [budgetStatus, setBudgetStatus] = useState<BudgetStatus | null>(null)
   const [editingBudget, setEditingBudget] = useState(false)
-  const [budgetForm, setBudgetForm] = useState({ dailyUsd: agent.budget?.dailyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' })
+  const [budgetForm, setBudgetForm] = useState({ dailyUsd: agent.budget?.dailyUsd || 0, weeklyUsd: agent.budget?.weeklyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' })
   const [budgetSaving, setBudgetSaving] = useState(false)
   useEffect(() => {
     fetchBudgetStatus(agent.id).then(setBudgetStatus).catch(() => {})
@@ -694,14 +695,14 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           <div className="flex-1 overflow-y-auto space-y-4 py-4">
             {/* Current selections */}
             <div>
-              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Selected ({modelPatterns.length})</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Selected ({modelPatterns.length})</Label>
               <div className="flex flex-wrap gap-1.5 mt-1.5">
                 {modelPatterns.map((p, i) => (
-                  <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono bg-primary/10 border border-primary/20 text-foreground">
+                  <Badge key={i} variant="secondary" className="gap-1 font-mono font-normal cursor-default">
                     {p}
                     <button onClick={() => setModelPatterns(modelPatterns.filter((_, j) => j !== i))}
                       className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
-                  </span>
+                  </Badge>
                 ))}
                 {modelPatterns.length === 0 && <span className="text-xs text-muted-foreground italic">No restrictions — all models accessible</span>}
               </div>
@@ -709,7 +710,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
 
             {/* Manual pattern input */}
             <div>
-              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Add Pattern</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Add Pattern</Label>
               <div className="flex items-center gap-2 mt-1">
                 <Input
                   value={newModelPattern}
@@ -736,7 +737,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               return (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Available Models</Label>
+                    <Label className="text-xs font-medium text-muted-foreground">Available Models</Label>
                     {modelPatterns.length < availableModels.length && (
                       <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...availableModels.map(m => m.id)])])}
                         className="text-[11px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">Select all</button>
@@ -765,9 +766,8 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                             const checked = modelPatterns.includes(m.id)
                             return (
                               <label key={m.id} className="flex items-center gap-2.5 py-1 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
-                                <input type="checkbox" checked={checked}
-                                  onChange={() => checked ? setModelPatterns(modelPatterns.filter(p => p !== m.id)) : setModelPatterns([...modelPatterns, m.id])}
-                                  className="rounded border-border accent-primary" />
+                                <Checkbox checked={checked}
+                                  onCheckedChange={() => checked ? setModelPatterns(modelPatterns.filter(p => p !== m.id)) : setModelPatterns([...modelPatterns, m.id])} />
                                 <span className="text-xs font-mono text-foreground">{m.id}</span>
                               </label>
                             )
@@ -782,7 +782,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
 
             {/* Default Model */}
             <div>
-              <Label className="text-[10px] text-muted-foreground uppercase tracking-wider">Default Model</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Default Model</Label>
               <Select value={editDefaultModel || '__none__'} onValueChange={v => setEditDefaultModel(v === '__none__' ? '' : v)}>
                 <SelectTrigger className="h-8 text-xs font-mono mt-1"><SelectValue placeholder="(none)" /></SelectTrigger>
                 <SelectContent>
@@ -823,7 +823,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
       <div className="mb-7">
         <SectionHeader title="Budget" description="Spending limits and enforcement action.">
           {!editingBudget && (
-            <button onClick={() => { setEditingBudget(true); setBudgetForm({ dailyUsd: agent.budget?.dailyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' }) }}
+            <button onClick={() => { setEditingBudget(true); setBudgetForm({ dailyUsd: agent.budget?.dailyUsd || 0, weeklyUsd: agent.budget?.weeklyUsd || 0, monthlyUsd: agent.budget?.monthlyUsd || 0, action: agent.budget?.action || 'defer' }) }}
               className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit budget">
               <Pencil size={12} />
             </button>
@@ -837,6 +837,12 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 <Input type="number" step="0.01" min="0" value={budgetForm.dailyUsd || ''} placeholder="0.00"
                   className="h-7 text-xs font-mono mt-0.5"
                   onChange={e => setBudgetForm(f => ({ ...f, dailyUsd: parseFloat(e.target.value) || 0 }))} />
+              </div>
+              <div className="w-28">
+                <Label className="text-[10px] text-muted-foreground">Weekly (USD)</Label>
+                <Input type="number" step="0.01" min="0" value={budgetForm.weeklyUsd || ''} placeholder="0.00"
+                  className="h-7 text-xs font-mono mt-0.5"
+                  onChange={e => setBudgetForm(f => ({ ...f, weeklyUsd: parseFloat(e.target.value) || 0 }))} />
               </div>
               <div className="w-28">
                 <Label className="text-[10px] text-muted-foreground">Monthly (USD)</Label>
@@ -859,8 +865,8 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={budgetSaving} onClick={async () => {
                 setBudgetSaving(true)
                 try {
-                  const budget = budgetForm.dailyUsd > 0 || budgetForm.monthlyUsd > 0
-                    ? { dailyUsd: budgetForm.dailyUsd, monthlyUsd: budgetForm.monthlyUsd, action: budgetForm.action }
+                  const budget = budgetForm.dailyUsd > 0 || budgetForm.weeklyUsd > 0 || budgetForm.monthlyUsd > 0
+                    ? { dailyUsd: budgetForm.dailyUsd, weeklyUsd: budgetForm.weeklyUsd, monthlyUsd: budgetForm.monthlyUsd, action: budgetForm.action }
                     : undefined
                   await updateAgent(agent.id, { budget } as any)
                   onUpdate()
@@ -872,11 +878,11 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 {budgetSaving ? '...' : 'Save'}
               </Button>
               <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={() => setEditingBudget(false)}>Cancel</Button>
-              {(agent.budget?.dailyUsd || agent.budget?.monthlyUsd) && (
+              {(agent.budget?.dailyUsd || agent.budget?.weeklyUsd || agent.budget?.monthlyUsd) && (
                 <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] text-destructive hover:text-destructive" onClick={async () => {
                   setBudgetSaving(true)
                   try {
-                    await updateAgent(agent.id, { budget: { dailyUsd: 0, monthlyUsd: 0, action: 'defer' } })
+                    await updateAgent(agent.id, { budget: { dailyUsd: 0, weeklyUsd: 0, monthlyUsd: 0, action: 'defer' } })
                     onUpdate()
                     setEditingBudget(false)
                   } catch { /* ignore */ }
@@ -885,7 +891,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               )}
             </div>
           </div>
-        ) : agent.budget && (agent.budget.dailyUsd > 0 || agent.budget.monthlyUsd > 0) ? (
+        ) : agent.budget && (agent.budget.dailyUsd > 0 || agent.budget.weeklyUsd > 0 || agent.budget.monthlyUsd > 0) ? (
           <div className="divide-y divide-border/50 mt-3">
             {agent.budget.dailyUsd > 0 && (
               <div className="px-3 py-2.5">
@@ -898,6 +904,21 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                     style={{
                       width: `${Math.max(Math.min((budgetStatus?.daily_pct ?? 0), 100), 2)}%`,
                       background: (budgetStatus?.daily_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.daily_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
+                    }} />
+                </div>
+              </div>
+            )}
+            {agent.budget.weeklyUsd > 0 && (
+              <div className="px-3 py-2.5">
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="text-muted-foreground">Weekly</span>
+                  <span className="font-mono">${budgetStatus?.weekly_spend?.toFixed(2) ?? '0.00'} <span className="text-muted-foreground">/ ${agent.budget.weeklyUsd.toFixed(2)}</span></span>
+                </div>
+                <div className="h-1.5 rounded-full bg-border overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.max(Math.min((budgetStatus?.weekly_pct ?? 0), 100), 2)}%`,
+                      background: (budgetStatus?.weekly_pct ?? 0) > 90 ? 'var(--red)' : (budgetStatus?.weekly_pct ?? 0) > 70 ? 'var(--amber)' : 'var(--green)',
                     }} />
                 </div>
               </div>
