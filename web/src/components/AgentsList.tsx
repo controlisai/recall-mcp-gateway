@@ -661,6 +661,23 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                   Add
                 </Button>
               </div>
+              {/* Available models from providers — click to add */}
+              {availableModels.length > 0 && (
+                <div className="mt-1.5">
+                  <span className="text-[9px] text-muted-foreground uppercase tracking-wider">Available from providers:</span>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {availableModels
+                      .filter(m => !modelPatterns.includes(m.id))
+                      .map(m => (
+                        <button key={m.id}
+                          onClick={() => setModelPatterns([...modelPatterns, m.id])}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono bg-transparent border border-dashed border-border text-muted-foreground hover:border-primary hover:text-primary cursor-pointer transition-colors">
+                          + {m.id}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
             </div>
             <div>
               <Label className="text-[10px] text-muted-foreground">Default Model</Label>
