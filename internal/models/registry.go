@@ -272,6 +272,19 @@ func InferProviderType(model string) ProviderType {
 	}
 }
 
+// FindProvider returns a copy of a provider config by name, or nil.
+func (r *Registry) FindProvider(name string) *ProviderConfig {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for i := range r.providers {
+		if r.providers[i].Name == name {
+			cp := r.providers[i]
+			return &cp
+		}
+	}
+	return nil
+}
+
 // GetAdapter returns the adapter for a named provider, or nil.
 func (r *Registry) GetAdapter(name string) Adapter {
 	r.mu.RLock()

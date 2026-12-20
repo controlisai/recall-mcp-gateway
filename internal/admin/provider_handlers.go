@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -210,23 +211,69 @@ func (h *ProviderHandlers) handleProviderByName(w http.ResponseWriter, r *http.R
 }
 
 func (h *ProviderHandlers) updateProvider(w http.ResponseWriter, r *http.Request, name string) {
-	var req providerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	// Parse the raw JSON to detect which fields were explicitly sent
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to read body"})
+		return
+	}
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &rawFields); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "invalid JSON: " + err.Error()})
 		return
 	}
-	updates := req.ProviderConfig
-	updates.APIKey = req.APIKeyField
 
-	updates.Name = name
-	updates.UpdatedAt = time.Now().UTC()
+	// Load existing provider config as base
+	existing := h.deps.Registry.FindProvider(name)
+	if existing == nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "provider not found"})
+		return
+	}
+	merged := *existing // copy
 
-	if updates.APIKey != "" {
-		updates.CredentialHash = "configured"
+	// Apply only fields present in the request
+	var req providerRequest
+	json.Unmarshal(body, &req)
+
+	if _, ok := rawFields["type"]; ok {
+		merged.Type = req.Type
+	}
+	if _, ok := rawFields["base_url"]; ok {
+		merged.BaseURL = req.BaseURL
+	}
+	if _, ok := rawFields["allowed_models"]; ok {
+		merged.AllowedModels = req.AllowedModels
+	}
+	if _, ok := rawFields["is_default"]; ok {
+		merged.IsDefault = req.IsDefault
+	}
+	if _, ok := rawFields["priority"]; ok {
+		merged.Priority = req.Priority
+	}
+	if _, ok := rawFields["enabled"]; ok {
+		merged.Enabled = req.Enabled
+	}
+	if _, ok := rawFields["timeout_ms"]; ok {
+		merged.TimeoutMs = req.TimeoutMs
+	}
+	if _, ok := rawFields["max_retries"]; ok {
+		merged.MaxRetries = req.MaxRetries
+	}
+	if _, ok := rawFields["config"]; ok {
+		merged.Config = req.Config
+	}
+	if req.APIKeyField != "" {
+		merged.APIKey = req.APIKeyField
+		merged.CredentialHash = "configured"
 	}
 
-	if err := h.deps.Store.SaveProvider(&updates); err != nil {
+	merged.Name = name
+	merged.UpdatedAt = time.Now().UTC()
+
+	if err := h.deps.Store.SaveProvider(&merged); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": "failed to update provider"})
 		return
@@ -234,8 +281,8 @@ func (h *ProviderHandlers) updateProvider(w http.ResponseWriter, r *http.Request
 
 	h.reloadProviders()
 
-	updates.APIKey = ""
-	json.NewEncoder(w).Encode(updates)
+	merged.APIKey = ""
+	json.NewEncoder(w).Encode(merged)
 }
 
 func (h *ProviderHandlers) deleteProvider(w http.ResponseWriter, _ *http.Request, name string) {
