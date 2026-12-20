@@ -661,23 +661,55 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                   Add
                 </Button>
               </div>
-              {/* Available models from providers — click to add */}
-              {availableModels.length > 0 && (
-                <div className="mt-1.5">
-                  <span className="text-[9px] text-muted-foreground uppercase tracking-wider">Available from providers:</span>
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {availableModels
-                      .filter(m => !modelPatterns.includes(m.id))
-                      .map(m => (
-                        <button key={m.id}
-                          onClick={() => setModelPatterns([...modelPatterns, m.id])}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono bg-transparent border border-dashed border-border text-muted-foreground hover:border-primary hover:text-primary cursor-pointer transition-colors">
-                          + {m.id}
-                        </button>
-                      ))}
+              {/* Available models grouped by provider — click to add */}
+              {availableModels.length > 0 && (() => {
+                const byProvider: Record<string, ModelEntry[]> = {}
+                for (const m of availableModels) {
+                  if (modelPatterns.includes(m.id)) continue
+                  const key = m.owned_by || 'unknown'
+                  if (!byProvider[key]) byProvider[key] = []
+                  byProvider[key].push(m)
+                }
+                const providers = Object.keys(byProvider)
+                if (providers.length === 0) return null
+                return (
+                  <div className="mt-2 rounded border border-dashed border-border p-2 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] text-muted-foreground uppercase tracking-wider">Available from providers</span>
+                      <button onClick={() => {
+                        const all = availableModels.map(m => m.id)
+                        setModelPatterns([...new Set([...modelPatterns, ...all])])
+                      }}
+                        className="text-[10px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">
+                        Add all
+                      </button>
+                    </div>
+                    {providers.map(prov => (
+                      <div key={prov}>
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span className="text-[10px] font-medium text-muted-foreground">{prov}</span>
+                          <button onClick={() => {
+                            const provModels = byProvider[prov].map(m => m.id)
+                            setModelPatterns([...new Set([...modelPatterns, ...provModels])])
+                          }}
+                            className="text-[9px] text-primary/70 hover:text-primary cursor-pointer bg-transparent border-0 p-0">
+                            add all
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {byProvider[prov].map(m => (
+                            <button key={m.id}
+                              onClick={() => setModelPatterns([...modelPatterns, m.id])}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono bg-transparent border border-dashed border-border text-muted-foreground hover:border-primary hover:text-primary cursor-pointer transition-colors">
+                              + {m.id}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                </div>
-              )}
+                )
+              })()}
             </div>
             <div>
               <Label className="text-[10px] text-muted-foreground">Default Model</Label>
