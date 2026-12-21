@@ -83,9 +83,12 @@ Open http://localhost:8090/dashboard — no config needed. Add MCP servers, crea
 ### Model Proxy (LLM Gateway)
 - **OpenAI-compatible API** — `POST /v1/chat/completions`, `GET /v1/models`. Drop-in replacement for any OpenAI SDK
 - **Multi-provider** — route to OpenAI, Anthropic, Ollama, Azure, Google, Bedrock from a single endpoint
+- **Cross-type routing** — same model across multiple providers (e.g., gpt-4o on OpenAI + Azure) with automatic failover
 - **Model aliases** — virtual model names (`cheap`, `best-coder`) with fallback chains
+- **Deployment mappings** — translate canonical model names to provider-specific deployment IDs (Azure, vLLM)
+- **Request overrides** — inject provider-level parameters (service_tier, reasoning_effort, temperature caps)
 - **Credential pool** — multiple API keys per provider with weighted round-robin rotation
-- **Per-agent model access** — glob patterns (`claude-*`, `gpt-4o`) restrict which models each agent can use
+- **Per-agent model access** — (provider, model) pairs with glob patterns restrict which models each agent can use on which providers
 - **Budget enforcement** — daily/weekly/monthly spend caps per agent (defer 429 or block 403)
 - **Cost tracking** — built-in pricing table, automatic cost calculation, usage dashboards
 - **PII scanning** — detects sensitive content in prompts before forwarding
@@ -93,6 +96,7 @@ Open http://localhost:8090/dashboard — no config needed. Add MCP servers, crea
 - **Provider circuit breakers** — automatic failover on provider errors
 - **Streaming SSE** — full streaming support with chunk-by-chunk forwarding
 - **Selection strategies** — priority, cost-optimized, or latency-optimized provider selection
+- **Inference fallback** — togglable type-inference for zero-config onboarding; disable for strict explicit routing
 
 ### Zero-Config Detection
 - **Tool risk profiling** — CRITICAL/HIGH/MEDIUM/LOW from schema analysis

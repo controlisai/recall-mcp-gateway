@@ -825,6 +825,8 @@ POST /admin/v1/approvals/{id}/deny
 <tr><td><code>timeout_ms</code></td><td>int</td><td>Per-request timeout in milliseconds (default: 60000)</td></tr>
 <tr><td><code>max_retries</code></td><td>int</td><td>Retry attempts on transient errors (default: 2)</td></tr>
 <tr><td><code>allowed_models</code></td><td>string[]</td><td>Restrict which models this provider serves (empty = all)</td></tr>
+<tr><td><code>model_mappings</code></td><td>object</td><td>Map canonical model names to provider-specific deployment names (e.g. Azure deployment IDs). The gateway sends the mapped name to the provider but uses the canonical name for audit, cost, and rules.</td></tr>
+<tr><td><code>request_overrides</code></td><td>object</td><td>Key-value pairs injected into every outbound request body. Provider values override client values. Use for <code>service_tier</code>, <code>reasoning_effort</code>, <code>temperature</code> caps, etc.</td></tr>
 </table>
 <pre><code>providers:
   - name: openai-prod
@@ -834,16 +836,37 @@ POST /admin/v1/approvals/{id}/deny
     is_default: true
     allowed_models: [gpt-4.1, gpt-4.1-mini, gpt-4.1-nano]
 
-  - name: anthropic-prod
-    type: anthropic
-    api_key: "\${ANTHROPIC_API_KEY}"
-    priority: 2
-    allowed_models: [claude-sonnet-4-5, claude-haiku-4-5]
+  - name: azure-eastus
+    type: azure
+    api_key: "\${AZURE_API_KEY}"
+    base_url: https://eastus.openai.azure.com
+    priority: 5
+    allowed_models: [gpt-4o, gpt-4o-mini]
+    model_mappings:
+      gpt-4o: my-gpt4o-eastus-deploy
+      gpt-4o-mini: my-mini-eastus
+
+  - name: openai-flex
+    type: openai
+    api_key: "\${OPENAI_API_KEY}"
+    priority: 10
+    request_overrides:
+      service_tier: flex
 
   - name: local-ollama
     type: ollama
     base_url: http://localhost:11434
     priority: 10</code></pre>
+
+<h3>Model Resolution</h3>
+<p>When an agent sends a model name, the gateway resolves it to a provider using this order:</p>
+<ol>
+<li><b>Alias match</b> — exact match against configured aliases (with fallback chain)</li>
+<li><b>Explicit prefix</b> — <code>provider-name/model</code> syntax targets a specific provider</li>
+<li><b>AllowedModels scan</b> — checks all providers with explicit <code>allowed_models</code> containing the model (cross-type, sorted by selection strategy)</li>
+<li><b>Inference fallback</b> — infers provider type from model name prefix (e.g. <code>gpt-*</code> → openai). Only for providers with empty <code>allowed_models</code>. Can be disabled in Routing settings.</li>
+</ol>
+<p>After resolution, <code>model_mappings</code> rewrites the model name for the provider API, and <code>request_overrides</code> are injected into the request body. The canonical model name is preserved for audit, cost tracking, and rules evaluation.</p>
 
 <h3>Credential Pool</h3>
 <p>Each provider supports multiple API keys — useful for rotating keys, distributing load, or separating production from fallback credentials.</p>
