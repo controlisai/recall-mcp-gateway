@@ -10,7 +10,6 @@ import { Label } from '@/components/ui/label'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useGatewayStore } from '@/stores/gateway-store'
@@ -27,8 +26,11 @@ import {
   rotateAgentToken,
   fetchBudgetStatus,
   fetchModels,
+  fetchProviders,
   type AgentConfig,
+  type ModelAccessEntry,
   type ModelEntry,
+  type ProviderConfig,
   type RuleEntry,
   type ModelUsageSummary,
   type BudgetStatus,
@@ -434,13 +436,19 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
 
   // Model access state
   const [availableModels, setAvailableModels] = useState<ModelEntry[]>([])
+  const [providerList, setProviderList] = useState<ProviderConfig[]>([])
   useEffect(() => { fetchModels().then(r => setAvailableModels(r.data || [])).catch(() => {}) }, [])
+  useEffect(() => { fetchProviders().then(r => setProviderList(r.providers || [])).catch(() => {}) }, [])
   const [editingModels, setEditingModels] = useState(false)
-  const [modelPatterns, setModelPatterns] = useState<string[]>(agent.allowedModels || [])
-  const [newModelPattern, setNewModelPattern] = useState('')
+  const [modelAccessEntries, setModelAccessEntries] = useState<ModelAccessEntry[]>(agent.allowedModelAccess || [])
+  const [accessMode, setAccessMode] = useState<'unrestricted' | 'restricted' | 'locked'>(() => {
+    if (!agent.allowedModelAccess) return 'unrestricted'
+    if (agent.allowedModelAccess.length === 0) return 'locked'
+    return 'restricted'
+  })
   const [editDefaultModel, setEditDefaultModel] = useState(agent.defaultModel || '')
   const [modelSaving, setModelSaving] = useState(false)
-  const isModelUnrestricted = !agent.modelAccessRestricted && (!agent.allowedModels || agent.allowedModels.length === 0)
+  const isModelUnrestricted = !agent.allowedModelAccess || agent.allowedModelAccess.length === 0
 
   // Budget state
   const [budgetStatus, setBudgetStatus] = useState<BudgetStatus | null>(null)
@@ -662,24 +670,44 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
 
       {/* Model Access */}
       <div>
-        <SectionHeader title="Model Access" description={isModelUnrestricted ? 'All models accessible.' : 'Which LLM models this agent can use.'}>
-          <button onClick={() => { setEditingModels(true); setModelPatterns(agent.allowedModels || []); setEditDefaultModel(agent.defaultModel || '') }}
+        <SectionHeader
+          title="Model Access"
+          description={
+            isModelUnrestricted
+              ? 'Routing decides — any model on any provider.'
+              : agent.allowedModelAccess && agent.allowedModelAccess.length > 0
+                ? `${agent.allowedModelAccess.length} access rule${agent.allowedModelAccess.length !== 1 ? 's' : ''} configured.`
+                : 'No model access — agent is locked out.'
+          }
+        >
+          <button onClick={() => {
+            setEditingModels(true)
+            setModelAccessEntries(agent.allowedModelAccess || [])
+            setEditDefaultModel(agent.defaultModel || '')
+            setAccessMode(!agent.allowedModelAccess ? 'unrestricted' : agent.allowedModelAccess.length === 0 ? 'locked' : 'restricted')
+          }}
             className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit model access">
-            <Pencil size={12} />
+            {isModelUnrestricted ? <Settings2 size={12} /> : <Pencil size={12} />}
           </button>
         </SectionHeader>
         <div className="space-y-1.5">
-          {(agent.allowedModels && agent.allowedModels.length > 0) ? (
-            <div className="flex flex-wrap gap-1.5">
-              {agent.allowedModels.map((p, i) => (
-                <span key={i} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-muted/50 border border-border">{p}</span>
+          {agent.allowedModelAccess && agent.allowedModelAccess.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {agent.allowedModelAccess.map((entry, i) => (
+                <div key={i} className="flex items-center gap-3 px-3 py-2 text-xs">
+                  <span className="font-mono text-foreground">{entry.provider === '*' ? <span className="text-muted-foreground">Any provider</span> : entry.provider}</span>
+                  <span className="text-muted-foreground">/</span>
+                  <span className="font-mono text-foreground">{entry.model === '*' ? <span className="text-muted-foreground">Any model</span> : entry.model}</span>
+                </div>
               ))}
             </div>
+          ) : agent.allowedModelAccess ? (
+            <span className="text-xs text-muted-foreground">Locked out — no model access.</span>
           ) : (
             <span className="text-xs text-muted-foreground">All models accessible</span>
           )}
           {agent.defaultModel && (
-            <div className="text-xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground px-3">
               Default: <span className="font-mono text-foreground">{agent.defaultModel}</span>
             </div>
           )}
@@ -690,95 +718,64 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
         <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
           <SheetHeader>
             <SheetTitle>Model Access — {agent.id}</SheetTitle>
-            <SheetDescription>Select which models this agent can use, or add glob patterns.</SheetDescription>
+            <SheetDescription>Define which (provider, model) combinations this agent can use.</SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto space-y-4 py-4">
-            {/* Current selections */}
-            <div>
-              <Label className="text-xs font-medium text-muted-foreground">Selected ({modelPatterns.length})</Label>
-              <div className="flex flex-wrap gap-1.5 mt-1.5">
-                {modelPatterns.map((p, i) => (
-                  <Badge key={i} variant="secondary" className="gap-1 font-mono font-normal cursor-default">
-                    {p}
-                    <button onClick={() => setModelPatterns(modelPatterns.filter((_, j) => j !== i))}
-                      className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 leading-none text-sm">&times;</button>
-                  </Badge>
-                ))}
-                {modelPatterns.length === 0 && <span className="text-xs text-muted-foreground italic">No restrictions — all models accessible</span>}
-              </div>
+            {/* Access mode radio */}
+            <div className="space-y-2">
+              <Label className="text-xs font-medium text-muted-foreground">Access Mode</Label>
+              {(['unrestricted', 'restricted', 'locked'] as const).map(mode => (
+                <label key={mode} className="flex items-center gap-2.5 py-1.5 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
+                  <input type="radio" name="accessMode" checked={accessMode === mode} onChange={() => setAccessMode(mode)}
+                    className="accent-primary" />
+                  <span className="text-xs text-foreground">
+                    {mode === 'unrestricted' && 'Routing decides (unrestricted)'}
+                    {mode === 'restricted' && 'Restricted (use rules below)'}
+                    {mode === 'locked' && 'No access (locked out)'}
+                  </span>
+                </label>
+              ))}
             </div>
 
-            {/* Manual pattern input */}
-            <div>
-              <Label className="text-xs font-medium text-muted-foreground">Add Pattern</Label>
-              <div className="flex items-center gap-2 mt-1">
-                <Input
-                  value={newModelPattern}
-                  onChange={e => setNewModelPattern(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter' && newModelPattern.trim()) { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') } }}
-                  placeholder="e.g. claude-*, gpt-4o"
-                  className="h-8 text-xs font-mono flex-1"
-                />
-                <Button size="sm" variant="outline" className="h-8 px-3 text-xs" disabled={!newModelPattern.trim()}
-                  onClick={() => { setModelPatterns([...modelPatterns, newModelPattern.trim()]); setNewModelPattern('') }}>
-                  Add
+            {/* Editable rules table (only when restricted) */}
+            {accessMode === 'restricted' && (
+              <div className="space-y-3">
+                <Label className="text-xs font-medium text-muted-foreground">Rules ({modelAccessEntries.length})</Label>
+                {modelAccessEntries.map((entry, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <Select value={entry.provider} onValueChange={v => {
+                      const next = [...modelAccessEntries]
+                      next[i] = { ...next[i], provider: v }
+                      setModelAccessEntries(next)
+                    }}>
+                      <SelectTrigger className="h-8 text-xs font-mono w-[45%]"><SelectValue placeholder="Provider" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="*">Any Provider (*)</SelectItem>
+                        {providerList.map(p => (
+                          <SelectItem key={p.name} value={p.name}>{p.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      value={entry.model}
+                      onChange={e => {
+                        const next = [...modelAccessEntries]
+                        next[i] = { ...next[i], model: e.target.value }
+                        setModelAccessEntries(next)
+                      }}
+                      placeholder="e.g., gpt-4o, claude-*, *"
+                      className="h-8 text-xs font-mono flex-1"
+                    />
+                    <button onClick={() => setModelAccessEntries(modelAccessEntries.filter((_, j) => j !== i))}
+                      className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 text-sm">&times;</button>
+                  </div>
+                ))}
+                <Button variant="outline" size="sm" className="w-full"
+                  onClick={() => setModelAccessEntries([...modelAccessEntries, { provider: '*', model: '*' }])}>
+                  + Add Rule
                 </Button>
               </div>
-            </div>
-
-            {/* Provider models with checkboxes */}
-            {availableModels.length > 0 && (() => {
-              const byProvider: Record<string, ModelEntry[]> = {}
-              for (const m of availableModels) {
-                const key = m.owned_by || 'unknown'
-                if (!byProvider[key]) byProvider[key] = []
-                byProvider[key].push(m)
-              }
-              return (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-medium text-muted-foreground">Available Models</Label>
-                    {modelPatterns.length < availableModels.length && (
-                      <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...availableModels.map(m => m.id)])])}
-                        className="text-[11px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">Select all</button>
-                    )}
-                  </div>
-                  {Object.entries(byProvider).map(([prov, models]) => {
-                    const selectedCount = models.filter(m => modelPatterns.includes(m.id)).length
-                    return (
-                      <div key={prov}>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-semibold text-foreground">{prov}</span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[10px] text-muted-foreground">{selectedCount}/{models.length}</span>
-                            {selectedCount < models.length && (
-                              <button onClick={() => setModelPatterns([...new Set([...modelPatterns, ...models.map(m => m.id)])])}
-                                className="text-[10px] text-primary hover:underline cursor-pointer bg-transparent border-0 p-0">all</button>
-                            )}
-                            {selectedCount > 0 && (
-                              <button onClick={() => setModelPatterns(modelPatterns.filter(p => !models.some(m => m.id === p)))}
-                                className="text-[10px] text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0">none</button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="space-y-0.5">
-                          {models.map(m => {
-                            const checked = modelPatterns.includes(m.id)
-                            return (
-                              <label key={m.id} className="flex items-center gap-2.5 py-1 px-2 rounded cursor-pointer hover:bg-muted/40 transition-colors">
-                                <Checkbox checked={checked}
-                                  onCheckedChange={() => checked ? setModelPatterns(modelPatterns.filter(p => p !== m.id)) : setModelPatterns([...modelPatterns, m.id])} />
-                                <span className="text-xs font-mono text-foreground">{m.id}</span>
-                              </label>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )
-            })()}
+            )}
 
             {/* Default Model */}
             <div>
@@ -800,17 +797,23 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             <Button className="flex-1" disabled={modelSaving} onClick={async () => {
               setModelSaving(true)
               try {
-                await updateAgent(agent.id, {
-                  allowedModels: modelPatterns,
-                  modelAccessRestricted: modelPatterns.length > 0,
+                const payload: { allowedModelAccess?: ModelAccessEntry[]; defaultModel?: string } = {
                   defaultModel: editDefaultModel || undefined,
-                })
+                }
+                if (accessMode === 'unrestricted') {
+                  // Don't send allowedModelAccess — backend treats absent as unrestricted
+                } else if (accessMode === 'locked') {
+                  payload.allowedModelAccess = []
+                } else {
+                  payload.allowedModelAccess = modelAccessEntries.filter(e => e.provider.trim() && e.model.trim())
+                }
+                await updateAgent(agent.id, payload)
                 onUpdate()
                 setEditingModels(false)
               } catch { /* ignore */ }
               setModelSaving(false)
             }}>
-              {modelSaving ? 'Saving...' : `Save ${modelPatterns.length > 0 ? `(${modelPatterns.length} models)` : '(unrestricted)'}`}
+              {modelSaving ? 'Saving...' : accessMode === 'unrestricted' ? 'Save (unrestricted)' : accessMode === 'locked' ? 'Save (no access)' : `Save (${modelAccessEntries.length} rules)`}
             </Button>
             <Button variant="outline" onClick={() => setEditingModels(false)}>Cancel</Button>
           </div>

@@ -292,20 +292,21 @@ Reason: File writes need review</code></pre>
 <p>Or use the toggle switches in the agent detail view in the dashboard.</p>
 
 <h3>Model Access Control</h3>
-<p>Each agent can be restricted to a subset of models via glob patterns. Use the Sheet editor in the agent detail (Model Access section) or set fields directly via API.</p>
+<p>Each agent can be restricted to specific (provider, model) combinations. Use the Sheet editor in the agent detail (Model Access section) or set fields directly via API.</p>
 <table>
 <tr><th>Field</th><th>Type</th><th>Description</th></tr>
-<tr><td><code>allowedModels</code></td><td>string[]</td><td>Glob patterns for permitted models/aliases (e.g. <code>gpt-4.1*</code>, <code>fast</code>). Empty = all models permitted unless <code>modelAccessRestricted</code> is true.</td></tr>
-<tr><td><code>modelAccessRestricted</code></td><td>bool</td><td>When true, agent is denied access to all models unless explicitly listed in <code>allowedModels</code>.</td></tr>
+<tr><td><code>allowedModelAccess</code></td><td>{provider, model}[]</td><td>List of (provider, model) pairs with glob support. <code>null</code> = unrestricted (routing decides). <code>[]</code> = no access (locked out). Each entry has <code>provider</code> and <code>model</code> fields — use <code>*</code> for any.</td></tr>
 <tr><td><code>defaultModel</code></td><td>string</td><td>Model used when the agent's request omits the <code>model</code> field. Falls back to the global <code>default_model</code> setting if not set.</td></tr>
 </table>
 <pre><code>PUT /admin/v1/agents/my-agent
 {
-  "allowedModels": ["gpt-4.1-mini", "fast"],
-  "modelAccessRestricted": true,
-  "defaultModel": "fast"
+  "allowedModelAccess": [
+    {"provider": "azure-eastus", "model": "gpt-4o"},
+    {"provider": "*", "model": "claude-*"}
+  ],
+  "defaultModel": "gpt-4o"
 }</code></pre>
-<p>Matching is case-insensitive glob. <code>claude*</code> matches any model whose name starts with "claude". The dashboard Sheet editor groups models by provider with per-provider all/none toggles plus a free-text field for custom globs.</p>
+<p>Both provider and model fields support case-insensitive glob matching. <code>azure-*</code> matches any provider whose name starts with "azure". <code>*</code> matches any value.</p>
 
 <h3>Budget</h3>
 <p>Per-agent daily and monthly USD spend caps. When a cap is reached, the agent receives a 429 (defer) or 403 (block) response before any provider call is made. See the <a style="color:var(--accent);cursor:pointer" onclick="showDoc('budget')">Budget</a> docs for full details.</p>
