@@ -797,11 +797,11 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             <Button className="flex-1" disabled={modelSaving} onClick={async () => {
               setModelSaving(true)
               try {
-                const payload: { allowedModelAccess?: ModelAccessEntry[]; defaultModel?: string } = {
+                const payload: { allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string } = {
                   defaultModel: editDefaultModel || undefined,
                 }
                 if (accessMode === 'unrestricted') {
-                  // Don't send allowedModelAccess — backend treats absent as unrestricted
+                  payload.allowedModelAccess = null // explicit null clears restrictions
                 } else if (accessMode === 'locked') {
                   payload.allowedModelAccess = []
                 } else {

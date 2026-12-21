@@ -64,7 +64,7 @@ export interface AgentConfig {
   orgId?: string
   authRiskAccepted?: boolean
   authMethod?: string // "token", "jwt", "" (unset)
-  allowedModelAccess?: ModelAccessEntry[] // null=unrestricted, []=locked, entries=explicit
+  allowedModelAccess?: ModelAccessEntry[] | null // null=unrestricted, []=locked, entries=explicit
   defaultModel?: string
   budget?: {
     dailyUsd: number
@@ -672,7 +672,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[]; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

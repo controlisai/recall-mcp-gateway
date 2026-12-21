@@ -289,6 +289,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		for i, candidate := range availableChain {
 			outboundModel = candidate.Provider.MapModel(candidate.Model)
 			req.Model = outboundModel
+			req.Extra = nil // reset overrides from previous provider in fallback chain
 			applyRequestOverrides(&req, candidate.Provider.RequestOverrides)
 
 			// Inject credential from pool if available

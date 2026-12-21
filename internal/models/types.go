@@ -45,7 +45,12 @@ func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
 	if err := json.Unmarshal(base, &m); err != nil {
 		return nil, err
 	}
+	// Protect structural fields from override — model and messages are set by the handler
+	protected := map[string]bool{"model": true, "messages": true, "stream": true}
 	for k, v := range r.Extra {
+		if protected[k] {
+			continue
+		}
 		encoded, err := json.Marshal(v)
 		if err != nil {
 			continue

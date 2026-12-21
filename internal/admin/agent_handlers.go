@@ -332,8 +332,8 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			Source                 string   `json:"source,omitempty"`
 			AuthRiskAccepted       bool     `json:"authRiskAccepted,omitempty"`
 			AuthMethod             string   `json:"authMethod,omitempty"`
-			AllowedModelAccess     []config.ModelAccessEntry `json:"allowedModelAccess"`
-			DefaultModel           string                    `json:"defaultModel,omitempty"`
+			AllowedModelAccess     *[]config.ModelAccessEntry `json:"allowedModelAccess"` // null=unrestricted, []=locked, entries=restricted
+			DefaultModel           string                     `json:"defaultModel,omitempty"`
 			Budget                 *config.ModelBudget `json:"budget,omitempty"`
 		}
 		agents := make([]agentResponse, len(h.agents))
@@ -354,9 +354,11 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			if acked == nil {
 				acked = []string{}
 			}
-			modelAccess := a.AllowedModelAccess
-			if modelAccess == nil {
-				modelAccess = []config.ModelAccessEntry{} // null → empty array in JSON for "unrestricted" display
+			// Preserve null vs empty distinction for allowedModelAccess
+			var modelAccessPtr *[]config.ModelAccessEntry
+			if a.AllowedModelAccess != nil {
+				entries := a.AllowedModelAccess
+				modelAccessPtr = &entries
 			}
 			agents[i] = agentResponse{
 				ID:                     a.ID,
@@ -372,7 +374,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				Source:                 a.Source,
 				AuthRiskAccepted:       a.AuthRiskAccepted,
 				AuthMethod:             a.AuthMethod,
-				AllowedModelAccess:     modelAccess,
+				AllowedModelAccess:     modelAccessPtr,
 				DefaultModel:           a.DefaultModel,
 				Budget:                 a.Budget,
 			}
@@ -525,10 +527,6 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				if acked == nil {
 					acked = []string{}
 				}
-				modelAccess := a.AllowedModelAccess
-				if modelAccess == nil {
-					modelAccess = []config.ModelAccessEntry{}
-				}
 				json.NewEncoder(w).Encode(map[string]any{
 					"id":                 a.ID,
 					"product":            a.Product,
@@ -539,7 +537,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					"orgId":              a.OrgID,
 					"hasToken":           a.TokenHash != "",
 					"source":             a.Source,
-					"allowedModelAccess": modelAccess,
+					"allowedModelAccess": a.AllowedModelAccess, // null=unrestricted, []=locked
 					"defaultModel":       a.DefaultModel,
 					"budget":             a.Budget,
 				})

@@ -230,54 +230,6 @@ func (r *Registry) findProvider(name string) *ProviderConfig {
 	return nil
 }
 
-// findBestProvider finds the best enabled provider for a given type and model.
-// Selection depends on strategy: priority (default), cost, or latency.
-func (r *Registry) findBestProvider(pt ProviderType, model string) *ProviderConfig {
-	var best *ProviderConfig
-	var bestMetrics *ProviderMetrics
-	for i := range r.providers {
-		p := &r.providers[i]
-		if p.Type != pt || !p.Enabled {
-			continue
-		}
-		if !r.isModelAllowed(p, model) {
-			continue
-		}
-		if best == nil {
-			best = p
-			bestMetrics = r.providerMetrics[p.Name]
-			continue
-		}
-
-		pMetrics := r.providerMetrics[p.Name]
-
-		switch r.selectionStrategy {
-		case SelectCost:
-			// Lower cost wins; fall back to priority on tie
-			pCost := metricCost(pMetrics)
-			bCost := metricCost(bestMetrics)
-			if pCost < bCost || (pCost == bCost && r.priorityBetter(p, best)) {
-				best = p
-				bestMetrics = pMetrics
-			}
-		case SelectLatency:
-			// Lower latency wins; fall back to priority on tie
-			pLat := metricLatency(pMetrics)
-			bLat := metricLatency(bestMetrics)
-			if pLat < bLat || (pLat == bLat && r.priorityBetter(p, best)) {
-				best = p
-				bestMetrics = pMetrics
-			}
-		default: // SelectPriority
-			if r.priorityBetter(p, best) {
-				best = p
-				bestMetrics = pMetrics
-			}
-		}
-	}
-	return best
-}
-
 // priorityBetter returns true if p should be preferred over best by priority rules.
 func (r *Registry) priorityBetter(p, best *ProviderConfig) bool {
 	if p.IsDefault && !best.IsDefault {
@@ -315,14 +267,6 @@ func (r *Registry) isModelAllowed(cfg *ProviderConfig, model string) bool {
 		}
 	}
 	return false
-}
-
-// checkModelAllowed returns an error if the model is not in the provider's allowed list.
-func (r *Registry) checkModelAllowed(cfg *ProviderConfig, model string) error {
-	if !r.isModelAllowed(cfg, model) {
-		return fmt.Errorf("model %q not allowed on provider %q", model, cfg.Name)
-	}
-	return nil
 }
 
 // ModelInfo describes a model available through the gateway.
