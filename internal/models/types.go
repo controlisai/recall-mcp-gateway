@@ -27,6 +27,32 @@ type ChatCompletionRequest struct {
 	FrequencyPenalty *float64        `json:"frequency_penalty,omitempty"`
 	PresencePenalty  *float64        `json:"presence_penalty,omitempty"`
 	StreamOptions    json.RawMessage `json:"stream_options,omitempty"`
+	Extra            map[string]any  `json:"-"` // provider-level request overrides, merged into outbound JSON
+}
+
+// MarshalJSON produces the JSON body with Extra fields merged at the top level.
+// Extra values override struct fields with the same JSON key (provider wins over client).
+func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
+	type Alias ChatCompletionRequest
+	base, err := json.Marshal(Alias(r))
+	if err != nil {
+		return nil, err
+	}
+	if len(r.Extra) == 0 {
+		return base, nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(base, &m); err != nil {
+		return nil, err
+	}
+	for k, v := range r.Extra {
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			continue
+		}
+		m[k] = encoded
+	}
+	return json.Marshal(m)
 }
 
 // ChatMessage is a single message in the conversation.

@@ -598,29 +598,96 @@ agents:
 
 func TestHasModelAccess(t *testing.T) {
 	tests := []struct {
-		name        string
-		agent       AgentConfig
-		model       string
-		want        bool
+		name     string
+		agent    AgentConfig
+		provider string
+		model    string
+		want     bool
 	}{
-		{"unrestricted agent allows all", AgentConfig{}, "gpt-4o", true},
-		{"restricted with no patterns blocks all", AgentConfig{ModelAccessRestricted: true}, "gpt-4o", false},
-		{"exact match", AgentConfig{AllowedModels: []string{"gpt-4o"}}, "gpt-4o", true},
-		{"exact match case insensitive", AgentConfig{AllowedModels: []string{"GPT-4o"}}, "gpt-4o", true},
-		{"no match", AgentConfig{AllowedModels: []string{"gpt-4o"}}, "claude-3-haiku", false},
-		{"wildcard suffix", AgentConfig{AllowedModels: []string{"claude-*"}}, "claude-3-haiku", true},
-		{"wildcard suffix no match", AgentConfig{AllowedModels: []string{"claude-*"}}, "gpt-4o", false},
-		{"wildcard prefix", AgentConfig{AllowedModels: []string{"*-preview"}}, "gpt-4o-preview", true},
-		{"star matches all", AgentConfig{AllowedModels: []string{"*"}}, "anything", true},
-		{"multiple patterns", AgentConfig{AllowedModels: []string{"claude-*", "gpt-*"}}, "gpt-4o", true},
-		{"complex glob", AgentConfig{AllowedModels: []string{"gpt-4*-mini"}}, "gpt-4o-mini", true},
-		{"complex glob no match", AgentConfig{AllowedModels: []string{"gpt-4*-mini"}}, "gpt-4o", false},
+		// nil AllowedModelAccess = unrestricted
+		{"unrestricted agent allows all", AgentConfig{}, "openai", "gpt-4o", true},
+
+		// empty slice = locked out
+		{"locked out agent blocks all", AgentConfig{AllowedModelAccess: []ModelAccessEntry{}}, "openai", "gpt-4o", false},
+
+		// exact (provider, model) match
+		{"exact match", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "openai", Model: "gpt-4o"},
+		}}, "openai", "gpt-4o", true},
+		{"exact match wrong provider", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "openai", Model: "gpt-4o"},
+		}}, "azure", "gpt-4o", false},
+		{"exact match wrong model", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "openai", Model: "gpt-4o"},
+		}}, "openai", "claude-3-haiku", false},
+
+		// wildcard provider
+		{"any provider", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "gpt-4o"},
+		}}, "azure", "gpt-4o", true},
+
+		// wildcard model
+		{"any model on provider", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "ollama-local", Model: "*"},
+		}}, "ollama-local", "llama-3.1-70b", true},
+		{"any model wrong provider", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "ollama-local", Model: "*"},
+		}}, "openai", "gpt-4o", false},
+
+		// glob patterns on model
+		{"model glob suffix", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "claude-*"},
+		}}, "anthropic", "claude-3-haiku", true},
+		{"model glob no match", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "claude-*"},
+		}}, "openai", "gpt-4o", false},
+		{"model glob prefix", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "*-preview"},
+		}}, "openai", "gpt-4o-preview", true},
+		{"complex model glob", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "gpt-4*-mini"},
+		}}, "openai", "gpt-4o-mini", true},
+		{"complex model glob no match", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "gpt-4*-mini"},
+		}}, "openai", "gpt-4o", false},
+
+		// glob patterns on provider
+		{"provider glob", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "azure-*", Model: "gpt-4o"},
+		}}, "azure-eastus", "gpt-4o", true},
+		{"provider glob no match", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "azure-*", Model: "gpt-4o"},
+		}}, "openai", "gpt-4o", false},
+
+		// multiple entries
+		{"multiple entries first matches", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "azure-eastus", Model: "gpt-4o"},
+			{Provider: "*", Model: "claude-*"},
+		}}, "azure-eastus", "gpt-4o", true},
+		{"multiple entries second matches", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "azure-eastus", Model: "gpt-4o"},
+			{Provider: "*", Model: "claude-*"},
+		}}, "anthropic", "claude-3-haiku", true},
+		{"multiple entries none match", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "azure-eastus", Model: "gpt-4o"},
+			{Provider: "*", Model: "claude-*"},
+		}}, "openai", "gpt-4o", false},
+
+		// case insensitive
+		{"case insensitive model", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "GPT-4o"},
+		}}, "openai", "gpt-4o", true},
+
+		// both wildcards = fully open
+		{"both wildcards", AgentConfig{AllowedModelAccess: []ModelAccessEntry{
+			{Provider: "*", Model: "*"},
+		}}, "anything", "any-model", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.agent.HasModelAccess(tt.model)
+			got := tt.agent.HasModelAccess(tt.provider, tt.model)
 			if got != tt.want {
-				t.Errorf("HasModelAccess(%q) = %v, want %v", tt.model, got, tt.want)
+				t.Errorf("HasModelAccess(%q, %q) = %v, want %v", tt.provider, tt.model, got, tt.want)
 			}
 		})
 	}

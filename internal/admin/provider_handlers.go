@@ -287,6 +287,12 @@ func (h *ProviderHandlers) updateProvider(w http.ResponseWriter, r *http.Request
 	if _, ok := rawFields["config"]; ok {
 		merged.Config = req.Config
 	}
+	if _, ok := rawFields["model_mappings"]; ok {
+		merged.ModelMappings = req.ModelMappings
+	}
+	if _, ok := rawFields["request_overrides"]; ok {
+		merged.RequestOverrides = req.RequestOverrides
+	}
 	if req.APIKeyField != "" {
 		merged.APIKey = req.APIKeyField
 		merged.CredentialHash = "configured"
@@ -608,6 +614,13 @@ func (h *ProviderHandlers) handleModelConfig(w http.ResponseWriter, r *http.Requ
 				w.WriteHeader(http.StatusInternalServerError)
 				json.NewEncoder(w).Encode(map[string]string{"error": "failed to save config"})
 				return
+			}
+			// Apply runtime changes immediately
+			switch k {
+			case "selection_strategy":
+				h.deps.Registry.SetSelectionStrategy(models.SelectionStrategy(v))
+			case "inference_fallback":
+				h.deps.Registry.SetInferenceFallback(v != "false")
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})

@@ -24,13 +24,14 @@ type ProviderMetrics struct {
 
 // Registry manages providers and resolves model names to adapters.
 type Registry struct {
-	mu               sync.RWMutex
-	providers        []ProviderConfig
-	aliases          []ModelAlias
-	adapters         map[string]Adapter         // keyed by provider name
-	factories        map[ProviderType]AdapterFactory
+	mu                sync.RWMutex
+	providers         []ProviderConfig
+	aliases           []ModelAlias
+	adapters          map[string]Adapter         // keyed by provider name
+	factories         map[ProviderType]AdapterFactory
 	selectionStrategy SelectionStrategy
-	providerMetrics  map[string]*ProviderMetrics // keyed by provider name
+	providerMetrics   map[string]*ProviderMetrics // keyed by provider name
+	inferenceFallback bool                        // when true, fall back to type inference if AllowedModels scan finds nothing
 }
 
 // NewRegistry creates an empty provider registry.
@@ -41,7 +42,22 @@ func NewRegistry() *Registry {
 		factories:         make(map[ProviderType]AdapterFactory),
 		selectionStrategy: SelectPriority,
 		providerMetrics:   make(map[string]*ProviderMetrics),
+		inferenceFallback: true, // default ON for backward compatibility
 	}
+}
+
+// SetInferenceFallback controls whether type inference is used when AllowedModels scan finds nothing.
+func (r *Registry) SetInferenceFallback(enabled bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.inferenceFallback = enabled
+}
+
+// InferenceFallbackEnabled returns whether type inference fallback is active.
+func (r *Registry) InferenceFallbackEnabled() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.inferenceFallback
 }
 
 // SetSelectionStrategy sets the provider selection strategy.
@@ -144,101 +160,13 @@ type ResolveResult struct {
 }
 
 // Resolve finds the adapter and provider for a given model name.
-// Resolution order:
-//  1. Exact provider name match if model contains "/" (e.g., "openai-prod/gpt-4o")
-//  2. Model name pattern matching → provider type → default provider of that type
-//  3. Among multiple providers of the same type: priority (lower wins), then is_default
-func (r *Registry) Resolve(modelName string) (*ResolveResult, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	requestedModel := modelName
-
-	// Check aliases first
-	for _, a := range r.aliases {
-		if a.Alias == modelName && a.Enabled {
-			adapter, ok := r.adapters[a.Provider]
-			if !ok {
-				// Try fallback
-				if a.FallbackProvider != "" {
-					adapter, ok = r.adapters[a.FallbackProvider]
-					if ok {
-						cfg := r.findProvider(a.FallbackProvider)
-						if cfg != nil {
-							fallbackModel := a.FallbackModel
-							if fallbackModel == "" {
-								fallbackModel = a.Model // use primary model name if no fallback model specified
-							}
-							return &ResolveResult{
-								Adapter:        adapter,
-								Provider:       *cfg,
-								Model:          fallbackModel,
-								RequestedModel: requestedModel,
-							}, nil
-						}
-					}
-				}
-				return nil, fmt.Errorf("alias %q: provider %q not found or disabled", a.Alias, a.Provider)
-			}
-			cfg := r.findProvider(a.Provider)
-			if cfg == nil {
-				return nil, fmt.Errorf("alias %q: provider %q config not found", a.Alias, a.Provider)
-			}
-			return &ResolveResult{
-				Adapter:        adapter,
-				Provider:       *cfg,
-				Model:          a.Model,
-				RequestedModel: requestedModel,
-			}, nil
-		}
+// Delegates to ResolveChain and returns the first result.
+func (r *Registry) Resolve(modelName string, agentFilter ...AgentAccessFilter) (*ResolveResult, error) {
+	chain := r.ResolveChain(modelName, agentFilter...)
+	if len(chain) == 0 {
+		return nil, fmt.Errorf("no provider found for model %q", modelName)
 	}
-
-	// Check for explicit provider prefix: "provider-name/model-name"
-	if idx := strings.Index(modelName, "/"); idx > 0 {
-		providerName := modelName[:idx]
-		model := modelName[idx+1:]
-		adapter, ok := r.adapters[providerName]
-		if !ok {
-			return nil, fmt.Errorf("provider %q not found or disabled", providerName)
-		}
-		cfg := r.findProvider(providerName)
-		if cfg == nil {
-			return nil, fmt.Errorf("provider %q config not found", providerName)
-		}
-		if err := r.checkModelAllowed(cfg, model); err != nil {
-			return nil, err
-		}
-		return &ResolveResult{
-			Adapter:        adapter,
-			Provider:       *cfg,
-			Model:          model,
-			RequestedModel: requestedModel,
-		}, nil
-	}
-
-	// Infer provider type from model name
-	providerType := InferProviderType(modelName)
-	if providerType == "" {
-		return nil, fmt.Errorf("cannot determine provider for model %q", modelName)
-	}
-
-	// Find the best provider of this type
-	cfg := r.findBestProvider(providerType, modelName)
-	if cfg == nil {
-		return nil, fmt.Errorf("no enabled provider of type %q for model %q", providerType, modelName)
-	}
-
-	adapter, ok := r.adapters[cfg.Name]
-	if !ok {
-		return nil, fmt.Errorf("adapter not initialized for provider %q", cfg.Name)
-	}
-
-	return &ResolveResult{
-		Adapter:        adapter,
-		Provider:       *cfg,
-		Model:          modelName,
-		RequestedModel: requestedModel,
-	}, nil
+	return &chain[0], nil
 }
 
 // InferProviderType determines the provider type from a model name.
@@ -436,16 +364,38 @@ func (r *Registry) ListModels() []ModelInfo {
 	return models
 }
 
+// AgentAccessFilter is called during resolution to check if an agent can use a (provider, model) combination.
+// Returns true if access is allowed. When nil, all access is permitted.
+type AgentAccessFilter func(providerName, model string) bool
+
+// resolveCandidate pairs a provider config with its adapter for sorting and selection.
+type resolveCandidate struct {
+	cfg     ProviderConfig
+	adapter Adapter
+}
+
 // ResolveChain returns an ordered list of (provider, model, adapter) candidates
 // for a given model name. Used by the handler for fallback retries.
-// Order: alias primary → alias Fallbacks → alias legacy fallback → (or) inferred providers.
-func (r *Registry) ResolveChain(modelName string) []ResolveResult {
+//
+// Resolution order:
+//  1. Alias exact match → alias chain (primary + fallbacks)
+//  2. Explicit prefix "provider/model" → single provider
+//  3. Strategy-based: AllowedModels scan across ALL providers (cross-type)
+//  4. Inference-based fallback: type inference for providers with empty AllowedModels
+//
+// The optional agentFilter narrows candidates at each step.
+func (r *Registry) ResolveChain(modelName string, agentFilter ...AgentAccessFilter) []ResolveResult {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	var filter AgentAccessFilter
+	if len(agentFilter) > 0 {
+		filter = agentFilter[0]
+	}
+
 	requestedModel := modelName
 
-	// Check aliases first
+	// Step 1: Check aliases first
 	for _, a := range r.aliases {
 		if a.Alias != modelName || !a.Enabled {
 			continue
@@ -481,7 +431,6 @@ func (r *Registry) ResolveChain(modelName string) []ResolveResult {
 
 		// Legacy single fallback (backward compat)
 		if a.FallbackProvider != "" {
-			// Skip if already in chain via Fallbacks
 			alreadyInChain := false
 			for _, c := range chain {
 				if c.Provider.Name == a.FallbackProvider {
@@ -505,70 +454,167 @@ func (r *Registry) ResolveChain(modelName string) []ResolveResult {
 			}
 		}
 
+		// Apply agent filter to alias chain
+		chain = r.applyAgentFilter(chain, filter)
 		if len(chain) > 0 {
 			return chain
 		}
 	}
 
-	// Not an alias — try explicit provider prefix
+	// Step 2: Explicit provider prefix "provider-name/model-name"
 	if idx := strings.Index(modelName, "/"); idx > 0 {
 		providerName := modelName[:idx]
 		model := modelName[idx+1:]
 		if adapter, ok := r.adapters[providerName]; ok {
 			if cfg := r.findProvider(providerName); cfg != nil {
 				if r.isModelAllowed(cfg, model) {
-					return []ResolveResult{{
+					chain := []ResolveResult{{
 						Adapter: adapter, Provider: *cfg,
 						Model: model, RequestedModel: requestedModel,
 					}}
+					return r.applyAgentFilter(chain, filter)
 				}
 			}
 		}
 		return nil
 	}
 
-	// Infer provider type — return all matching providers as chain
+	// Step 3: Strategy-based resolution — scan AllowedModels across ALL providers
+	if chain := r.resolveByAllowedModels(modelName, requestedModel, filter); len(chain) > 0 {
+		return chain
+	}
+
+	// Step 4: Inference-based fallback — type inference for providers with empty AllowedModels
+	if r.inferenceFallback {
+		if chain := r.resolveByTypeInference(modelName, requestedModel, filter); len(chain) > 0 {
+			return chain
+		}
+	}
+
+	return nil
+}
+
+// resolveByAllowedModels scans all providers with explicit AllowedModels for the given model.
+// Returns candidates sorted by selection strategy. Providers with empty AllowedModels are skipped
+// (they mean "accept anything" and would match every model name).
+func (r *Registry) resolveByAllowedModels(modelName, requestedModel string, filter AgentAccessFilter) []ResolveResult {
+	var candidates []resolveCandidate
+
+	for i := range r.providers {
+		p := &r.providers[i]
+		if !p.Enabled || len(p.AllowedModels) == 0 {
+			continue
+		}
+		for _, m := range p.AllowedModels {
+			if strings.EqualFold(m, modelName) {
+				if adapter, ok := r.adapters[p.Name]; ok {
+					candidates = append(candidates, resolveCandidate{cfg: *p, adapter: adapter})
+				}
+				break
+			}
+		}
+	}
+
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	r.sortCandidates(candidates)
+	chain := r.buildChain(candidates, modelName, requestedModel)
+	return r.applyAgentFilter(chain, filter)
+}
+
+// resolveByTypeInference uses model name prefix to infer provider type, then collects
+// all enabled providers of that type. This is the fallback for providers with empty AllowedModels.
+func (r *Registry) resolveByTypeInference(modelName, requestedModel string, filter AgentAccessFilter) []ResolveResult {
 	providerType := InferProviderType(modelName)
 	if providerType == "" {
 		return nil
 	}
 
-	var chain []ResolveResult
-	// Collect all enabled providers of this type, sorted by priority
-	type scored struct {
-		cfg     ProviderConfig
-		adapter Adapter
-	}
-	var candidates []scored
+	var candidates []resolveCandidate
+
 	for i := range r.providers {
 		p := &r.providers[i]
 		if p.Type != providerType || !p.Enabled || !r.isModelAllowed(p, modelName) {
 			continue
 		}
 		if adapter, ok := r.adapters[p.Name]; ok {
-			candidates = append(candidates, scored{cfg: *p, adapter: adapter})
+			candidates = append(candidates, resolveCandidate{cfg: *p, adapter: adapter})
 		}
 	}
-	// Sort: is_default first, then lower priority
+
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	r.sortCandidates(candidates)
+	chain := r.buildChain(candidates, modelName, requestedModel)
+	return r.applyAgentFilter(chain, filter)
+}
+
+// sortCandidates sorts providers by the current selection strategy.
+func (r *Registry) sortCandidates(candidates []resolveCandidate) {
 	for i := 0; i < len(candidates); i++ {
 		for j := i + 1; j < len(candidates); j++ {
-			swap := false
-			if candidates[j].cfg.IsDefault && !candidates[i].cfg.IsDefault {
-				swap = true
-			} else if candidates[i].cfg.IsDefault == candidates[j].cfg.IsDefault && candidates[j].cfg.Priority < candidates[i].cfg.Priority {
-				swap = true
-			}
-			if swap {
+			if r.shouldSwap(&candidates[i].cfg, &candidates[j].cfg) {
 				candidates[i], candidates[j] = candidates[j], candidates[i]
 			}
 		}
 	}
+}
+
+// shouldSwap returns true if b should come before a in the sorted order.
+func (r *Registry) shouldSwap(a, b *ProviderConfig) bool {
+	switch r.selectionStrategy {
+	case SelectCost:
+		aCost := metricCost(r.providerMetrics[a.Name])
+		bCost := metricCost(r.providerMetrics[b.Name])
+		if bCost < aCost {
+			return true
+		}
+		if bCost == aCost {
+			return r.priorityBetter(b, a)
+		}
+		return false
+	case SelectLatency:
+		aLat := metricLatency(r.providerMetrics[a.Name])
+		bLat := metricLatency(r.providerMetrics[b.Name])
+		if bLat < aLat {
+			return true
+		}
+		if bLat == aLat {
+			return r.priorityBetter(b, a)
+		}
+		return false
+	default: // SelectPriority
+		return r.priorityBetter(b, a)
+	}
+}
+
+// buildChain converts sorted candidates into a ResolveResult slice.
+func (r *Registry) buildChain(candidates []resolveCandidate, model, requestedModel string) []ResolveResult {
+	chain := make([]ResolveResult, 0, len(candidates))
 	for _, c := range candidates {
 		chain = append(chain, ResolveResult{
 			Adapter: c.adapter, Provider: c.cfg,
-			Model: modelName, RequestedModel: requestedModel,
+			Model: model, RequestedModel: requestedModel,
 		})
 	}
 	return chain
+}
+
+// applyAgentFilter removes candidates the agent is not permitted to use.
+func (r *Registry) applyAgentFilter(chain []ResolveResult, filter AgentAccessFilter) []ResolveResult {
+	if filter == nil {
+		return chain
+	}
+	filtered := make([]ResolveResult, 0, len(chain))
+	for _, c := range chain {
+		if filter(c.Provider.Name, c.Model) {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered
 }
 

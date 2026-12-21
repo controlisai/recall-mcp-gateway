@@ -239,13 +239,20 @@ type AgentConfig struct {
 	AuthRiskAccepted bool     `yaml:"-" json:"authRiskAccepted,omitempty"` // user acknowledged no-auth risk
 	AuthMethod       string   `yaml:"auth_method,omitempty" json:"authMethod,omitempty"` // "token", "jwt", "" (unset = token if has hash, otherwise none)
 
-	// Model access control — parallel to AllowedServers for MCP servers
-	AllowedModels         []string `yaml:"allowed_models,omitempty" json:"allowedModels,omitempty"`          // glob patterns (e.g., "claude-*", "gpt-4o")
-	ModelAccessRestricted bool     `yaml:"model_access_restricted,omitempty" json:"modelAccessRestricted,omitempty"` // true = explicitly configured; empty AllowedModels means no access
-	DefaultModel          string   `yaml:"default_model,omitempty" json:"defaultModel,omitempty"`            // used when request has no model specified
+	// Model access control — (provider, model) pairs with glob support.
+	// nil = unrestricted (routing decides), [] = no access, entries = explicit pairs.
+	AllowedModelAccess []ModelAccessEntry `yaml:"allowed_model_access,omitempty" json:"allowedModelAccess,omitempty"`
+	DefaultModel       string             `yaml:"default_model,omitempty" json:"defaultModel,omitempty"` // used when request has no model specified
 
 	// Budget enforcement (Phase 2A)
 	Budget *ModelBudget `yaml:"budget,omitempty" json:"budget,omitempty"`
+}
+
+// ModelAccessEntry defines a (provider, model) pair for agent model access control.
+// Both fields support glob patterns (e.g., "*" for any, "claude-*", "azure-*").
+type ModelAccessEntry struct {
+	Provider string `json:"provider" yaml:"provider"` // provider name, "*" (any), or glob
+	Model    string `json:"model" yaml:"model"`       // model name, "*" (any), or glob
 }
 
 // ModelBudget defines per-agent spend caps for model calls.
@@ -286,18 +293,19 @@ func (a AgentConfig) HasServerAccess(server string) bool {
 	return false
 }
 
-// HasModelAccess checks if this agent has access to a given model.
-// Unrestricted agents (no AllowedModels, not ModelAccessRestricted) can access all models.
-// Glob patterns are supported (e.g., "claude-*", "gpt-4o").
-func (a AgentConfig) HasModelAccess(model string) bool {
-	if len(a.AllowedModels) == 0 {
-		if a.ModelAccessRestricted {
-			return false
-		}
+// HasModelAccess checks if this agent has access to a given (provider, model) combination.
+// nil AllowedModelAccess = unrestricted (any provider, any model).
+// Empty AllowedModelAccess = no access (locked out).
+// Entries = explicit (provider, model) pairs with glob support.
+func (a AgentConfig) HasModelAccess(provider, model string) bool {
+	if a.AllowedModelAccess == nil {
 		return true // unrestricted
 	}
-	for _, pattern := range a.AllowedModels {
-		if matchModelGlob(pattern, model) {
+	if len(a.AllowedModelAccess) == 0 {
+		return false // explicitly locked out
+	}
+	for _, entry := range a.AllowedModelAccess {
+		if matchModelGlob(entry.Provider, provider) && matchModelGlob(entry.Model, model) {
 			return true
 		}
 	}

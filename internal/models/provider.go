@@ -31,19 +31,32 @@ var ValidProviderTypes = map[ProviderType]bool{
 
 // ProviderConfig holds the configuration for an upstream LLM provider instance.
 type ProviderConfig struct {
-	Name           string         `json:"name" yaml:"name"`
-	Type           ProviderType   `json:"type" yaml:"type"`
-	BaseURL        string         `json:"base_url,omitempty" yaml:"base_url"`
-	APIKey         string         `json:"-" yaml:"api_key"`                          // never in JSON responses
-	CredentialHash string         `json:"credential_set,omitempty" yaml:"-"`         // SHA-256 presence indicator
-	AllowedModels  []string       `json:"allowed_models,omitempty" yaml:"allowed_models"`
-	IsDefault      bool           `json:"is_default" yaml:"is_default"`
-	Priority       int            `json:"priority" yaml:"priority"`
-	Enabled        bool           `json:"enabled" yaml:"enabled"`
-	TimeoutMs      int            `json:"timeout_ms" yaml:"timeout_ms"`
-	MaxRetries     int            `json:"max_retries" yaml:"max_retries"`
-	Config         map[string]any `json:"config,omitempty" yaml:"config"`
-	UpdatedAt      time.Time      `json:"updated_at" yaml:"-"`
+	Name             string            `json:"name" yaml:"name"`
+	Type             ProviderType      `json:"type" yaml:"type"`
+	BaseURL          string            `json:"base_url,omitempty" yaml:"base_url"`
+	APIKey           string            `json:"-" yaml:"api_key"`                          // never in JSON responses
+	CredentialHash   string            `json:"credential_set,omitempty" yaml:"-"`         // SHA-256 presence indicator
+	AllowedModels    []string          `json:"allowed_models,omitempty" yaml:"allowed_models"`
+	IsDefault        bool              `json:"is_default" yaml:"is_default"`
+	Priority         int               `json:"priority" yaml:"priority"`
+	Enabled          bool              `json:"enabled" yaml:"enabled"`
+	TimeoutMs        int               `json:"timeout_ms" yaml:"timeout_ms"`
+	MaxRetries       int               `json:"max_retries" yaml:"max_retries"`
+	Config           map[string]any    `json:"config,omitempty" yaml:"config"`
+	ModelMappings    map[string]string `json:"model_mappings,omitempty" yaml:"model_mappings"`       // canonical → deployment name (gateway→provider rewrite)
+	RequestOverrides map[string]any    `json:"request_overrides,omitempty" yaml:"request_overrides"` // injected into outbound request body (provider wins over client)
+	UpdatedAt        time.Time         `json:"updated_at" yaml:"-"`
+}
+
+// MapModel translates a canonical model name to the provider-specific deployment name.
+// Returns the canonical name unchanged if no mapping exists.
+func (pc *ProviderConfig) MapModel(canonical string) string {
+	if pc.ModelMappings != nil {
+		if mapped, ok := pc.ModelMappings[canonical]; ok {
+			return mapped
+		}
+	}
+	return canonical
 }
 
 // DefaultBaseURL returns the default API base URL for a provider type.

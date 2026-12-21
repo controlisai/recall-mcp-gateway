@@ -147,18 +147,6 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			return
 		}
 
-		// Per-agent model access check
-		if deps.AgentLookup != nil {
-			if ac := deps.AgentLookup(agentID); ac != nil {
-				if !ac.HasModelAccess(req.Model) {
-					slog.Warn("model access denied", "agent", agentID, "model", req.Model)
-					recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "blocked", "model not allowed for agent", identitySource)
-					writeError(w, http.StatusForbidden, "model not allowed for agent")
-					return
-				}
-			}
-		}
-
 		// Per-agent budget enforcement
 		if deps.BudgetChecker != nil && deps.AgentLookup != nil {
 			if ac := deps.AgentLookup(agentID); ac != nil && ac.Budget != nil {
@@ -198,12 +186,36 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
-		// Resolve model → provider chain (primary + fallbacks)
-		chain := deps.Registry.ResolveChain(req.Model)
+		// Build agent access filter for resolution — filters (provider, model) pairs
+		var agentFilter AgentAccessFilter
+		if deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil {
+				agentFilter = func(providerName, model string) bool {
+					return ac.HasModelAccess(providerName, model)
+				}
+			}
+		}
+
+		// Resolve model → provider chain (primary + fallbacks) with agent filtering
+		chain := deps.Registry.ResolveChain(req.Model, agentFilter)
 		if len(chain) == 0 {
-			slog.Warn("model resolution failed", "model", req.Model, "agent", agentID)
-			recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "error", "no provider found for model", identitySource)
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("cannot determine provider for model %q", req.Model))
+			// Determine if it's an access issue or a resolution issue
+			errMsg := fmt.Sprintf("cannot determine provider for model %q", req.Model)
+			status := http.StatusBadRequest
+			decision := "error"
+			if agentFilter != nil {
+				// Check if the model exists on any provider without the agent filter
+				unfilteredChain := deps.Registry.ResolveChain(req.Model)
+				if len(unfilteredChain) > 0 {
+					// Model exists but agent can't access it
+					errMsg = "model not allowed for agent"
+					status = http.StatusForbidden
+					decision = "blocked"
+				}
+			}
+			slog.Warn("model resolution failed", "model", req.Model, "agent", agentID, "decision", decision)
+			recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, decision, errMsg, identitySource)
+			writeError(w, status, errMsg)
 			return
 		}
 
@@ -257,7 +269,8 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 
 		// Streaming path — uses first available provider (no fallback retry for streams)
 		if req.Stream {
-			req.Model = resolved.Model
+			req.Model = resolved.Provider.MapModel(resolved.Model)
+			applyRequestOverrides(&req, resolved.Provider.RequestOverrides)
 			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals)
 			return
 		}
@@ -267,7 +280,8 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		var lastErr error
 		var usedProvider *ResolveResult
 		for i, candidate := range availableChain {
-			req.Model = candidate.Model
+			req.Model = candidate.Provider.MapModel(candidate.Model)
+			applyRequestOverrides(&req, candidate.Provider.RequestOverrides)
 
 			// Inject credential from pool if available
 			callCtx := r.Context()
@@ -549,6 +563,20 @@ func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requeste
 			ErrorMessage:   errMsg,
 			IdentitySource: identitySource,
 		})
+	}
+}
+
+// applyRequestOverrides merges provider-level overrides into the request.
+// Provider values win over client-sent values (shallow merge).
+func applyRequestOverrides(req *ChatCompletionRequest, overrides map[string]any) {
+	if len(overrides) == 0 {
+		return
+	}
+	if req.Extra == nil {
+		req.Extra = make(map[string]any)
+	}
+	for k, v := range overrides {
+		req.Extra[k] = v
 	}
 }
 

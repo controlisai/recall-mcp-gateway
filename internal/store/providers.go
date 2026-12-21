@@ -12,7 +12,8 @@ import (
 func (g *GatewayDB) LoadProviders() ([]models.ProviderConfig, error) {
 	rows, err := g.db.Query(`SELECT name, provider_type, base_url,
 		credential_encrypted, credential_hash, allowed_models,
-		is_default, priority, enabled, timeout_ms, max_retries, config, updated_at
+		is_default, priority, enabled, timeout_ms, max_retries, config,
+		model_mappings, request_overrides, updated_at
 		FROM providers ORDER BY priority, name`)
 	if err != nil {
 		return nil, fmt.Errorf("query providers: %w", err)
@@ -22,18 +23,20 @@ func (g *GatewayDB) LoadProviders() ([]models.ProviderConfig, error) {
 	var providers []models.ProviderConfig
 	for rows.Next() {
 		var (
-			p                models.ProviderConfig
-			provType         string
-			allowedJSON      string
-			configJSON       string
-			isDefault        int
-			enabled          int
-			updatedAt        string
+			p                   models.ProviderConfig
+			provType            string
+			allowedJSON         string
+			configJSON          string
+			modelMappingsJSON   string
+			requestOverridesJSON string
+			isDefault           int
+			enabled             int
+			updatedAt           string
 		)
 		if err := rows.Scan(&p.Name, &provType, &p.BaseURL,
 			&p.APIKey, &p.CredentialHash, &allowedJSON,
 			&isDefault, &p.Priority, &enabled, &p.TimeoutMs, &p.MaxRetries,
-			&configJSON, &updatedAt); err != nil {
+			&configJSON, &modelMappingsJSON, &requestOverridesJSON, &updatedAt); err != nil {
 			return nil, fmt.Errorf("scan provider: %w", err)
 		}
 		p.Type = models.ProviderType(provType)
@@ -44,6 +47,12 @@ func (g *GatewayDB) LoadProviders() ([]models.ProviderConfig, error) {
 		}
 		if configJSON != "" && configJSON != "{}" {
 			json.Unmarshal([]byte(configJSON), &p.Config)
+		}
+		if modelMappingsJSON != "" && modelMappingsJSON != "{}" {
+			json.Unmarshal([]byte(modelMappingsJSON), &p.ModelMappings)
+		}
+		if requestOverridesJSON != "" && requestOverridesJSON != "{}" {
+			json.Unmarshal([]byte(requestOverridesJSON), &p.RequestOverrides)
 		}
 		if t, err := time.Parse(time.RFC3339, updatedAt); err == nil {
 			p.UpdatedAt = t
@@ -63,6 +72,14 @@ func (g *GatewayDB) SaveProvider(cfg *models.ProviderConfig) error {
 	if cfg.Config == nil {
 		configJSON = []byte("{}")
 	}
+	mappingsJSON, _ := json.Marshal(cfg.ModelMappings)
+	if cfg.ModelMappings == nil {
+		mappingsJSON = []byte("{}")
+	}
+	overridesJSON, _ := json.Marshal(cfg.RequestOverrides)
+	if cfg.RequestOverrides == nil {
+		overridesJSON = []byte("{}")
+	}
 	isDefault := 0
 	if cfg.IsDefault {
 		isDefault = 1
@@ -75,28 +92,33 @@ func (g *GatewayDB) SaveProvider(cfg *models.ProviderConfig) error {
 
 	_, err := ExecDialect(g.db,
 		`INSERT INTO providers (name, provider_type, base_url, credential_encrypted, credential_hash,
-			allowed_models, is_default, priority, enabled, timeout_ms, max_retries, config, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			allowed_models, is_default, priority, enabled, timeout_ms, max_retries, config,
+			model_mappings, request_overrides, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 			provider_type=excluded.provider_type, base_url=excluded.base_url,
 			credential_encrypted=excluded.credential_encrypted, credential_hash=excluded.credential_hash,
 			allowed_models=excluded.allowed_models, is_default=excluded.is_default,
 			priority=excluded.priority, enabled=excluded.enabled,
 			timeout_ms=excluded.timeout_ms, max_retries=excluded.max_retries,
-			config=excluded.config, updated_at=excluded.updated_at`,
+			config=excluded.config, model_mappings=excluded.model_mappings,
+			request_overrides=excluded.request_overrides, updated_at=excluded.updated_at`,
 		`INSERT INTO providers (name, provider_type, base_url, credential_encrypted, credential_hash,
-			allowed_models, is_default, priority, enabled, timeout_ms, max_retries, config, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			allowed_models, is_default, priority, enabled, timeout_ms, max_retries, config,
+			model_mappings, request_overrides, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT(name) DO UPDATE SET
 			provider_type=EXCLUDED.provider_type, base_url=EXCLUDED.base_url,
 			credential_encrypted=EXCLUDED.credential_encrypted, credential_hash=EXCLUDED.credential_hash,
 			allowed_models=EXCLUDED.allowed_models, is_default=EXCLUDED.is_default,
 			priority=EXCLUDED.priority, enabled=EXCLUDED.enabled,
 			timeout_ms=EXCLUDED.timeout_ms, max_retries=EXCLUDED.max_retries,
-			config=EXCLUDED.config, updated_at=EXCLUDED.updated_at`,
+			config=EXCLUDED.config, model_mappings=EXCLUDED.model_mappings,
+			request_overrides=EXCLUDED.request_overrides, updated_at=EXCLUDED.updated_at`,
 		cfg.Name, string(cfg.Type), cfg.BaseURL, cfg.APIKey, cfg.CredentialHash,
 		string(allowedJSON), isDefault, cfg.Priority, enabled,
-		cfg.TimeoutMs, cfg.MaxRetries, string(configJSON), now,
+		cfg.TimeoutMs, cfg.MaxRetries, string(configJSON),
+		string(mappingsJSON), string(overridesJSON), now,
 	)
 	return err
 }
