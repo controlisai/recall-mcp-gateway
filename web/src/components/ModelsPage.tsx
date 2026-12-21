@@ -533,7 +533,7 @@ function ProviderDetail({ provider, onDelete, onUpdate, error, setError, circuit
 
 function ConfigRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-3 py-2">
+    <div className="flex items-center justify-between py-2">
       <span className="text-xs text-muted-foreground">{label}</span>
       <div className="flex items-center">{value}</div>
     </div>
@@ -586,15 +586,15 @@ function ProviderOperations({ provider, circuitState }: {
         <div>
           <SectionHeader title="Usage (24h)" description="Request volume, tokens, and cost." />
           <div className="divide-y divide-border/50">
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Calls</span>
               <span className="font-mono text-foreground">{totalCalls.toLocaleString()}</span>
             </div>
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Tokens</span>
               <span className="font-mono">{formatTokens(totalTokens)}</span>
             </div>
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Cost</span>
               <span className="font-mono" style={{ color: totalCost > 0 ? 'var(--amber)' : undefined }}>{formatCost(totalCost)}</span>
             </div>
@@ -607,7 +607,7 @@ function ProviderOperations({ provider, circuitState }: {
           return (
             <div>
               <SectionHeader title="Circuit Breaker" />
-              <div className="flex items-center justify-between px-3 py-2 text-xs border-t border-border/50">
+              <div className="flex items-center justify-between py-2 text-xs border-t border-border/50">
                 <div className="flex items-center gap-2">
                   <span className={cn(
                     "w-2 h-2 rounded-full",
@@ -630,15 +630,15 @@ function ProviderOperations({ provider, circuitState }: {
           <div>
             <SectionHeader title="Selection Metrics" />
             <div className="divide-y divide-border/50">
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Avg Cost/Token (input)</span>
                 <span className="font-mono">{(ps?.total_input_tokens ?? 0) > 0 ? `$${((ps?.total_cost_usd ?? 0) / (ps?.total_input_tokens ?? 1) * 1_000_000).toFixed(2)}/M` : '—'}</span>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Selection Count (24h)</span>
                 <span className="font-mono">{totalCalls.toLocaleString()}</span>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Avg Cost/Call</span>
                 <span className="font-mono">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
               </div>
@@ -655,7 +655,7 @@ function ProviderOperations({ provider, circuitState }: {
             <SectionHeader title="Top Agents" />
             <div className="divide-y divide-border/50">
               {topAgents.map(([agentId, stats]) => (
-                <div key={agentId} className="flex items-center justify-between px-3 py-2 text-xs">
+                <div key={agentId} className="flex items-center justify-between py-2 text-xs">
                   <span className="font-mono">{agentId}</span>
                   <div className="flex items-center gap-3 text-muted-foreground">
                     <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
@@ -673,7 +673,7 @@ function ProviderOperations({ provider, circuitState }: {
             <SectionHeader title="Top Models" />
             <div className="divide-y divide-border/50">
               {topModels.map(([model, stats]) => (
-                <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
+                <div key={model} className="flex items-center justify-between py-2 text-xs">
                   <span className="font-mono">{model}</span>
                   <div className="flex items-center gap-3 text-muted-foreground">
                     <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
@@ -1623,7 +1623,7 @@ function CredentialSection({ providerName }: { providerName: string }) {
       {creds.length > 0 && (
         <div className="divide-y divide-border/50 mb-3">
           {creds.map((c) => (
-            <div key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+            <div key={c.id} className="flex items-center gap-3 py-2 text-xs">
               <span className={cn("w-2 h-2 rounded-full shrink-0", c.enabled ? 'bg-green-500' : 'bg-muted-foreground/30')} />
               <span className="font-mono font-medium text-foreground truncate flex-1">{c.label || c.id}</span>
               <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">w:{c.weight}</Badge>
@@ -1707,7 +1707,7 @@ function ModelMappingsSection({ provider, onUpdate }: { provider: ProviderConfig
       {mappingEntries.length > 0 ? (
         <div className="divide-y divide-border/50">
           {mappingEntries.map(([canonical, deployment]) => (
-            <div key={canonical} className="flex items-center gap-2 px-3 py-2 text-xs">
+            <div key={canonical} className="flex items-center gap-2 py-2 text-xs">
               <span className="font-mono text-foreground">{canonical}</span>
               <span className="text-muted-foreground">&rarr;</span>
               <span className="font-mono text-muted-foreground">{deployment}</span>
@@ -1715,7 +1715,7 @@ function ModelMappingsSection({ provider, onUpdate }: { provider: ProviderConfig
           ))}
         </div>
       ) : (
-        <span className="text-xs text-muted-foreground px-3">No mappings — model names pass through unchanged.</span>
+        <span className="text-xs text-muted-foreground">No mappings — model names pass through unchanged.</span>
       )}
 
       <Sheet open={sheetOpen} onOpenChange={o => { if (!o) setSheetOpen(false) }}>
@@ -1808,14 +1808,14 @@ function RequestOverridesSection({ provider, onUpdate }: { provider: ProviderCon
       {overrideEntries.length > 0 ? (
         <div className="divide-y divide-border/50">
           {overrideEntries.map(([key, value]) => (
-            <div key={key} className="flex items-center justify-between px-3 py-2 text-xs">
+            <div key={key} className="flex items-center justify-between py-2 text-xs">
               <span className="font-mono text-foreground">{key}</span>
               <span className="font-mono text-muted-foreground">{String(value)}</span>
             </div>
           ))}
         </div>
       ) : (
-        <span className="text-xs text-muted-foreground px-3">No overrides — requests pass through unchanged.</span>
+        <span className="text-xs text-muted-foreground">No overrides — requests pass through unchanged.</span>
       )}
 
       <Sheet open={sheetOpen} onOpenChange={o => { if (!o) setSheetOpen(false) }}>

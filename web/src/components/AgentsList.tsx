@@ -556,7 +556,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
         <div>
           <SectionHeader title="Identity" description="Agent type, behavior mode, and product assignment." />
           <div className="divide-y divide-border/50">
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Archetype</span>
               {editing ? (
                 <div className="flex items-center gap-2">
@@ -591,7 +591,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 </div>
               )}
             </div>
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Product</span>
               <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
             </div>
@@ -679,7 +679,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           ) : agent.budget && (agent.budget.dailyUsd > 0 || agent.budget.weeklyUsd > 0 || agent.budget.monthlyUsd > 0) ? (
             <div className="divide-y divide-border/50 mt-3">
               {agent.budget.dailyUsd > 0 && (
-                <div className="px-3 py-2.5">
+                <div className="py-2.5">
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="text-muted-foreground">Daily</span>
                     <span className="font-mono">{formatSpend(budgetStatus?.daily_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.dailyUsd.toFixed(2)}</span></span>
@@ -694,7 +694,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 </div>
               )}
               {agent.budget.weeklyUsd > 0 && (
-                <div className="px-3 py-2.5">
+                <div className="py-2.5">
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="text-muted-foreground">Weekly</span>
                     <span className="font-mono">{formatSpend(budgetStatus?.weekly_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.weeklyUsd.toFixed(2)}</span></span>
@@ -709,7 +709,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                 </div>
               )}
               {agent.budget.monthlyUsd > 0 && (
-                <div className="px-3 py-2.5">
+                <div className="py-2.5">
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="text-muted-foreground">Monthly</span>
                     <span className="font-mono">{formatSpend(budgetStatus?.monthly_spend ?? 0)} <span className="text-muted-foreground">/ ${agent.budget.monthlyUsd.toFixed(2)}</span></span>
@@ -723,7 +723,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                   </div>
                 </div>
               )}
-              <div className="flex items-center gap-1.5 px-3 py-2 text-xs">
+              <div className="flex items-center gap-1.5 py-2 text-xs">
                 <span className="text-muted-foreground">On exceed:</span>
                 <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">
                   {agent.budget.action === 'block' ? 'Block 403' : 'Defer 429'}
@@ -766,7 +766,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             {agent.allowedModelAccess && agent.allowedModelAccess.length > 0 ? (
               <div className="divide-y divide-border/50">
                 {agent.allowedModelAccess.map((entry, i) => (
-                  <div key={i} className="flex items-center gap-3 px-3 py-2 text-xs">
+                  <div key={i} className="flex items-center gap-3 py-2 text-xs">
                     <span className="font-mono text-foreground">{entry.provider === '*' ? <span className="text-muted-foreground">Any provider</span> : entry.provider}</span>
                     <span className="text-muted-foreground">/</span>
                     <span className="font-mono text-foreground">{entry.model === '*' ? <span className="text-muted-foreground">Any model</span> : entry.model}</span>
@@ -779,7 +779,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <span className="text-xs text-muted-foreground">All models accessible</span>
             )}
             {agent.defaultModel && (
-              <div className="text-xs text-muted-foreground px-3">
+              <div className="text-xs text-muted-foreground">
                 Default: <span className="font-mono text-foreground">{agent.defaultModel}</span>
               </div>
             )}
@@ -1163,28 +1163,28 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
         <div>
           <SectionHeader title="Tool Calls (session)" description="MCP tool call decisions for this agent." />
           <div className="divide-y divide-border/50">
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Total</span>
               <span className="font-mono text-foreground">{callCount}</span>
             </div>
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Allowed</span>
               <span className="font-mono" style={{ color: 'var(--green)' }}>{toolStats.allowed}</span>
             </div>
             {toolStats.blocked > 0 && (
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Blocked</span>
                 <span className="font-mono" style={{ color: 'var(--red)' }}>{toolStats.blocked}</span>
               </div>
             )}
             {toolStats.rateLimited > 0 && (
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Rate limited</span>
                 <span className="font-mono" style={{ color: 'var(--amber)' }}>{toolStats.rateLimited}</span>
               </div>
             )}
             {toolStats.approvals > 0 && (
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Approvals</span>
                 <span className="font-mono" style={{ color: 'var(--purple)' }}>{toolStats.approvals}</span>
               </div>
@@ -1198,19 +1198,19 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
             <SectionHeader title="Signals (session)" />
             <div className="divide-y divide-border/50">
               {signalCounts.pii > 0 && (
-                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <div className="flex items-center justify-between py-2 text-xs">
                   <span className="text-muted-foreground">PII</span>
                   <span className="font-mono" style={{ color: 'var(--amber)' }}>{signalCounts.pii}</span>
                 </div>
               )}
               {signalCounts.credential > 0 && (
-                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <div className="flex items-center justify-between py-2 text-xs">
                   <span className="text-muted-foreground">Credentials</span>
                   <span className="font-mono" style={{ color: 'var(--red)' }}>{signalCounts.credential}</span>
                 </div>
               )}
               {signalCounts.destructive > 0 && (
-                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <div className="flex items-center justify-between py-2 text-xs">
                   <span className="text-muted-foreground">Destructive</span>
                   <span className="font-mono" style={{ color: 'var(--amber)' }}>{signalCounts.destructive}</span>
                 </div>
@@ -1228,15 +1228,15 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
           {hasModelUsage ? (
             <>
               <div className="divide-y divide-border/50">
-                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <div className="flex items-center justify-between py-2 text-xs">
                   <span className="text-muted-foreground">Calls</span>
                   <span className="font-mono text-foreground">{modelUsage.total_calls}</span>
                 </div>
-                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <div className="flex items-center justify-between py-2 text-xs">
                   <span className="text-muted-foreground">Tokens</span>
                   <span className="font-mono">{formatTokens(modelUsage.total_input_tokens)} in · {formatTokens(modelUsage.total_output_tokens)} out</span>
                 </div>
-                <div className="flex items-center justify-between px-3 py-2 text-xs">
+                <div className="flex items-center justify-between py-2 text-xs">
                   <span className="text-muted-foreground">Cost</span>
                   <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatSpend(modelUsage.total_cost_usd)}</span>
                 </div>
@@ -1250,7 +1250,7 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
                       .sort(([, a], [, b]) => b.cost_usd - a.cost_usd)
                       .slice(0, 5)
                       .map(([model, stats]) => (
-                        <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
+                        <div key={model} className="flex items-center justify-between py-2 text-xs">
                           <span className="font-mono text-foreground truncate mr-2">{model}</span>
                           <span className="text-muted-foreground font-mono shrink-0">
                             {stats.calls} {stats.calls === 1 ? 'call' : 'calls'} · {formatSpend(stats.cost_usd)}
@@ -1262,7 +1262,7 @@ function AgentOperations({ agent, entries, callCount, modelUsage }: {
               )}
             </>
           ) : (
-            <div className="text-xs text-muted-foreground px-3 py-2">
+            <div className="text-xs text-muted-foreground py-2">
               No model calls in last 24 hours
             </div>
           )}

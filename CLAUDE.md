@@ -435,6 +435,13 @@ Detail panels and content areas follow these layout rules:
 - No `rounded-lg border border-border` section wrappers in detail panels
 - Bordered cards only for interactive form areas (add-credential form) or floating elements
 
+**Section content alignment — flush-left:**
+- All section content aligns flush-left with the section title (no `px-3` or `px-4` indentation)
+- Rows use `py-2` (or `py-2.5` for taller rows like progress bars) for vertical spacing
+- The `divide-y divide-border/50` borders provide visual structure without horizontal padding
+- This applies to key-value rows, tag lists, progress bars, and all other section content
+- Exception: Sheet/Dialog internal content and page-level containers (`px-5`) keep their own padding
+
 **Section spacing:**
 - `space-y-7` (28px) between sections within a column
 - `gap-8` (32px) between columns in 2-column layouts
