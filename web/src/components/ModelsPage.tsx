@@ -517,6 +517,8 @@ function ProviderDetail({ provider, onDelete, onUpdate, error, setError, circuit
           <div className="space-y-7">
             <AllowedModelsSection provider={provider} onUpdate={onUpdate} />
             <CredentialSection providerName={provider.name} />
+            <ModelMappingsSection provider={provider} onUpdate={onUpdate} />
+            <RequestOverridesSection provider={provider} onUpdate={onUpdate} />
           </div>
         </div>
       )}
@@ -531,7 +533,7 @@ function ProviderDetail({ provider, onDelete, onUpdate, error, setError, circuit
 
 function ConfigRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-3 py-2">
+    <div className="flex items-center justify-between py-2">
       <span className="text-xs text-muted-foreground">{label}</span>
       <div className="flex items-center">{value}</div>
     </div>
@@ -584,15 +586,15 @@ function ProviderOperations({ provider, circuitState }: {
         <div>
           <SectionHeader title="Usage (24h)" description="Request volume, tokens, and cost." />
           <div className="divide-y divide-border/50">
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Calls</span>
               <span className="font-mono text-foreground">{totalCalls.toLocaleString()}</span>
             </div>
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Tokens</span>
               <span className="font-mono">{formatTokens(totalTokens)}</span>
             </div>
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
+            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Cost</span>
               <span className="font-mono" style={{ color: totalCost > 0 ? 'var(--amber)' : undefined }}>{formatCost(totalCost)}</span>
             </div>
@@ -605,7 +607,7 @@ function ProviderOperations({ provider, circuitState }: {
           return (
             <div>
               <SectionHeader title="Circuit Breaker" />
-              <div className="flex items-center justify-between px-3 py-2 text-xs border-t border-border/50">
+              <div className="flex items-center justify-between py-2 text-xs border-t border-border/50">
                 <div className="flex items-center gap-2">
                   <span className={cn(
                     "w-2 h-2 rounded-full",
@@ -628,15 +630,15 @@ function ProviderOperations({ provider, circuitState }: {
           <div>
             <SectionHeader title="Selection Metrics" />
             <div className="divide-y divide-border/50">
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Avg Cost/Token (input)</span>
                 <span className="font-mono">{(ps?.total_input_tokens ?? 0) > 0 ? `$${((ps?.total_cost_usd ?? 0) / (ps?.total_input_tokens ?? 1) * 1_000_000).toFixed(2)}/M` : '—'}</span>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Selection Count (24h)</span>
                 <span className="font-mono">{totalCalls.toLocaleString()}</span>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Avg Cost/Call</span>
                 <span className="font-mono">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
               </div>
@@ -653,7 +655,7 @@ function ProviderOperations({ provider, circuitState }: {
             <SectionHeader title="Top Agents" />
             <div className="divide-y divide-border/50">
               {topAgents.map(([agentId, stats]) => (
-                <div key={agentId} className="flex items-center justify-between px-3 py-2 text-xs">
+                <div key={agentId} className="flex items-center justify-between py-2 text-xs">
                   <span className="font-mono">{agentId}</span>
                   <div className="flex items-center gap-3 text-muted-foreground">
                     <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
@@ -671,7 +673,7 @@ function ProviderOperations({ provider, circuitState }: {
             <SectionHeader title="Top Models" />
             <div className="divide-y divide-border/50">
               {topModels.map(([model, stats]) => (
-                <div key={model} className="flex items-center justify-between px-3 py-2 text-xs">
+                <div key={model} className="flex items-center justify-between py-2 text-xs">
                   <span className="font-mono">{model}</span>
                   <div className="flex items-center gap-3 text-muted-foreground">
                     <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
@@ -1492,6 +1494,22 @@ function RoutingTab() {
               <SelectItem value="latency">Latency</SelectItem>
             </SelectContent>
           </Select>
+
+          <span className="text-muted-foreground">Inference Fallback</span>
+          <div className="flex items-center gap-3">
+            <Switch
+              checked={globalConfig.inference_fallback !== 'false'}
+              onCheckedChange={v => {
+                const val = v ? 'true' : 'false'
+                setGlobalConfig(c => ({ ...c, inference_fallback: val }))
+                handleGlobalSave('inference_fallback', val)
+              }}
+              disabled={globalSaving}
+            />
+            <span className="text-[10px] text-muted-foreground leading-tight max-w-xs">
+              When enabled, infers provider from model name prefix (gpt-* &rarr; OpenAI). Disable for strict routing.
+            </span>
+          </div>
         </div>
 
         {/* Bulk assign — action, not a setting */}
@@ -1605,7 +1623,7 @@ function CredentialSection({ providerName }: { providerName: string }) {
       {creds.length > 0 && (
         <div className="divide-y divide-border/50 mb-3">
           {creds.map((c) => (
-            <div key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+            <div key={c.id} className="flex items-center gap-3 py-2 text-xs">
               <span className={cn("w-2 h-2 rounded-full shrink-0", c.enabled ? 'bg-green-500' : 'bg-muted-foreground/30')} />
               <span className="font-mono font-medium text-foreground truncate flex-1">{c.label || c.id}</span>
               <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">w:{c.weight}</Badge>
@@ -1640,6 +1658,208 @@ function CredentialSection({ providerName }: { providerName: string }) {
           {adding ? '...' : 'Add'}
         </Button>
       </div>
+    </div>
+  )
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Deployment Mappings Section (Provider Config tab)
+   ═══════════════════════════════════════════════════════════════ */
+
+function ModelMappingsSection({ provider, onUpdate }: { provider: ProviderConfig; onUpdate: () => Promise<void> }) {
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [entries, setEntries] = useState<{ canonical: string; deployment: string }[]>([])
+  const [saving, setSaving] = useState(false)
+
+  const openSheet = () => {
+    const mappings = provider.model_mappings || {}
+    setEntries(Object.entries(mappings).map(([canonical, deployment]) => ({ canonical, deployment })))
+    setSheetOpen(true)
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      const obj: Record<string, string> = {}
+      for (const e of entries) {
+        if (e.canonical.trim() && e.deployment.trim()) obj[e.canonical.trim()] = e.deployment.trim()
+      }
+      await updateProvider(provider.name, { model_mappings: obj })
+      await onUpdate()
+      setSheetOpen(false)
+    } catch { /* ignore */ }
+    setSaving(false)
+  }
+
+  const mappings = provider.model_mappings || {}
+  const mappingEntries = Object.entries(mappings)
+
+  return (
+    <div>
+      <SectionHeader title="Deployment Mappings" description="Map model names to provider-specific deployment identifiers.">
+        <button onClick={openSheet}
+          className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit deployment mappings">
+          <Pencil size={12} />
+        </button>
+      </SectionHeader>
+
+      {mappingEntries.length > 0 ? (
+        <div className="divide-y divide-border/50">
+          {mappingEntries.map(([canonical, deployment]) => (
+            <div key={canonical} className="flex items-center gap-2 py-2 text-xs">
+              <span className="font-mono text-foreground">{canonical}</span>
+              <span className="text-muted-foreground">&rarr;</span>
+              <span className="font-mono text-muted-foreground">{deployment}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <span className="text-xs text-muted-foreground">No mappings — model names pass through unchanged.</span>
+      )}
+
+      <Sheet open={sheetOpen} onOpenChange={o => { if (!o) setSheetOpen(false) }}>
+        <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
+          <SheetHeader>
+            <SheetTitle>Edit Deployment Mappings</SheetTitle>
+            <SheetDescription>Map canonical model names to provider-specific deployment names.</SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 overflow-y-auto space-y-3 py-4">
+            {entries.map((e, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Input value={e.canonical} placeholder="Canonical name" className="h-8 text-xs font-mono flex-1"
+                  onChange={ev => { const next = [...entries]; next[i] = { ...next[i], canonical: ev.target.value }; setEntries(next) }} />
+                <span className="text-muted-foreground text-xs">&rarr;</span>
+                <Input value={e.deployment} placeholder="Deployment name" className="h-8 text-xs font-mono flex-1"
+                  onChange={ev => { const next = [...entries]; next[i] = { ...next[i], deployment: ev.target.value }; setEntries(next) }} />
+                <button onClick={() => setEntries(entries.filter((_, j) => j !== i))}
+                  className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 text-sm">&times;</button>
+              </div>
+            ))}
+            <Button variant="outline" size="sm" className="w-full" onClick={() => setEntries([...entries, { canonical: '', deployment: '' }])}>
+              <Plus size={12} className="mr-1" /> Add Mapping
+            </Button>
+          </div>
+          <div className="flex items-center gap-2 pt-4 border-t border-border">
+            <Button className="flex-1" disabled={saving} onClick={handleSave}>
+              {saving ? 'Saving...' : `Save (${entries.filter(e => e.canonical.trim() && e.deployment.trim()).length} mappings)`}
+            </Button>
+            <Button variant="outline" onClick={() => setSheetOpen(false)}>Cancel</Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </div>
+  )
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Request Overrides Section (Provider Config tab)
+   ═══════════════════════════════════════════════════════════════ */
+
+const OVERRIDE_PRESETS = ['service_tier', 'reasoning_effort', 'temperature', 'max_tokens']
+
+function RequestOverridesSection({ provider, onUpdate }: { provider: ProviderConfig; onUpdate: () => Promise<void> }) {
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [entries, setEntries] = useState<{ key: string; value: string }[]>([])
+  const [saving, setSaving] = useState(false)
+
+  const openSheet = () => {
+    const overrides = provider.request_overrides || {}
+    setEntries(Object.entries(overrides).map(([key, value]) => ({ key, value: String(value) })))
+    setSheetOpen(true)
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      const obj: Record<string, unknown> = {}
+      for (const e of entries) {
+        if (e.key.trim()) {
+          // Try to parse as number or boolean
+          const v = e.value.trim()
+          if (v === 'true') obj[e.key.trim()] = true
+          else if (v === 'false') obj[e.key.trim()] = false
+          else if (/^-?\d+(\.\d+)?$/.test(v)) obj[e.key.trim()] = parseFloat(v)
+          else obj[e.key.trim()] = v
+        }
+      }
+      await updateProvider(provider.name, { request_overrides: obj })
+      await onUpdate()
+      setSheetOpen(false)
+    } catch { /* ignore */ }
+    setSaving(false)
+  }
+
+  const overrides = provider.request_overrides || {}
+  const overrideEntries = Object.entries(overrides)
+  const usedKeys = new Set(entries.map(e => e.key.trim()))
+  const availablePresets = OVERRIDE_PRESETS.filter(p => !usedKeys.has(p))
+
+  return (
+    <div>
+      <SectionHeader title="Request Overrides" description="Key-value pairs injected into outbound requests. Provider values override client values.">
+        <button onClick={openSheet}
+          className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-0" title="Edit request overrides">
+          <Pencil size={12} />
+        </button>
+      </SectionHeader>
+
+      {overrideEntries.length > 0 ? (
+        <div className="divide-y divide-border/50">
+          {overrideEntries.map(([key, value]) => (
+            <div key={key} className="flex items-center justify-between py-2 text-xs">
+              <span className="font-mono text-foreground">{key}</span>
+              <span className="font-mono text-muted-foreground">{String(value)}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <span className="text-xs text-muted-foreground">No overrides — requests pass through unchanged.</span>
+      )}
+
+      <Sheet open={sheetOpen} onOpenChange={o => { if (!o) setSheetOpen(false) }}>
+        <SheetContent side="right" className="w-[380px] sm:w-[420px] flex flex-col">
+          <SheetHeader>
+            <SheetTitle>Edit Request Overrides</SheetTitle>
+            <SheetDescription>Key-value pairs injected into every outbound request to this provider.</SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 overflow-y-auto space-y-3 py-4">
+            {entries.map((e, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Input value={e.key} placeholder="Key" className="h-8 text-xs font-mono w-[40%]"
+                  onChange={ev => { const next = [...entries]; next[i] = { ...next[i], key: ev.target.value }; setEntries(next) }} />
+                <Input value={e.value} placeholder="Value" className="h-8 text-xs font-mono flex-1"
+                  onChange={ev => { const next = [...entries]; next[i] = { ...next[i], value: ev.target.value }; setEntries(next) }} />
+                <button onClick={() => setEntries(entries.filter((_, j) => j !== i))}
+                  className="text-muted-foreground hover:text-destructive cursor-pointer bg-transparent border-0 p-0 text-sm">&times;</button>
+              </div>
+            ))}
+
+            {/* Preset chips */}
+            {availablePresets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {availablePresets.map(preset => (
+                  <button key={preset} onClick={() => setEntries([...entries, { key: preset, value: '' }])}
+                    className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-muted/50 border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer">
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <Button variant="outline" size="sm" className="w-full" onClick={() => setEntries([...entries, { key: '', value: '' }])}>
+              <Plus size={12} className="mr-1" /> Add Override
+            </Button>
+          </div>
+          <div className="flex items-center gap-2 pt-4 border-t border-border">
+            <Button className="flex-1" disabled={saving} onClick={handleSave}>
+              {saving ? 'Saving...' : `Save (${entries.filter(e => e.key.trim()).length} overrides)`}
+            </Button>
+            <Button variant="outline" onClick={() => setSheetOpen(false)}>Cancel</Button>
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }

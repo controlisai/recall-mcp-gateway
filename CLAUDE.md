@@ -303,11 +303,11 @@ Dynamic server lifecycle management via dashboard and API:
 | `server_health` | Server latency baselines |
 | `oauth_tokens` | Built-in OAuth client registrations |
 | `schema_version` | Migration tracking |
-| `providers` | LLM provider configs (name, type, encrypted API key, allowed models) |
+| `providers` | LLM provider configs (name, type, encrypted API key, allowed models, model_mappings, request_overrides) |
 | `model_pricing` | Per-model token pricing (input/output/cached per 1M, builtin or custom) |
-| `model_usage` | Per-call LLM usage records (tokens, cost, latency, status) |
+| `model_usage` | Per-call LLM usage records (tokens, cost, latency, status, outbound_model) |
 | `model_aliases` | Virtual model names → provider + model resolution |
-| `model_config` | Key-value global model proxy settings (default_model, selection_strategy) |
+| `model_config` | Key-value global model proxy settings (default_model, selection_strategy, inference_fallback) |
 | `provider_credentials` | Multiple API keys per provider (weighted rotation, rate-limit tracking) |
 
 ### Multi-Pod Sync (PostgreSQL + LISTEN/NOTIFY)
@@ -435,6 +435,13 @@ Detail panels and content areas follow these layout rules:
 - No `rounded-lg border border-border` section wrappers in detail panels
 - Bordered cards only for interactive form areas (add-credential form) or floating elements
 
+**Section content alignment — flush-left:**
+- All section content aligns flush-left with the section title (no `px-3` or `px-4` indentation)
+- Rows use `py-2` (or `py-2.5` for taller rows like progress bars) for vertical spacing
+- The `divide-y divide-border/50` borders provide visual structure without horizontal padding
+- This applies to key-value rows, tag lists, progress bars, and all other section content
+- Exception: Sheet/Dialog internal content and page-level containers (`px-5`) keep their own padding
+
 **Section spacing:**
 - `space-y-7` (28px) between sections within a column
 - `gap-8` (32px) between columns in 2-column layouts
@@ -508,7 +515,21 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions`. Agents hit the gatew
 
 **Provider adapters:** OpenAI (passthrough), Anthropic (OpenAI→Messages API translation), Ollama (OpenAI-compat). Each implements `Adapter` interface with `Complete()` and `StreamComplete()`.
 
-**Resolution flow:** model name → check aliases → infer provider type from name → find best provider (priority + is_default + allowed_models) → call adapter.
+**Resolution flow (4-step):**
+1. Alias exact match → alias chain (primary + fallbacks)
+2. Explicit prefix `provider/model` → single provider
+3. Strategy-based: scan ALL providers with explicit `AllowedModels` (cross-type, sorted by `SelectionStrategy`)
+4. Inference fallback (togglable): `InferProviderType` from name prefix for providers with empty `AllowedModels`
+
+Agent access filter (`AgentAccessFilter`) applied at every step — removes candidates the agent can't use.
+
+**Model mappings:** `ProviderConfig.ModelMappings map[string]string` rewrites canonical model names to provider-specific deployment names at the last mile (Azure deployment names, vLLM paths). `MapModel()` method. Canonical name preserved for audit/cost/rules.
+
+**Request overrides:** `ProviderConfig.RequestOverrides map[string]any` injected into outbound request body via custom `MarshalJSON` on `ChatCompletionRequest.Extra`. Provider values win over client values. Covers service_tier, reasoning_effort, temperature caps.
+
+**Agent model access:** `AgentConfig.AllowedModelAccess []ModelAccessEntry{Provider, Model}` — (provider, model) pairs with glob support. `nil`=unrestricted (routing decides), `[]`=locked out, entries=explicit. Replaces old `AllowedModels`+`ModelAccessRestricted`.
+
+**Inference fallback toggle:** `model_config.inference_fallback` (default `"true"`). When OFF, only providers with explicit `AllowedModels` are considered. Applied at startup from DB and runtime via `PUT /admin/v1/models/config`.
 
 **Model governance rules:** Same rules engine, `rule_type: "model"`. Rule matching: tool→model (glob), server→provider, agent. Actions: allow, block, rate_limit. Evaluated before provider call.
 

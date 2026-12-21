@@ -341,5 +341,12 @@ func (g *GatewayDB) createSchema() error {
 		updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 	)`)
 
+	// Add model_mappings and request_overrides columns to providers table (routing enhancements migration).
+	g.addColumnIfMissing("providers", "model_mappings", "TEXT DEFAULT '{}'")
+	g.addColumnIfMissing("providers", "request_overrides", "TEXT DEFAULT '{}'")
+
+	// Add outbound_model column to model_usage table (deployment name audit trail).
+	g.addColumnIfMissing("model_usage", "outbound_model", "TEXT DEFAULT ''")
+
 	return nil
 }

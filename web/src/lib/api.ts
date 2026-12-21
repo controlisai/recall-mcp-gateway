@@ -45,6 +45,11 @@ export function fetchAuthStatus() {
   return apiFetch<{ authEnabled: boolean }>('/dashboard/auth-status')
 }
 
+export interface ModelAccessEntry {
+  provider: string  // provider name, "*" (any), or glob
+  model: string     // model name, "*" (any), or glob
+}
+
 export interface AgentConfig {
   id: string
   archetype?: string
@@ -59,8 +64,7 @@ export interface AgentConfig {
   orgId?: string
   authRiskAccepted?: boolean
   authMethod?: string // "token", "jwt", "" (unset)
-  allowedModels?: string[]
-  modelAccessRestricted?: boolean
+  allowedModelAccess?: ModelAccessEntry[] | null // null=unrestricted, []=locked, entries=explicit
   defaultModel?: string
   budget?: {
     dailyUsd: number
@@ -167,6 +171,8 @@ export interface ProviderConfig {
   timeout_ms: number
   max_retries: number
   config?: Record<string, unknown>
+  model_mappings?: Record<string, string>    // canonical → deployment name
+  request_overrides?: Record<string, unknown> // injected into outbound request body
   updated_at?: string
 }
 
@@ -666,7 +672,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModels?: string[]; modelAccessRestricted?: boolean; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

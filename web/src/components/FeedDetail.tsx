@@ -39,36 +39,47 @@ function navigateToRule(tool: string, server: string, action: string, agent: str
 }
 
 export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensitive?: boolean }) {
+  const isModel = entry.callType === 'model'
+  const args = entry.arguments as Record<string, number | string | boolean | null | undefined> | undefined
+  const hasTokens = isModel && args && (args.input_tokens != null || args.output_tokens != null)
+  const outboundModel = isModel && args?.outbound_model ? String(args.outbound_model) : ''
+
   return (
     <div
       onClick={e => e.stopPropagation()}
       className="mt-1.5 p-3 rounded-md border border-border"
     >
       {/* Token Usage — model calls only */}
-      {entry.callType === 'model' && entry.arguments && (
-        (entry.arguments.input_tokens != null || entry.arguments.output_tokens != null) && (
-          <Section label="Usage">
-            <div className="flex items-center gap-4 text-xs font-mono">
-              {entry.arguments.input_tokens != null && (
-                <span><span className="text-muted-foreground">Input:</span> {Number(entry.arguments.input_tokens).toLocaleString()} tokens</span>
-              )}
-              {entry.arguments.output_tokens != null && (
-                <span><span className="text-muted-foreground">Output:</span> {Number(entry.arguments.output_tokens).toLocaleString()} tokens</span>
-              )}
-              {entry.arguments.cached_tokens != null && Number(entry.arguments.cached_tokens) > 0 && (
-                <span><span className="text-muted-foreground">Cached:</span> {Number(entry.arguments.cached_tokens).toLocaleString()} tokens</span>
-              )}
-              {entry.costPerCall != null && entry.costPerCall > 0 && (
-                <span><span className="text-muted-foreground">Cost:</span> ${entry.costPerCall.toFixed(6)}</span>
-              )}
-            </div>
-          </Section>
-        )
+      {hasTokens && args && (
+        <Section label="Usage">
+          <div className="flex items-center gap-4 text-xs font-mono">
+            {args.input_tokens != null && (
+              <span><span className="text-muted-foreground">Input:</span> {Number(args.input_tokens).toLocaleString()} tokens</span>
+            )}
+            {args.output_tokens != null && (
+              <span><span className="text-muted-foreground">Output:</span> {Number(args.output_tokens).toLocaleString()} tokens</span>
+            )}
+            {args.cached_tokens != null && Number(args.cached_tokens) > 0 && (
+              <span><span className="text-muted-foreground">Cached:</span> {Number(args.cached_tokens).toLocaleString()} tokens</span>
+            )}
+            {entry.costPerCall != null && entry.costPerCall > 0 && (
+              <span><span className="text-muted-foreground">Cost:</span> ${entry.costPerCall.toFixed(6)}</span>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {/* Deployment name — model calls only, when outbound differs from canonical */}
+      {outboundModel && (
+        <div className="mb-2 text-xs">
+          <span className="text-muted-foreground">Deployment: </span>
+          <span className="font-mono text-muted-foreground/70">{outboundModel}</span>
+        </div>
       )}
 
       {/* Arguments — skip token fields for model calls (shown above) */}
       {entry.arguments && Object.keys(entry.arguments).length > 0 && (() => {
-        const tokenKeys = new Set(['input_tokens', 'output_tokens', 'cached_tokens'])
+        const tokenKeys = new Set(['input_tokens', 'output_tokens', 'cached_tokens', 'outbound_model'])
         const filteredArgs = entry.callType === 'model'
           ? Object.fromEntries(Object.entries(entry.arguments).filter(([k]) => !tokenKeys.has(k)))
           : entry.arguments

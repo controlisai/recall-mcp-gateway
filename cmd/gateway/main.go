@@ -1013,6 +1013,11 @@ func main() {
 			modelRegistry.SetSelectionStrategy(models.SelectionStrategy(strategy))
 		}
 
+		// Inference fallback toggle from model config (default: ON)
+		if fallback, _ := gwDB.GetModelConfig("inference_fallback"); fallback == "false" {
+			modelRegistry.SetInferenceFallback(false)
+		}
+
 		// PII/credential scanner for prompts
 		contentDetector := detect.NewContentDetector()
 		promptScanner := models.ScannerFunc(func(text string) []models.SignalEntry {
@@ -1071,6 +1076,9 @@ func main() {
 					"input_tokens":  event.InputTokens,
 					"output_tokens": event.OutputTokens,
 					"cached_tokens": event.CachedTokens,
+				}
+				if event.OutboundModel != "" {
+					args["outbound_model"] = event.OutboundModel
 				}
 				entry := audit.Entry{
 					Timestamp:      event.Timestamp,

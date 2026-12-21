@@ -92,8 +92,17 @@ func ModelsListHandler(deps ModelsListDeps) http.Handler {
 
 		data := make([]openAIModel, 0, len(allModels))
 		for _, m := range allModels {
-			if agent != nil && !agent.HasModelAccess(m.ID) {
-				continue
+			// Filter by agent's (provider, model) access. OwnedBy is provider name for
+			// provider models, or "aliases" for alias entries. Use "*" for aliases since
+			// they resolve to a specific provider at call time.
+			if agent != nil {
+				providerForAccess := m.OwnedBy
+				if providerForAccess == "aliases" {
+					providerForAccess = "*"
+				}
+				if !agent.HasModelAccess(providerForAccess, m.ID) {
+					continue
+				}
 			}
 			data = append(data, openAIModel{
 				ID:      m.ID,

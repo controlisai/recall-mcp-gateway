@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 )
@@ -36,6 +37,9 @@ func newTestRegistry(providers ...ProviderConfig) *Registry {
 		return &mockAdapter{name: cfg.Name}
 	})
 	r.RegisterFactory(ProviderOllama, func(cfg ProviderConfig, _ *http.Client) Adapter {
+		return &mockAdapter{name: cfg.Name}
+	})
+	r.RegisterFactory(ProviderAzure, func(cfg ProviderConfig, _ *http.Client) Adapter {
 		return &mockAdapter{name: cfg.Name}
 	})
 	r.LoadProviders(providers)
@@ -486,5 +490,288 @@ func TestResolveChain_LegacyFallbackBackwardCompat(t *testing.T) {
 	}
 	if chain[1].Provider.Name != "legacy-fb" {
 		t.Errorf("chain[1] = %s, want legacy-fb", chain[1].Provider.Name)
+	}
+}
+
+// --- Feature 1: AllowedModels-first resolution (cross-type) ---
+
+func TestResolveChain_CrossTypeByAllowedModels(t *testing.T) {
+	// gpt-4o on both OpenAI and Azure providers — both should be in the chain
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai-primary", Type: ProviderOpenAI, Enabled: true, Priority: 1, AllowedModels: []string{"gpt-4o"}},
+		ProviderConfig{Name: "azure-eastus", Type: ProviderAzure, Enabled: true, Priority: 5, AllowedModels: []string{"gpt-4o"}},
+	)
+
+	chain := r.ResolveChain("gpt-4o")
+	if len(chain) != 2 {
+		t.Fatalf("chain length = %d, want 2", len(chain))
+	}
+	if chain[0].Provider.Name != "openai-primary" {
+		t.Errorf("chain[0] = %s, want openai-primary", chain[0].Provider.Name)
+	}
+	if chain[1].Provider.Name != "azure-eastus" {
+		t.Errorf("chain[1] = %s, want azure-eastus", chain[1].Provider.Name)
+	}
+}
+
+func TestResolveChain_AllowedModelsBeforeInference(t *testing.T) {
+	// Provider with explicit AllowedModels should be found even if type doesn't match inference
+	r := newTestRegistry(
+		ProviderConfig{Name: "azure-deploy", Type: ProviderAzure, Enabled: true, Priority: 1, AllowedModels: []string{"gpt-4o"}},
+	)
+
+	chain := r.ResolveChain("gpt-4o")
+	if len(chain) != 1 {
+		t.Fatalf("chain length = %d, want 1", len(chain))
+	}
+	if chain[0].Provider.Name != "azure-deploy" {
+		t.Errorf("chain[0] = %s, want azure-deploy", chain[0].Provider.Name)
+	}
+}
+
+func TestResolveChain_EmptyAllowedModelsUsesInference(t *testing.T) {
+	// Provider with empty AllowedModels should only be found via type inference
+	r := newTestRegistry(
+		ProviderConfig{Name: "ollama-local", Type: ProviderOllama, Enabled: true, Priority: 1},
+	)
+
+	chain := r.ResolveChain("llama-3.1-70b")
+	if len(chain) != 1 {
+		t.Fatalf("chain length = %d, want 1 (via inference)", len(chain))
+	}
+	if chain[0].Provider.Name != "ollama-local" {
+		t.Errorf("chain[0] = %s, want ollama-local", chain[0].Provider.Name)
+	}
+}
+
+func TestResolveChain_EmptyAllowedModelsNotMatchedByAllowedModelsScan(t *testing.T) {
+	// Ollama with empty AllowedModels should NOT appear for gpt-4o (wrong type)
+	r := newTestRegistry(
+		ProviderConfig{Name: "ollama-local", Type: ProviderOllama, Enabled: true, Priority: 1},
+		ProviderConfig{Name: "openai-prod", Type: ProviderOpenAI, Enabled: true, Priority: 5, AllowedModels: []string{"gpt-4o"}},
+	)
+
+	chain := r.ResolveChain("gpt-4o")
+	if len(chain) != 1 {
+		t.Fatalf("chain length = %d, want 1", len(chain))
+	}
+	if chain[0].Provider.Name != "openai-prod" {
+		t.Errorf("chain[0] = %s, want openai-prod", chain[0].Provider.Name)
+	}
+}
+
+func TestResolveChain_InferenceFallbackDisabled(t *testing.T) {
+	// When inference fallback is OFF, providers with empty AllowedModels are unreachable
+	r := newTestRegistry(
+		ProviderConfig{Name: "ollama-local", Type: ProviderOllama, Enabled: true, Priority: 1},
+	)
+	r.SetInferenceFallback(false)
+
+	chain := r.ResolveChain("llama-3.1-70b")
+	if len(chain) != 0 {
+		t.Fatalf("chain length = %d, want 0 (inference disabled)", len(chain))
+	}
+}
+
+func TestResolveChain_AllowedModelsCaseInsensitive(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai", Type: ProviderOpenAI, Enabled: true, Priority: 1, AllowedModels: []string{"GPT-4o"}},
+	)
+
+	chain := r.ResolveChain("gpt-4o")
+	if len(chain) != 1 {
+		t.Fatalf("chain length = %d, want 1", len(chain))
+	}
+}
+
+// --- Feature 2: Agent access filter in resolution ---
+
+func TestResolveChain_AgentFilterRemovesProviders(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai-primary", Type: ProviderOpenAI, Enabled: true, Priority: 1, AllowedModels: []string{"gpt-4o"}},
+		ProviderConfig{Name: "azure-eastus", Type: ProviderAzure, Enabled: true, Priority: 5, AllowedModels: []string{"gpt-4o"}},
+		ProviderConfig{Name: "azure-westeu", Type: ProviderAzure, Enabled: true, Priority: 10, AllowedModels: []string{"gpt-4o"}},
+	)
+
+	// Agent can only use azure providers
+	filter := AgentAccessFilter(func(provider, model string) bool {
+		return provider == "azure-eastus" || provider == "azure-westeu"
+	})
+
+	chain := r.ResolveChain("gpt-4o", filter)
+	if len(chain) != 2 {
+		t.Fatalf("chain length = %d, want 2", len(chain))
+	}
+	if chain[0].Provider.Name != "azure-eastus" {
+		t.Errorf("chain[0] = %s, want azure-eastus", chain[0].Provider.Name)
+	}
+	if chain[1].Provider.Name != "azure-westeu" {
+		t.Errorf("chain[1] = %s, want azure-westeu", chain[1].Provider.Name)
+	}
+}
+
+func TestResolveChain_AgentFilterBlocksAll(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai", Type: ProviderOpenAI, Enabled: true, Priority: 1, AllowedModels: []string{"gpt-4o"}},
+	)
+
+	// Agent locked out
+	filter := AgentAccessFilter(func(provider, model string) bool {
+		return false
+	})
+
+	chain := r.ResolveChain("gpt-4o", filter)
+	if len(chain) != 0 {
+		t.Fatalf("chain length = %d, want 0 (agent blocked)", len(chain))
+	}
+}
+
+func TestResolveChain_AgentFilterOnAlias(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "openai", Type: ProviderOpenAI, Enabled: true},
+		ProviderConfig{Name: "azure", Type: ProviderAzure, Enabled: true},
+	)
+	r.LoadAliases([]ModelAlias{
+		{
+			Alias: "fast", Provider: "openai", Model: "gpt-4o-mini",
+			Fallbacks: []FallbackEntry{{Provider: "azure", Model: "gpt-4o-mini"}},
+			Enabled:   true,
+		},
+	})
+
+	// Agent can only use azure
+	filter := AgentAccessFilter(func(provider, model string) bool {
+		return provider == "azure"
+	})
+
+	chain := r.ResolveChain("fast", filter)
+	if len(chain) != 1 {
+		t.Fatalf("chain length = %d, want 1 (openai filtered out)", len(chain))
+	}
+	if chain[0].Provider.Name != "azure" {
+		t.Errorf("chain[0] = %s, want azure", chain[0].Provider.Name)
+	}
+}
+
+func TestResolveChain_AgentFilterOnInference(t *testing.T) {
+	r := newTestRegistry(
+		ProviderConfig{Name: "ollama-a", Type: ProviderOllama, Enabled: true, Priority: 1},
+		ProviderConfig{Name: "ollama-b", Type: ProviderOllama, Enabled: true, Priority: 5},
+	)
+
+	// Agent can only use ollama-b
+	filter := AgentAccessFilter(func(provider, model string) bool {
+		return provider == "ollama-b"
+	})
+
+	chain := r.ResolveChain("llama-3.1", filter)
+	if len(chain) != 1 {
+		t.Fatalf("chain length = %d, want 1", len(chain))
+	}
+	if chain[0].Provider.Name != "ollama-b" {
+		t.Errorf("chain[0] = %s, want ollama-b", chain[0].Provider.Name)
+	}
+}
+
+// --- Feature 3: Model Mappings ---
+
+func TestMapModel(t *testing.T) {
+	p := ProviderConfig{
+		Name: "azure-eastus",
+		ModelMappings: map[string]string{
+			"gpt-4o":      "my-gpt4o-eastus",
+			"gpt-4o-mini": "my-mini-eastus",
+		},
+	}
+
+	if got := p.MapModel("gpt-4o"); got != "my-gpt4o-eastus" {
+		t.Errorf("MapModel(gpt-4o) = %q, want my-gpt4o-eastus", got)
+	}
+	if got := p.MapModel("gpt-4o-mini"); got != "my-mini-eastus" {
+		t.Errorf("MapModel(gpt-4o-mini) = %q, want my-mini-eastus", got)
+	}
+	// No mapping — passthrough
+	if got := p.MapModel("claude-3"); got != "claude-3" {
+		t.Errorf("MapModel(claude-3) = %q, want claude-3 (passthrough)", got)
+	}
+	// Nil mappings — passthrough
+	p2 := ProviderConfig{Name: "openai"}
+	if got := p2.MapModel("gpt-4o"); got != "gpt-4o" {
+		t.Errorf("MapModel on nil mappings = %q, want gpt-4o", got)
+	}
+}
+
+// --- Feature 4: Request Overrides via MarshalJSON ---
+
+func TestRequestOverrides_MarshalJSON(t *testing.T) {
+	req := ChatCompletionRequest{
+		Model:    "gpt-4o",
+		Messages: []ChatMessage{{Role: "user", Content: []byte(`"hello"`)}},
+		Extra: map[string]any{
+			"service_tier":     "flex",
+			"reasoning_effort": "low",
+		},
+	}
+
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var m map[string]json.RawMessage
+	json.Unmarshal(data, &m)
+
+	if string(m["service_tier"]) != `"flex"` {
+		t.Errorf("service_tier = %s, want \"flex\"", string(m["service_tier"]))
+	}
+	if string(m["reasoning_effort"]) != `"low"` {
+		t.Errorf("reasoning_effort = %s, want \"low\"", string(m["reasoning_effort"]))
+	}
+	if string(m["model"]) != `"gpt-4o"` {
+		t.Errorf("model = %s, want \"gpt-4o\"", string(m["model"]))
+	}
+}
+
+func TestRequestOverrides_MarshalJSON_NoExtra(t *testing.T) {
+	req := ChatCompletionRequest{
+		Model:    "gpt-4o",
+		Messages: []ChatMessage{{Role: "user", Content: []byte(`"hello"`)}},
+	}
+
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var m map[string]json.RawMessage
+	json.Unmarshal(data, &m)
+
+	if _, ok := m["service_tier"]; ok {
+		t.Error("service_tier should not be present when Extra is nil")
+	}
+}
+
+func TestRequestOverrides_OverridesClientValues(t *testing.T) {
+	temp := 0.9
+	req := ChatCompletionRequest{
+		Model:       "gpt-4o",
+		Messages:    []ChatMessage{{Role: "user", Content: []byte(`"hello"`)}},
+		Temperature: &temp,
+		Extra: map[string]any{
+			"temperature": 0.0, // provider override wins
+		},
+	}
+
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var m map[string]json.RawMessage
+	json.Unmarshal(data, &m)
+
+	// Extra temperature (0.0) should override struct field (0.9)
+	if string(m["temperature"]) != `0` {
+		t.Errorf("temperature = %s, want 0 (provider override)", string(m["temperature"]))
 	}
 }

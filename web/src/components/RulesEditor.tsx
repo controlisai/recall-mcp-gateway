@@ -13,10 +13,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   fetchRulesConfig,
   fetchAgentConfigs,
+  fetchModels,
+  fetchProviders,
   createRule,
   deleteRule,
   type RuleEntry,
   type AgentConfig,
+  type ModelEntry,
+  type ProviderConfig,
 } from '@/lib/api'
 
 
@@ -71,6 +75,8 @@ export function RulesEditor() {
   const [ruleTab, setRuleTab] = useState<RuleTab>('mcp')
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [agents, setAgents] = useState<AgentConfig[]>([])
+  const [availableModels, setAvailableModels] = useState<ModelEntry[]>([])
+  const [providerList, setProviderList] = useState<ProviderConfig[]>([])
   const [showForm, setShowForm] = useState(false)
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [form, setForm] = useState<RuleFormState>(emptyRuleForm)
@@ -89,6 +95,12 @@ export function RulesEditor() {
       console.error('Failed to load rules data:', e)
     }
   }, [ruleTab])
+
+  // Load models + providers for model rule dropdowns
+  useEffect(() => {
+    fetchModels().then(r => setAvailableModels(r.data || [])).catch(() => {})
+    fetchProviders().then(r => setProviderList(r.providers || [])).catch(() => {})
+  }, [])
 
   useEffect(() => { loadData() }, [loadData])
 
@@ -314,14 +326,60 @@ export function RulesEditor() {
           <div className="px-6 pb-4 space-y-4">
             <div className="space-y-2">
               <Label className="text-xs font-medium">{isModelTab ? 'Model' : 'Tool'}</Label>
-              {isModelTab ? (
-                <Input
-                  value={form.tool}
-                  placeholder="gpt-*, claude-*, or * for all models"
-                  className="h-9 text-sm font-mono"
-                  onChange={e => setForm(f => ({ ...f, tool: e.target.value }))}
-                />
-              ) : (
+              {isModelTab ? (() => {
+                const isCustomModel = form.tool && form.tool !== '*' && !availableModels.some(m => m.id === form.tool)
+                return isCustomModel ? (
+                  <div className="flex items-center gap-1">
+                    <Input
+                      value={form.tool}
+                      placeholder="gpt-*, claude-*, or * for all"
+                      className="h-9 text-sm font-mono flex-1"
+                      onChange={e => setForm(f => ({ ...f, tool: e.target.value }))}
+                    />
+                    <button onClick={() => setForm(f => ({ ...f, tool: '*' }))}
+                      className="text-xs text-muted-foreground hover:text-foreground cursor-pointer bg-transparent border-0 p-1 shrink-0" title="Switch to dropdown">▾</button>
+                  </div>
+                ) : (
+                  <Select value={form.tool || '*'} onValueChange={v => {
+                    if (v === '__custom__') {
+                      setForm(f => ({ ...f, tool: '' }))
+                    } else if (v === '*') {
+                      setForm(f => ({ ...f, tool: '*', server: '' }))
+                    } else {
+                      // Auto-fill provider only if exactly one provider serves this model
+                      const serving = providerList.filter(p =>
+                        p.allowed_models && p.allowed_models.length > 0
+                          ? p.allowed_models.includes(v)
+                          : true // empty allowed_models = accepts any
+                      )
+                      const autoProvider = serving.length === 1 ? serving[0].name : ''
+                      setForm(f => ({ ...f, tool: v, server: autoProvider }))
+                    }
+                  }}>
+                    <SelectTrigger className="h-9 text-sm font-mono"><SelectValue placeholder="Select model..." /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="*">All models (*)</SelectItem>
+                      {(() => {
+                        const byProvider: Record<string, ModelEntry[]> = {}
+                        for (const m of availableModels) {
+                          const key = m.owned_by || 'unknown'
+                          if (!byProvider[key]) byProvider[key] = []
+                          byProvider[key].push(m)
+                        }
+                        return Object.entries(byProvider).map(([prov, models]) => (
+                          models.map(m => (
+                            <SelectItem key={m.id} value={m.id}>
+                              <span className="font-mono">{m.id}</span>
+                              <span className="text-muted-foreground ml-2 text-[10px]">{prov}</span>
+                            </SelectItem>
+                          ))
+                        )).flat()
+                      })()}
+                      <SelectItem value="__custom__" className="italic text-muted-foreground">Custom pattern...</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )
+              })() : (
                 <Select value={form.tool || '_none'} onValueChange={v => onToolChange(v === '_none' ? '' : v)}>
                   <SelectTrigger className="h-9 text-sm font-mono"><SelectValue placeholder="Select tool..." /></SelectTrigger>
                   <SelectContent>
@@ -335,13 +393,61 @@ export function RulesEditor() {
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-medium">{isModelTab ? 'Provider' : 'Server'}</Label>
-              <Input
-                value={form.server}
-                readOnly={!isModelTab}
-                className={`h-9 text-sm font-mono ${!isModelTab ? 'opacity-70' : ''}`}
-                placeholder={isModelTab ? 'openai, anthropic, or leave empty for all' : 'Auto-filled from tool'}
-                onChange={isModelTab ? e => setForm(f => ({ ...f, server: e.target.value })) : undefined}
-              />
+              {isModelTab ? (() => {
+                const isCustomProvider = form.server && !providerList.some(p => p.name === form.server)
+                return (<>
+                  {isCustomProvider ? (
+                    <div className="flex items-center gap-1">
+                      <Input
+                        value={form.server}
+                        placeholder="Provider name or pattern"
+                        className="h-9 text-sm font-mono flex-1"
+                        onChange={e => setForm(f => ({ ...f, server: e.target.value }))}
+                      />
+                      <button onClick={() => setForm(f => ({ ...f, server: '' }))}
+                        className="text-xs text-muted-foreground hover:text-foreground cursor-pointer bg-transparent border-0 p-1 shrink-0" title="Switch to dropdown">▾</button>
+                    </div>
+                  ) : (
+                    <Select value={form.server || '_all'} onValueChange={v => {
+                      if (v === '__custom__') setForm(f => ({ ...f, server: '' }))
+                      else setForm(f => ({ ...f, server: v === '_all' ? '' : v }))
+                    }}>
+                      <SelectTrigger className="h-9 text-sm font-mono"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="_all">All providers</SelectItem>
+                        {(() => {
+                          const selectedModel = form.tool
+                          if (!selectedModel || selectedModel === '*') {
+                            return providerList.map(p => (
+                              <SelectItem key={p.name} value={p.name}>{p.name}</SelectItem>
+                            ))
+                          }
+                          const filtered = providerList.filter(p => {
+                            if (!p.allowed_models || p.allowed_models.length === 0) return true
+                            return p.allowed_models.includes(selectedModel)
+                          })
+                          return (filtered.length > 0 ? filtered : providerList).map(p => (
+                            <SelectItem key={p.name} value={p.name}>{p.name}</SelectItem>
+                          ))
+                        })()}
+                        <SelectItem value="__custom__" className="italic text-muted-foreground">Custom pattern...</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                  {form.server && (
+                    <p className="text-[11px] text-muted-foreground leading-tight mt-1.5">
+                      This rule only applies when routed to this provider. If the model is available on other providers, calls routed there won't be affected. Leave empty to apply regardless of provider.
+                    </p>
+                  )}
+                </>)
+              })() : (
+                <Input
+                  value={form.server}
+                  readOnly
+                  className="h-9 text-sm font-mono opacity-70"
+                  placeholder="Auto-filled from tool"
+                />
+              )}
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-medium">Agent (optional)</Label>

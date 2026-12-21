@@ -292,20 +292,21 @@ Reason: File writes need review</code></pre>
 <p>Or use the toggle switches in the agent detail view in the dashboard.</p>
 
 <h3>Model Access Control</h3>
-<p>Each agent can be restricted to a subset of models via glob patterns. Use the Sheet editor in the agent detail (Model Access section) or set fields directly via API.</p>
+<p>Each agent can be restricted to specific (provider, model) combinations. Use the Sheet editor in the agent detail (Model Access section) or set fields directly via API.</p>
 <table>
 <tr><th>Field</th><th>Type</th><th>Description</th></tr>
-<tr><td><code>allowedModels</code></td><td>string[]</td><td>Glob patterns for permitted models/aliases (e.g. <code>gpt-4.1*</code>, <code>fast</code>). Empty = all models permitted unless <code>modelAccessRestricted</code> is true.</td></tr>
-<tr><td><code>modelAccessRestricted</code></td><td>bool</td><td>When true, agent is denied access to all models unless explicitly listed in <code>allowedModels</code>.</td></tr>
+<tr><td><code>allowedModelAccess</code></td><td>{provider, model}[]</td><td>List of (provider, model) pairs with glob support. <code>null</code> = unrestricted (routing decides). <code>[]</code> = no access (locked out). Each entry has <code>provider</code> and <code>model</code> fields — use <code>*</code> for any.</td></tr>
 <tr><td><code>defaultModel</code></td><td>string</td><td>Model used when the agent's request omits the <code>model</code> field. Falls back to the global <code>default_model</code> setting if not set.</td></tr>
 </table>
 <pre><code>PUT /admin/v1/agents/my-agent
 {
-  "allowedModels": ["gpt-4.1-mini", "fast"],
-  "modelAccessRestricted": true,
-  "defaultModel": "fast"
+  "allowedModelAccess": [
+    {"provider": "azure-eastus", "model": "gpt-4o"},
+    {"provider": "*", "model": "claude-*"}
+  ],
+  "defaultModel": "gpt-4o"
 }</code></pre>
-<p>Matching is case-insensitive glob. <code>claude*</code> matches any model whose name starts with "claude". The dashboard Sheet editor groups models by provider with per-provider all/none toggles plus a free-text field for custom globs.</p>
+<p>Both provider and model fields support case-insensitive glob matching. <code>azure-*</code> matches any provider whose name starts with "azure". <code>*</code> matches any value.</p>
 
 <h3>Budget</h3>
 <p>Per-agent daily and monthly USD spend caps. When a cap is reached, the agent receives a 429 (defer) or 403 (block) response before any provider call is made. See the <a style="color:var(--accent);cursor:pointer" onclick="showDoc('budget')">Budget</a> docs for full details.</p>
@@ -824,6 +825,8 @@ POST /admin/v1/approvals/{id}/deny
 <tr><td><code>timeout_ms</code></td><td>int</td><td>Per-request timeout in milliseconds (default: 60000)</td></tr>
 <tr><td><code>max_retries</code></td><td>int</td><td>Retry attempts on transient errors (default: 2)</td></tr>
 <tr><td><code>allowed_models</code></td><td>string[]</td><td>Restrict which models this provider serves (empty = all)</td></tr>
+<tr><td><code>model_mappings</code></td><td>object</td><td>Map canonical model names to provider-specific deployment names (e.g. Azure deployment IDs). The gateway sends the mapped name to the provider but uses the canonical name for audit, cost, and rules.</td></tr>
+<tr><td><code>request_overrides</code></td><td>object</td><td>Key-value pairs injected into every outbound request body. Provider values override client values. Use for <code>service_tier</code>, <code>reasoning_effort</code>, <code>temperature</code> caps, etc.</td></tr>
 </table>
 <pre><code>providers:
   - name: openai-prod
@@ -833,16 +836,37 @@ POST /admin/v1/approvals/{id}/deny
     is_default: true
     allowed_models: [gpt-4.1, gpt-4.1-mini, gpt-4.1-nano]
 
-  - name: anthropic-prod
-    type: anthropic
-    api_key: "\${ANTHROPIC_API_KEY}"
-    priority: 2
-    allowed_models: [claude-sonnet-4-5, claude-haiku-4-5]
+  - name: azure-eastus
+    type: azure
+    api_key: "\${AZURE_API_KEY}"
+    base_url: https://eastus.openai.azure.com
+    priority: 5
+    allowed_models: [gpt-4o, gpt-4o-mini]
+    model_mappings:
+      gpt-4o: my-gpt4o-eastus-deploy
+      gpt-4o-mini: my-mini-eastus
+
+  - name: openai-flex
+    type: openai
+    api_key: "\${OPENAI_API_KEY}"
+    priority: 10
+    request_overrides:
+      service_tier: flex
 
   - name: local-ollama
     type: ollama
     base_url: http://localhost:11434
     priority: 10</code></pre>
+
+<h3>Model Resolution</h3>
+<p>When an agent sends a model name, the gateway resolves it to a provider using this order:</p>
+<ol>
+<li><b>Alias match</b> — exact match against configured aliases (with fallback chain)</li>
+<li><b>Explicit prefix</b> — <code>provider-name/model</code> syntax targets a specific provider</li>
+<li><b>AllowedModels scan</b> — checks all providers with explicit <code>allowed_models</code> containing the model (cross-type, sorted by selection strategy)</li>
+<li><b>Inference fallback</b> — infers provider type from model name prefix (e.g. <code>gpt-*</code> → openai). Only for providers with empty <code>allowed_models</code>. Can be disabled in Routing settings.</li>
+</ol>
+<p>After resolution, <code>model_mappings</code> rewrites the model name for the provider API, and <code>request_overrides</code> are injected into the request body. The canonical model name is preserved for audit, cost tracking, and rules evaluation.</p>
 
 <h3>Credential Pool</h3>
 <p>Each provider supports multiple API keys — useful for rotating keys, distributing load, or separating production from fallback credentials.</p>
