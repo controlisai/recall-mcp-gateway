@@ -148,6 +148,7 @@ type ModelUsageRecord struct {
 	Provider         string    `json:"provider"`
 	Model            string    `json:"model"`
 	RequestedModel   string    `json:"requested_model"`
+	OutboundModel    string    `json:"outbound_model,omitempty"` // deployment name when mapped, empty if same as model
 	InputTokens      int       `json:"input_tokens"`
 	OutputTokens     int       `json:"output_tokens"`
 	CachedTokens     int       `json:"cached_tokens"`

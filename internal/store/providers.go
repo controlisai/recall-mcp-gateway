@@ -142,15 +142,15 @@ func (g *GatewayDB) RecordModelUsage(r *models.ModelUsageRecord) error {
 
 	_, err := ExecDialect(g.db,
 		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
-			requested_model, input_tokens, output_tokens, cached_tokens,
+			requested_model, outbound_model, input_tokens, output_tokens, cached_tokens,
 			estimated_cost_usd, latency_ms, streaming, status, error_message)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
-			requested_model, input_tokens, output_tokens, cached_tokens,
+			requested_model, outbound_model, input_tokens, output_tokens, cached_tokens,
 			estimated_cost_usd, latency_ms, streaming, status, error_message)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		ts, r.RequestID, r.AgentID, r.Provider, r.Model,
-		r.RequestedModel, r.InputTokens, r.OutputTokens, r.CachedTokens,
+		r.RequestedModel, r.OutboundModel, r.InputTokens, r.OutputTokens, r.CachedTokens,
 		r.EstimatedCostUSD, r.LatencyMs, streaming, r.Status, r.ErrorMessage,
 	)
 	return err
@@ -158,7 +158,7 @@ func (g *GatewayDB) RecordModelUsage(r *models.ModelUsageRecord) error {
 
 // QueryModelUsage returns usage records filtered by optional agent, model, provider, and time range.
 func (g *GatewayDB) QueryModelUsage(agentID, model, provider, from string, limit int) ([]models.ModelUsageRecord, error) {
-	query := "SELECT id, timestamp, request_id, agent_id, provider, model, requested_model, input_tokens, output_tokens, cached_tokens, estimated_cost_usd, latency_ms, streaming, status, error_message FROM model_usage WHERE 1=1"
+	query := "SELECT id, timestamp, request_id, agent_id, provider, model, requested_model, outbound_model, input_tokens, output_tokens, cached_tokens, estimated_cost_usd, latency_ms, streaming, status, error_message FROM model_usage WHERE 1=1"
 	var args []any
 	argN := 0
 
@@ -212,7 +212,7 @@ func (g *GatewayDB) QueryModelUsage(agentID, model, provider, from string, limit
 		var ts string
 		var streaming int
 		if err := rows.Scan(&r.ID, &ts, &r.RequestID, &r.AgentID, &r.Provider,
-			&r.Model, &r.RequestedModel, &r.InputTokens, &r.OutputTokens, &r.CachedTokens,
+			&r.Model, &r.RequestedModel, &r.OutboundModel, &r.InputTokens, &r.OutputTokens, &r.CachedTokens,
 			&r.EstimatedCostUSD, &r.LatencyMs, &streaming, &r.Status, &r.ErrorMessage); err != nil {
 			return nil, fmt.Errorf("scan model_usage: %w", err)
 		}

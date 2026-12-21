@@ -341,5 +341,8 @@ func (g *GatewayDB) createSchemaPG() error {
 	g.addColumnIfMissing("providers", "model_mappings", "TEXT DEFAULT '{}'")
 	g.addColumnIfMissing("providers", "request_overrides", "TEXT DEFAULT '{}'")
 
+	// Add outbound_model column to model_usage table (deployment name audit trail).
+	g.addColumnIfMissing("model_usage", "outbound_model", "TEXT DEFAULT ''")
+
 	return nil
 }

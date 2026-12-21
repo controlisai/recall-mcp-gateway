@@ -23,6 +23,7 @@ type ModelCallEvent struct {
 	RequestID      string
 	AgentID        string
 	Model          string
+	OutboundModel  string // deployment name when mapped, empty if same as Model
 	Provider       string
 	Decision       string
 	DecisionReason string
@@ -269,9 +270,14 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 
 		// Streaming path — uses first available provider (no fallback retry for streams)
 		if req.Stream {
-			req.Model = resolved.Provider.MapModel(resolved.Model)
+			streamOutbound := resolved.Provider.MapModel(resolved.Model)
+			req.Model = streamOutbound
 			applyRequestOverrides(&req, resolved.Provider.RequestOverrides)
-			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals)
+			streamOutboundForAudit := ""
+			if streamOutbound != resolved.Model {
+				streamOutboundForAudit = streamOutbound
+			}
+			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals, streamOutboundForAudit)
 			return
 		}
 
@@ -279,8 +285,10 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		var resp *ChatCompletionResponse
 		var lastErr error
 		var usedProvider *ResolveResult
+		var outboundModel string // deployment name sent to provider (may differ from canonical)
 		for i, candidate := range availableChain {
-			req.Model = candidate.Provider.MapModel(candidate.Model)
+			outboundModel = candidate.Provider.MapModel(candidate.Model)
+			req.Model = outboundModel
 			applyRequestOverrides(&req, candidate.Provider.RequestOverrides)
 
 			// Inject credential from pool if available
@@ -367,7 +375,11 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			costUSD = deps.CostCalculator.Calculate(resolved.Model, string(resolved.Provider.Type), resp.Usage)
 		}
 
-		// Record usage
+		// Record usage — outboundModel only set when it differs from canonical
+		outboundForAudit := ""
+		if outboundModel != resolved.Model {
+			outboundForAudit = outboundModel
+		}
 		usageRecord := &ModelUsageRecord{
 			Timestamp:        start,
 			RequestID:        requestID,
@@ -375,6 +387,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			Provider:         resolved.Provider.Name,
 			Model:            resolved.Model,
 			RequestedModel:   resolved.RequestedModel,
+			OutboundModel:    outboundForAudit,
 			EstimatedCostUSD: costUSD,
 			LatencyMs:        latencyMs,
 			Status:           "success",
@@ -397,6 +410,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				RequestID:      requestID,
 				AgentID:        agentID,
 				Model:          resolved.Model,
+				OutboundModel:  outboundForAudit,
 				Provider:       resolved.Provider.Name,
 				Decision:       "allowed",
 				LatencyMs:      latencyMs,
@@ -425,7 +439,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 	})
 }
 
-func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry) {
+func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry, outboundModel ...string) {
 	// Set SSE headers before first write
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -472,6 +486,10 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 
 	// Calculate cost from accumulated usage
 	var costUSD float64
+	outboundForAudit := ""
+	if len(outboundModel) > 0 {
+		outboundForAudit = outboundModel[0]
+	}
 	usageRecord := &ModelUsageRecord{
 		Timestamp:      start,
 		RequestID:      requestID,
@@ -479,6 +497,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 		Provider:       resolved.Provider.Name,
 		Model:          resolved.Model,
 		RequestedModel: resolved.RequestedModel,
+		OutboundModel:  outboundForAudit,
 		LatencyMs:      latencyMs,
 		Streaming:      true,
 		Status:         "success",
@@ -504,6 +523,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			RequestID:      requestID,
 			AgentID:        agentID,
 			Model:          resolved.Model,
+			OutboundModel:  outboundForAudit,
 			Provider:       resolved.Provider.Name,
 			Decision:       "allowed",
 			LatencyMs:      latencyMs,

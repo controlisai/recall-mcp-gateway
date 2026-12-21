@@ -1077,6 +1077,9 @@ func main() {
 					"output_tokens": event.OutputTokens,
 					"cached_tokens": event.CachedTokens,
 				}
+				if event.OutboundModel != "" {
+					args["outbound_model"] = event.OutboundModel
+				}
 				entry := audit.Entry{
 					Timestamp:      event.Timestamp,
 					RequestID:      event.RequestID,
