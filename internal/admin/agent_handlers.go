@@ -660,7 +660,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					h.agents[i].DefaultModel = *body.DefaultModel
 				}
 				if body.Budget != nil {
-					if body.Budget.DailyUSD == 0 && body.Budget.MonthlyUSD == 0 {
+					if body.Budget.DailyUSD == 0 && body.Budget.WeeklyUSD == 0 && body.Budget.MonthlyUSD == 0 {
 						h.agents[i].Budget = nil // clear budget
 					} else {
 						h.agents[i].Budget = body.Budget
