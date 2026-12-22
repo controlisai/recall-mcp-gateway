@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 // RecommendHandlers provides HTTP handlers for the recommendations API.

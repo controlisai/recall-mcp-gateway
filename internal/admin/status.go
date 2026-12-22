@@ -6,7 +6,7 @@ import (
 
 	"github.com/controlisai/recall-mcp-gateway/internal/alerts"
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
 )
 

@@ -8,7 +8,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 // GovernanceDeps holds dependencies for agent governance endpoints.

@@ -16,7 +16,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 // AgentProvider returns current agent configs for access control checks.

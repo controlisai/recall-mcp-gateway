@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 // ReloadDeps holds dependencies for hot-reload.

@@ -25,7 +25,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/engine"
 	"github.com/controlisai/recall-mcp-gateway/internal/metrics"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	"github.com/controlisai/recall-mcp-gateway/internal/tracing"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
 )

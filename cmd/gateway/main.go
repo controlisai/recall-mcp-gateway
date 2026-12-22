@@ -40,7 +40,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
 	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"

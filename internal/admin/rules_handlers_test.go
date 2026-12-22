@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 func TestRulesHandlers_List(t *testing.T) {
