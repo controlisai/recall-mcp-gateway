@@ -35,6 +35,7 @@ type Entry struct {
 	Hash              string         `json:"hash,omitempty"`              // SHA-256 chain hash for tamper detection
 	ConsentPhase      string         `json:"consentPhase,omitempty"`      // requested (elicitation sent), granted (user accepted), denied (user declined)
 	CallType          string         `json:"callType,omitempty"`          // "tool" (default), "model" — distinguishes MCP tool calls from LLM model calls
+	OutcomeStatus     string         `json:"outcomeStatus,omitempty"`     // SUCCESS, FAILURE, ERROR, or "" (not applicable — blocked/deferred calls)
 }
 
 // SignalEntry is a signal attached to an audit entry.

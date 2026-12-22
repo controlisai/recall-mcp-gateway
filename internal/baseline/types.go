@@ -27,6 +27,13 @@ type Baseline struct {
 	MeanTokensPerCall float64 `json:"meanTokensPerCall,omitempty"`
 	MeanCostPerCall   float64 `json:"meanCostPerCall,omitempty"`
 
+	// Outcome tracking for drift scoring (Phase 3A)
+	MeanSuccessRate    float64 `json:"meanSuccessRate"`
+	RecentCallRate     float64 `json:"recentCallRate"`     // current calls/hour estimate
+	RecentSuccessRate  float64 `json:"recentSuccessRate"`  // current success rate (rolling)
+	RecentSuccessCount int     `json:"recentSuccessCount"` // successes in recent window
+	RecentTotalCount   int     `json:"recentTotalCount"`   // total in recent window
+
 	// Status
 	SampleCount    int       `json:"sampleCount"`
 	BaselineReady  bool      `json:"baselineReady"`
@@ -43,6 +50,60 @@ type ServerHealth struct {
 	ErrorRate        float64 `json:"errorRate"`
 	Status           string  `json:"status"` // healthy, degraded, down
 	SampleCount      int     `json:"sampleCount"`
+}
+
+// Drift stages
+const (
+	StageBuilding = "building"
+	StageShadow   = "shadow"
+	StageActive   = "active"
+)
+
+// DriftDimension holds a single drift dimension's score and context.
+type DriftDimension struct {
+	Name     string  `json:"name"`     // tool_distribution, outcome, volume
+	Score    float64 `json:"score"`    // normalized [0, 1]
+	Band     string  `json:"band"`     // NOMINAL, ELEVATED, HIGH, CRITICAL
+	Current  float64 `json:"current"`  // current observed value
+	Baseline float64 `json:"baseline"` // baseline reference value
+}
+
+// ToolDrift holds drift scores for a single tool.
+type ToolDrift struct {
+	Tool        string           `json:"tool"`
+	Dimensions  []DriftDimension `json:"dimensions"`
+	Composite   float64          `json:"composite"`
+	Band        string           `json:"band"`
+	Stage       string           `json:"stage"`
+	SampleCount int              `json:"sample_count"`
+}
+
+// AgentDrift holds the aggregate drift scores for an agent.
+type AgentDrift struct {
+	AgentID        string           `json:"agent_id"`
+	Composite      float64          `json:"composite"`
+	Band           string           `json:"band"`
+	TriggeringType string           `json:"triggering_type"`
+	Stage          string           `json:"stage"`
+	Dimensions     []DriftDimension `json:"dimensions"`
+	PerTool        []ToolDrift      `json:"per_tool"`
+	ToolCount      int              `json:"tool_count"`
+	ActiveCount    int              `json:"active_count"`
+	ShadowCount    int              `json:"shadow_count"`
+	BuildingCount  int              `json:"building_count"`
+}
+
+// ToolHistogram tracks tool call distribution for an agent in a rolling window.
+type ToolHistogram struct {
+	Counts    map[string]int `json:"counts"`
+	Total     int            `json:"total"`
+	WindowEnd time.Time      `json:"window_end"`
+}
+
+// ToolDistribution holds the EWMA-smoothed baseline distribution.
+type ToolDistribution struct {
+	Frequencies map[string]float64 `json:"frequencies"`
+	SampleCount int                `json:"sample_count"`
 }
 
 const (

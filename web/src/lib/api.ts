@@ -447,6 +447,7 @@ export interface AuditStatsResponse {
   uniqueAgents: number
   errorCount: number
   hourlyActivity: HourlyBucket[] | null
+  byOutcome?: Record<string, number>
 }
 
 export function fetchAuditStats(from: string) {
@@ -704,4 +705,111 @@ export function setDefaultAction(action: 'allow' | 'block') {
     method: 'POST',
     body: JSON.stringify({ tool: '*', action }),
   })
+}
+
+// --- Phase 3A: Agent Governance Observability ---
+
+export interface AgentCompliance {
+  agent_id: string
+  score: number
+  band: 'HEALTHY' | 'DEGRADED' | 'AT_RISK' | 'CRITICAL'
+  components: {
+    tool_governance: number
+    signal_safety: number
+    ops_readiness: number
+  }
+  checks: Record<string, boolean>
+  trend: Array<{ date: string; score: number; band: string }> | null
+}
+
+export function fetchAgentCompliance(agentId: string) {
+  return apiFetch<AgentCompliance>(`/admin/v1/agents/${encodeURIComponent(agentId)}/compliance`)
+}
+
+export interface ToolProfileDimensions {
+  name: string
+  server: string
+  classification: string
+  riskLevel: string
+  riskClassification: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
+  blastRadius: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+  reversible: boolean
+  dataSensitivity: 'MINIMAL' | 'PII' | 'PHI'
+  authorityRequirement: 'NONE' | 'CONDITIONAL' | 'ALWAYS'
+}
+
+export interface AgentRiskProfile {
+  agent_id: string
+  tools: ToolProfileDimensions[]
+  summary: {
+    byRisk: Record<string, number>
+    byBlastRadius: Record<string, number>
+    reversibleCount: number
+    irreversibleCount: number
+    byDataSensitivity: Record<string, number>
+    byAuthority: Record<string, number>
+  }
+}
+
+export function fetchAgentRiskProfile(agentId: string) {
+  return apiFetch<AgentRiskProfile>(`/admin/v1/agents/${encodeURIComponent(agentId)}/risk-profile`)
+}
+
+export interface CoverageDetail {
+  name: string
+  server: string
+  riskLevel: string
+  governed: boolean
+  route?: string
+}
+
+export interface AgentCoverage {
+  agent_id: string
+  total_accessible: number
+  governed_count: number
+  ungoverned_count: number
+  coverage_pct: number
+  high_risk_ungoverned: CoverageDetail[] | null
+  called_ungoverned: string[] | null
+  governed: CoverageDetail[] | null
+  ungoverned: CoverageDetail[] | null
+}
+
+export function fetchAgentCoverage(agentId: string) {
+  return apiFetch<AgentCoverage>(`/admin/v1/agents/${encodeURIComponent(agentId)}/coverage`)
+}
+
+export interface DriftDimension {
+  name: 'tool_distribution' | 'outcome' | 'volume'
+  score: number
+  band: 'NOMINAL' | 'ELEVATED' | 'HIGH' | 'CRITICAL'
+  current: number
+  baseline: number
+}
+
+export interface ToolDrift {
+  tool: string
+  composite: number
+  band: 'NOMINAL' | 'ELEVATED' | 'HIGH' | 'CRITICAL'
+  stage: 'building' | 'shadow' | 'active'
+  sample_count: number
+  dimensions: DriftDimension[]
+}
+
+export interface AgentDrift {
+  agent_id: string
+  composite: number
+  band: 'NOMINAL' | 'ELEVATED' | 'HIGH' | 'CRITICAL'
+  triggering_type: string
+  stage: string
+  dimensions: DriftDimension[]
+  per_tool: ToolDrift[] | null
+  tool_count: number
+  active_count: number
+  shadow_count: number
+  building_count: number
+}
+
+export function fetchAgentDrift(agentId: string) {
+  return apiFetch<AgentDrift>(`/admin/v1/agents/${encodeURIComponent(agentId)}/drift`)
 }

@@ -348,5 +348,21 @@ func (g *GatewayDB) createSchema() error {
 	// Add outbound_model column to model_usage table (deployment name audit trail).
 	g.addColumnIfMissing("model_usage", "outbound_model", "TEXT DEFAULT ''")
 
+	// Phase 3A: Add outcome_status to audit table.
+	g.addColumnIfMissing("audit", "outcome_status", "TEXT DEFAULT ''")
+
+	// Phase 3A: Create agent_compliance_scores table.
+	g.db.Exec(`CREATE TABLE IF NOT EXISTS agent_compliance_scores (
+		date TEXT NOT NULL,
+		agent_id TEXT NOT NULL,
+		score INTEGER NOT NULL,
+		band TEXT NOT NULL,
+		tool_governance INTEGER NOT NULL DEFAULT 0,
+		signal_safety INTEGER NOT NULL DEFAULT 0,
+		ops_readiness INTEGER NOT NULL DEFAULT 0,
+		recorded_at TEXT NOT NULL,
+		PRIMARY KEY (date, agent_id)
+	)`)
+
 	return nil
 }

@@ -710,7 +710,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			s.sequence.Record(agentID, blockedEntry)
 			s.history.Add(agentID, blockedEntry)
 			s.unusedTools.RecordCall(exposedName) // blocked calls still count as "used"
-			s.recordBaseline(agentID, exposedName, route.ServerName, false, len(signals), args, 0)
+			s.recordBaseline(agentID, exposedName, route.ServerName, false, "", len(signals), args, 0)
 			s.runAnalysis(agentID)
 			// Per-rule webhook notification
 			if decision.Notify != "" && s.alertWebhook != nil {
@@ -831,7 +831,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 					slog.Info("approval approved — executing tool", "component", "proxy", "approval_id", pending.ID, "tool", exposedName)
 				} else {
 					s.unusedTools.RecordCall(exposedName)
-					s.recordBaseline(agentID, exposedName, route.ServerName, false, len(signals), args, 0)
+					s.recordBaseline(agentID, exposedName, route.ServerName, false, "", len(signals), args, 0)
 					s.runAnalysis(agentID)
 					entry.LatencyMs = time.Since(start).Milliseconds()
 					if resolved != nil && resolved.Status == approval.StatusDenied {
@@ -994,7 +994,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			}
 			if engineResp != nil && !engineResp.Proceed {
 				s.unusedTools.RecordCall(exposedName)
-				s.recordBaseline(agentID, exposedName, route.ServerName, false, len(signals), args, 0)
+				s.recordBaseline(agentID, exposedName, route.ServerName, false, "", len(signals), args, 0)
 				s.runAnalysis(agentID)
 				entry.LatencyMs = time.Since(start).Milliseconds()
 				entry.Decision = engineResp.Decision
@@ -1026,6 +1026,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			entry.IsError = true
 			entry.ErrorMessage = err.Error()
 			entry.ErrorCategory = classifyError(err)
+			entry.OutcomeStatus = "ERROR"
 
 			// Detect tool unavailability: -32602 "Unknown tool" from upstream
 			// means the tool was removed. Invalidate cache for that server so
@@ -1044,6 +1045,9 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			entry.IsError = result.IsError
 			if result.IsError {
 				entry.ErrorCategory = "application_error"
+				entry.OutcomeStatus = "FAILURE"
+			} else {
+				entry.OutcomeStatus = "SUCCESS"
 			}
 		}
 
@@ -1065,7 +1069,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 		}
 
 		// Record baselines + check anomalies
-		s.recordBaseline(agentID, exposedName, route.ServerName, entry.IsError, len(signals), args, float64(latencyMs))
+		s.recordBaseline(agentID, exposedName, route.ServerName, entry.IsError, entry.OutcomeStatus, len(signals), args, float64(latencyMs))
 
 		// Periodic analysis (lightweight — runs inline)
 		s.runAnalysis(agentID)
@@ -1099,7 +1103,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 
 // recordBaseline records an observation in baseline tracker and latency tracker,
 // then checks for anomalies via the alert detector.
-func (s *Server) recordBaseline(agentID, tool, serverName string, isError bool, signalCount int, args map[string]any, latencyMs float64) {
+func (s *Server) recordBaseline(agentID, tool, serverName string, isError bool, outcomeStatus string, signalCount int, args map[string]any, latencyMs float64) {
 	// Check for anomalies BEFORE recording (so new args/tools are detected)
 	if s.alertDetector != nil {
 		detectedAlerts := s.alertDetector.Check(agentID, tool, isError, signalCount, args)
@@ -1117,12 +1121,13 @@ func (s *Server) recordBaseline(agentID, tool, serverName string, isError bool, 
 
 	if s.tracker != nil {
 		s.tracker.Record(baseline.Observation{
-			AgentID:     agentID,
-			Tool:        tool,
-			IsError:     isError,
-			SignalCount: signalCount,
-			Args:        args,
-			Timestamp:   time.Now(),
+			AgentID:       agentID,
+			Tool:          tool,
+			IsError:       isError,
+			OutcomeStatus: outcomeStatus,
+			SignalCount:   signalCount,
+			Args:          args,
+			Timestamp:     time.Now(),
 		})
 	}
 

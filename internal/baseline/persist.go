@@ -15,9 +15,11 @@ import (
 
 // PersistedState holds all state that survives proxy restarts.
 type PersistedState struct {
-	Baselines    map[string]*Baseline    `json:"baselines"`
-	ServerHealth map[string]ServerHealth `json:"serverHealth,omitempty"`
-	LastUpdated  time.Time               `json:"lastUpdated"`
+	Baselines          map[string]*Baseline          `json:"baselines"`
+	ServerHealth       map[string]ServerHealth       `json:"serverHealth,omitempty"`
+	AgentHistograms    map[string]*ToolHistogram     `json:"agentHistograms,omitempty"`
+	AgentDistributions map[string]*ToolDistribution  `json:"agentDistributions,omitempty"`
+	LastUpdated        time.Time                     `json:"lastUpdated"`
 }
 
 // DefaultStatePath returns the default path for persisted state.
@@ -28,10 +30,13 @@ func DefaultStatePath() string {
 
 // SaveState persists the tracker state to a JSON file.
 func SaveState(path string, tracker *Tracker, serverHealth map[string]ServerHealth) error {
+	histograms, distributions := tracker.DriftState()
 	state := PersistedState{
-		Baselines:    tracker.All(),
-		ServerHealth: serverHealth,
-		LastUpdated:  time.Now(),
+		Baselines:          tracker.All(),
+		ServerHealth:       serverHealth,
+		AgentHistograms:    histograms,
+		AgentDistributions: distributions,
+		LastUpdated:        time.Now(),
 	}
 
 	data, err := json.MarshalIndent(state, "", "  ")
@@ -114,6 +119,37 @@ func SaveStateToDB(db *sql.DB, tracker *Tracker, serverHealth map[string]ServerH
 		}
 	}
 
+	// Persist drift state (histograms + distributions)
+	histograms, distributions := tracker.DriftState()
+	for agentID, hist := range histograms {
+		data, err := json.Marshal(hist)
+		if err != nil {
+			continue
+		}
+		if _, err := store.ExecDialectTx(tx,
+			"INSERT OR REPLACE INTO baselines (key, data, updated_at) VALUES (?, ?, ?)",
+			"INSERT INTO baselines (key, data, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET data = $2, updated_at = $3",
+			isPG,
+			"dh:"+agentID, string(data), now,
+		); err != nil {
+			return fmt.Errorf("insert drift histogram %s: %w", agentID, err)
+		}
+	}
+	for agentID, dist := range distributions {
+		data, err := json.Marshal(dist)
+		if err != nil {
+			continue
+		}
+		if _, err := store.ExecDialectTx(tx,
+			"INSERT OR REPLACE INTO baselines (key, data, updated_at) VALUES (?, ?, ?)",
+			"INSERT INTO baselines (key, data, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET data = $2, updated_at = $3",
+			isPG,
+			"dd:"+agentID, string(data), now,
+		); err != nil {
+			return fmt.Errorf("insert drift distribution %s: %w", agentID, err)
+		}
+	}
+
 	return tx.Commit()
 }
 
@@ -127,9 +163,11 @@ func LoadStateFromDB(db *sql.DB) (*PersistedState, error) {
 	defer rows.Close()
 
 	state := &PersistedState{
-		Baselines:    make(map[string]*Baseline),
-		ServerHealth: make(map[string]ServerHealth),
-		LastUpdated:  time.Now(),
+		Baselines:          make(map[string]*Baseline),
+		ServerHealth:       make(map[string]ServerHealth),
+		AgentHistograms:    make(map[string]*ToolHistogram),
+		AgentDistributions: make(map[string]*ToolDistribution),
+		LastUpdated:        time.Now(),
 	}
 	count := 0
 	for rows.Next() {
@@ -147,6 +185,16 @@ func LoadStateFromDB(db *sql.DB) (*PersistedState, error) {
 			var sh ServerHealth
 			if json.Unmarshal([]byte(data), &sh) == nil {
 				state.ServerHealth[key[3:]] = sh
+			}
+		} else if len(key) > 3 && key[:3] == "dh:" {
+			var hist ToolHistogram
+			if json.Unmarshal([]byte(data), &hist) == nil {
+				state.AgentHistograms[key[3:]] = &hist
+			}
+		} else if len(key) > 3 && key[:3] == "dd:" {
+			var dist ToolDistribution
+			if json.Unmarshal([]byte(data), &dist) == nil {
+				state.AgentDistributions[key[3:]] = &dist
 			}
 		}
 	}

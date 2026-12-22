@@ -36,6 +36,7 @@ type ModelCallEvent struct {
 	OutputTokens   int
 	CachedTokens   int
 	Signals        []SignalEntry
+	OutcomeStatus  string
 }
 
 // EventCallback is called after each model call with the event details.
@@ -418,6 +419,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				CostUSD:        costUSD,
 				IdentitySource: identitySource,
 				Signals:        signals,
+				OutcomeStatus:  "SUCCESS",
 			}
 			if resp.Usage != nil {
 				event.InputTokens = resp.Usage.PromptTokens
@@ -531,6 +533,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			CostUSD:        costUSD,
 			IdentitySource: identitySource,
 			Signals:        signals,
+			OutcomeStatus:  "SUCCESS",
 		}
 		if usage != nil {
 			event.InputTokens = usage.PromptTokens
@@ -571,6 +574,17 @@ func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requeste
 	}
 
 	if deps.OnModelCall != nil {
+		// Distinguish transport errors (never reached provider) from provider failures
+		outcomeStatus := "ERROR"
+		if status == "blocked" || status == "budget_exceeded" || status == "error" {
+			// "error" status from provider HTTP errors = FAILURE (reached provider, got error)
+			// "blocked"/"budget_exceeded" = not applicable (never forwarded)
+			if status == "error" {
+				outcomeStatus = "FAILURE"
+			} else {
+				outcomeStatus = "" // blocked/budget — not forwarded
+			}
+		}
 		deps.OnModelCall(ModelCallEvent{
 			Timestamp:      start.UTC(),
 			RequestID:      requestID,
@@ -583,6 +597,7 @@ func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requeste
 			IsError:        true,
 			ErrorMessage:   errMsg,
 			IdentitySource: identitySource,
+			OutcomeStatus:  outcomeStatus,
 		})
 	}
 }

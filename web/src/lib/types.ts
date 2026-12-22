@@ -37,6 +37,7 @@ export interface Entry {
   hash?: string
   consentPhase?: string
   callType?: string    // "tool" (default) or "model"
+  outcomeStatus?: string // SUCCESS | FAILURE | ERROR | ""
 }
 
 export interface ConnectionEvent {
@@ -68,6 +69,11 @@ export interface ToolProfile {
   riskLevel?: string
   riskReasons?: string[]
   inputRisk?: string
+  // Governance classification (Phase 3A)
+  riskClassification?: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
+  blastRadius?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+  reversible?: boolean
+  dataSensitivity?: 'MINIMAL' | 'PII' | 'PHI'
 }
 
 export interface ToolAnnotation {

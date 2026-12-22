@@ -213,6 +213,18 @@ func migrateSchema(db *sql.DB) {
 		{9, "ALTER TABLE audit ADD COLUMN trace_id TEXT DEFAULT ''"},
 		{10, "ALTER TABLE audit ADD COLUMN hash TEXT DEFAULT ''"},
 		{11, "ALTER TABLE audit ADD COLUMN call_type TEXT DEFAULT 'tool'"},
+		{12, "ALTER TABLE audit ADD COLUMN outcome_status TEXT DEFAULT ''"},
+		{13, `CREATE TABLE IF NOT EXISTS agent_compliance_scores (
+			date TEXT NOT NULL,
+			agent_id TEXT NOT NULL,
+			score INTEGER NOT NULL,
+			band TEXT NOT NULL,
+			tool_governance INTEGER NOT NULL DEFAULT 0,
+			signal_safety INTEGER NOT NULL DEFAULT 0,
+			ops_readiness INTEGER NOT NULL DEFAULT 0,
+			recorded_at TEXT NOT NULL,
+			PRIMARY KEY (date, agent_id)
+		)`},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -263,21 +275,21 @@ func (s *SQLiteStore) Log(entry Entry) {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, call_type
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		identity_source, protocol_era, trace_id, hash, call_type, outcome_status
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, call_type
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+		identity_source, protocol_era, trace_id, hash, call_type, outcome_status
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
 		entry.Timestamp.Format(time.RFC3339Nano),
 		entry.RequestID, entry.AgentID, entry.UserID, entry.ActingFor, entry.DelegationDepth, entry.OrgID, entry.Tool, entry.Server,
 		entry.Decision, entry.DecisionReason, entry.MatchedRule, entry.MatchedRuleIndex, entry.MatchedRuleAction,
 		entry.Mode, entry.LatencyMs, argsJSON, entry.ResultPreview,
 		isErr, entry.ErrorMessage, entry.ErrorCategory, entry.CostPerCall, entry.EngineDecisionID, signalsJSON,
-		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType,
+		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType, entry.OutcomeStatus,
 	)
 	if err != nil {
 		slog.Error("sqlite insert error", "component", "audit", "error", err)
@@ -319,7 +331,8 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool')
+		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
+		COALESCE(outcome_status, '')
 		FROM audit ORDER BY id DESC LIMIT ?`)
 	rows, err := s.db.Query(q, limit)
 	if err != nil {
@@ -343,6 +356,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			&e.Mode, &e.LatencyMs, &argsJSON, &e.ResultPreview,
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
+			&e.OutcomeStatus,
 		)
 		if err != nil {
 			slog.Error("sqlite scan error", "component", "audit", "error", err)
@@ -376,7 +390,8 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool')
+		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
+		COALESCE(outcome_status, '')
 		FROM audit WHERE 1=1`
 	var args []any
 
@@ -401,6 +416,10 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 	if filter.Server != "" {
 		query += " AND server = ?"
 		args = append(args, filter.Server)
+	}
+	if filter.Outcome != "" {
+		query += " AND outcome_status = ?"
+		args = append(args, filter.Outcome)
 	}
 	if !filter.From.IsZero() {
 		query += " AND timestamp >= ?"
@@ -441,6 +460,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 			&e.Mode, &e.LatencyMs, &argsJSON, &e.ResultPreview,
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
+			&e.OutcomeStatus,
 		)
 		if err != nil {
 			slog.Error("sqlite search scan error", "component", "audit", "error", err)
@@ -480,6 +500,9 @@ func (s *SQLiteStore) Stats(filter StatsFilter) AuditStats {
 
 	// Avg latency
 	s.db.QueryRow("SELECT COALESCE(AVG(latency_ms), 0) FROM audit"+whereClause, whereArgs...).Scan(&stats.AvgLatencyMs)
+
+	// By outcome
+	stats.ByOutcome = s.queryByOutcome(whereClause, whereArgs)
 
 	// By agent
 	stats.ByAgent = s.groupBy("agent_id", whereClause, whereArgs)
@@ -781,6 +804,80 @@ func (s *SQLiteStore) ComplianceScoreTrend(days int) []DailyScore {
 		var d DailyScore
 		if err := rows.Scan(&d.Date, &d.Score, &d.Band); err != nil {
 			slog.Error("compliance trend scan error", "component", "audit", "error", err)
+			continue
+		}
+		result = append(result, d)
+	}
+	return result
+}
+
+func (s *SQLiteStore) queryByOutcome(whereClause string, whereArgs []any) map[string]int {
+	result := make(map[string]int)
+	rows, err := s.db.Query(store.RebindQuery(s.db,
+		`SELECT COALESCE(outcome_status, ''), COUNT(*) FROM audit`+whereClause+
+			` AND outcome_status != '' GROUP BY outcome_status`), whereArgs...)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err == nil && status != "" {
+			result[status] = count
+		}
+	}
+	return result
+}
+
+// AgentComplianceComponents holds the per-pillar scores.
+type AgentComplianceComponents struct {
+	ToolGovernance int `json:"tool_governance"`
+	SignalSafety   int `json:"signal_safety"`
+	OpsReadiness   int `json:"ops_readiness"`
+}
+
+// RecordAgentComplianceScore stores or updates the daily per-agent compliance score.
+func (s *SQLiteStore) RecordAgentComplianceScore(agentID string, score int, band string, components AgentComplianceComponents) {
+	date := time.Now().Format("2006-01-02")
+	now := time.Now().Format(time.RFC3339)
+	_, err := store.ExecDialect(s.db,
+		`INSERT INTO agent_compliance_scores (date, agent_id, score, band, tool_governance, signal_safety, ops_readiness, recorded_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(date, agent_id) DO UPDATE SET
+			score = MAX(agent_compliance_scores.score, excluded.score),
+			band = excluded.band, tool_governance = excluded.tool_governance,
+			signal_safety = excluded.signal_safety, ops_readiness = excluded.ops_readiness,
+			recorded_at = excluded.recorded_at
+		WHERE excluded.score > agent_compliance_scores.score`,
+		`INSERT INTO agent_compliance_scores (date, agent_id, score, band, tool_governance, signal_safety, ops_readiness, recorded_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT(date, agent_id) DO UPDATE SET
+			score = GREATEST(agent_compliance_scores.score, excluded.score),
+			band = excluded.band, tool_governance = excluded.tool_governance,
+			signal_safety = excluded.signal_safety, ops_readiness = excluded.ops_readiness,
+			recorded_at = excluded.recorded_at
+		WHERE excluded.score > agent_compliance_scores.score`,
+		date, agentID, score, band, components.ToolGovernance, components.SignalSafety, components.OpsReadiness, now)
+	if err != nil {
+		slog.Error("record agent compliance score error", "component", "audit", "agent", agentID, "error", err)
+	}
+}
+
+// AgentComplianceTrend returns daily scores for a specific agent over the last N days.
+func (s *SQLiteStore) AgentComplianceTrend(agentID string, days int) []DailyScore {
+	cutoff := time.Now().AddDate(0, 0, -days).Format("2006-01-02")
+	q := store.RebindQuery(s.db,
+		"SELECT date, score, band FROM agent_compliance_scores WHERE agent_id = ? AND date >= ? ORDER BY date ASC")
+	rows, err := s.db.Query(q, agentID, cutoff)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []DailyScore
+	for rows.Next() {
+		var d DailyScore
+		if err := rows.Scan(&d.Date, &d.Score, &d.Band); err != nil {
 			continue
 		}
 		result = append(result, d)

@@ -123,6 +123,7 @@ func (h *AuditHandlers) handleSearch(w http.ResponseWriter, r *http.Request) {
 		AgentID:  q.Get("agent"),
 		Decision: q.Get("decision"),
 		Server:   q.Get("server"),
+		Outcome:  q.Get("outcome"),
 	}
 
 	if v := q.Get("limit"); v != "" {

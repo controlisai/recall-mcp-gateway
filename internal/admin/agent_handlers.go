@@ -37,6 +37,7 @@ type AgentHandlers struct {
 	persistDB      *sql.DB  // shared DB for agent persistence (nil = use file)
 	lastSeen       map[string]time.Time // agentID -> last seen time (auto-discovered only)
 	configNotifier configNotifier // PG LISTEN/NOTIFY for multi-pod (nil = standalone)
+	govDeps        *GovernanceDeps // Phase 3A governance observability dependencies
 	// onUpdate is called when agent configs change (e.g., to refresh tool filter).
 	onUpdate func(agents []config.AgentConfig)
 }
@@ -481,7 +482,7 @@ func (h *AgentHandlers) handleByID(w http.ResponseWriter, r *http.Request) {
 		subPath = parts[1]
 	}
 
-	if agentID == "" {
+	if agentID == "" || !isValidAgentID(agentID) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -495,6 +496,8 @@ func (h *AgentHandlers) handleByID(w http.ResponseWriter, r *http.Request) {
 		h.handleRotateToken(w, r, agentID)
 	case "reveal-token":
 		h.handleRevealToken(w, r, agentID)
+	case "compliance", "risk-profile", "coverage", "drift":
+		h.handleGovernanceSubPath(w, r, agentID, subPath)
 	case "":
 		h.handleUpdateAgent(w, r, agentID)
 	default:

@@ -45,6 +45,7 @@ type SearchFilter struct {
 	AgentID  string    // exact match
 	Decision string    // exact match
 	Server   string    // exact match
+	Outcome  string    // exact match on outcome_status (SUCCESS, FAILURE, ERROR)
 	From     time.Time // entries at or after this time
 	To       time.Time // entries at or before this time
 	Limit    int       // max results (0 = default 200)
@@ -66,6 +67,7 @@ type AuditStats struct {
 	ByMode       []CountBucket  `json:"byMode"`
 	ErrorCount   int64          `json:"errorCount"`
 	AvgLatencyMs float64        `json:"avgLatencyMs"`
+	ByOutcome    map[string]int `json:"byOutcome,omitempty"`
 
 	// Dashboard-specific aggregations (excludes system/pseudo entries)
 	BlockedCount int64            `json:"blockedCount"`
