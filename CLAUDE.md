@@ -24,7 +24,8 @@ internal/
                              auto-reconnect, idle cleanup, merged tool registry
   config/                    YAML config loading, validation, persistence
   audit/                     AuditStore interface + SQLite (default) and JSONL/memory impls.
-                             Compliance score persistence also lives here.
+                             Compliance score persistence (global + per-agent). outcome_status
+                             column (SUCCESS/FAILURE/ERROR). Stats support agent + server filters.
   detect/                    Zero-config auto-detection: tool risk profiling (operational +
                              governance 5-dimension classification), content regex (PII, creds,
                              SQL), suspicious sequences, workflow discovery, argument diffing,
@@ -409,6 +410,7 @@ All drift is strictly per-agent. Agent A calling `execute_sql` and Agent B calli
 | `model_aliases` | Virtual model names → provider + model resolution |
 | `model_config` | Key-value global model proxy settings (default_model, selection_strategy, inference_fallback) |
 | `provider_credentials` | Multiple API keys per provider (weighted rotation, rate-limit tracking) |
+| `agent_compliance_scores` | Per-agent daily compliance scores (3 pillars, band, trend) |
 
 ### Multi-Pod Sync (PostgreSQL + LISTEN/NOTIFY)
 
@@ -445,6 +447,7 @@ web/
       layout/     Layout.tsx (sidebar + content), Sidebar.tsx (collapsible nav)
       ui/         shadcn components: Button, Badge, Card, Input, Label, Dialog, Tooltip, etc.
       ActivityPage.tsx, InsightsPage.tsx, ServersList.tsx, AgentsList.tsx,
+      AgentOpsCards.tsx, ServerOpsCards.tsx,
       RulesEditor.tsx, ModelsPlaceholder.tsx, SettingsTab.tsx, DocsTab.tsx
     hooks/        use-sse.ts (EventSource + auto-reconnect), use-theme.ts (dark/light)
     stores/       gateway-store.ts (SSE init config), feed-store.ts (live entries), stats-store.ts (audit-backed 24h stats)
@@ -477,7 +480,7 @@ web/
 - Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
 - Light + dark themes via `data-theme` attribute
 
-**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Servers and Agents use shadcn for forms/sheets but retain inline styles in detail panels. FeedRow, FeedList, AgentPanel, StatsStrip, ServersList detail still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
+**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Agents and Servers now have Config/Ops tabs with governance observability (Phase 3A). Agent Ops: compliance strip, drift, coverage, activity, risk profile, compliance trend, model cost. Server Ops: health strip, risk profile, coverage, call activity, top callers, connection history. FeedRow, FeedList, AgentPanel, StatsStrip still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
 
 **CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors. The `html, body { overflow: hidden }` prevents viewport-level scrollbar shifts.
 
@@ -490,6 +493,8 @@ web/
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
 - **ModelsPage** (`web/src/components/ModelsPage.tsx`): Full Models page with 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers with Config/Ops sub-tabs.
+- **AgentOpsCards** (`web/src/components/AgentOpsCards.tsx`): Agent Operations tab components — compliance strip (OpsStatChip with { + } pillar grouping), DriftCard (progressive BUILDING/SHADOW/ACTIVE), CoverageCard (risk-weighted %, ungoverned Sheet), ActivityCard (stacked bars + hourly chart), RiskProfileCard (distribution bars + all-tools Sheet), ComplianceTrendChart (inline SVG with thresholds), ModelCostCard (budget progress). Exports `ComplianceBandBadge`, `OpsHeader`, `AgentOperationsV2`.
+- **ServerOpsCards** (`web/src/components/ServerOpsCards.tsx`): Server Operations tab — health strip, risk profile (DistributionBar), governance coverage, call activity (ActivityBar + HourlyChart), top callers, connection history. Exports reusable `DistributionBar`, `ActivityBar`, `HourlyChart`.
 
 ### Standardized UI Primitives
 
@@ -499,7 +504,7 @@ Three shared components enforce visual consistency across all dashboard pages. *
 - `SubTabBar` — container with `border-b border-border px-5 bg-card`. Accepts `trailing` slot for right-aligned controls.
 - `SubTab` — individual tab: `text-sm font-medium`, icon `size={14}`, active = `border-b-primary font-semibold`.
 - `DetailTabBar` — variant for master-detail right panels (adds `-mx-5 px-5 mb-5` to span full panel width).
-- Used by: Activity (Live/Audit/Sequences), Rules (MCP Tools/Models), Models (Providers/Aliases/Pricing), Agent detail (Config/Ops), Provider detail (Config/Ops).
+- Used by: Activity (Live/Audit/Sequences), Rules (MCP Tools/Models), Models (Providers/Aliases/Pricing), Agent detail (Config/Ops), Provider detail (Config/Ops), Server detail (Config/Ops).
 
 **DataTable** (`web/src/components/ui/data-table.tsx`): Flat table primitives — no outer border, no rounded corners.
 - `TableHeader` — grid header: `text-[11px] font-medium text-muted-foreground uppercase tracking-wider`, `px-5 py-2.5`, `border-b border-border`.
@@ -517,9 +522,10 @@ Three shared components enforce visual consistency across all dashboard pages. *
 
 **SectionHeader** (`web/src/components/ui/section-header.tsx`): Section title + description for detail panels and content areas.
 - Title: `text-sm font-semibold text-foreground`. Description: `text-xs text-muted-foreground`.
-- Optional `children` slot for right-aligned actions (buttons, links).
+- Default `border-b border-border pb-2` on every section header (horizontal divider line).
+- Optional `children` slot for right-aligned actions (buttons, links). Border stops before trailing content.
 - Always use this for section headers in detail panels — never use `text-[10px] uppercase tracking-wider`.
-- Used by: Provider Config/Ops, Agent Config/Ops, Server detail, Aliases/Pricing/Routing tabs.
+- Used by: Provider Config/Ops, Agent Config/Ops, Server Config/Ops, Aliases/Pricing/Routing tabs.
 
 ### Content Area Layout Patterns
 
