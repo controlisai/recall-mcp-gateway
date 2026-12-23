@@ -61,13 +61,13 @@ function OpsStatChip({ value, suffix, label, description, color }: {
   value: number; suffix: string; label: string; description: string; color: string
 }) {
   return (
-    <div className="flex items-center gap-4 flex-1 py-2 px-3">
-      <span className="font-mono text-xl font-bold shrink-0 tabular-nums" style={{ color, letterSpacing: '-0.02em' }}>
-        {value}<span className="text-sm font-normal text-muted-foreground ml-0.5">{suffix}</span>
+    <div className="flex items-center justify-center gap-2 flex-1 py-1 px-2">
+      <span className="font-mono text-base font-bold shrink-0 tabular-nums" style={{ color, letterSpacing: '-0.02em' }}>
+        {value}<span className="text-xs font-normal text-muted-foreground ml-0.5">{suffix}</span>
       </span>
       <div className="min-w-0">
-        <div className="text-sm text-foreground truncate">{label}</div>
-        <div className="text-xs text-muted-foreground truncate">{description}</div>
+        <div className="text-xs text-foreground truncate">{label}</div>
+        <div className="text-[11px] text-muted-foreground truncate">{description}</div>
       </div>
     </div>
   )
@@ -76,28 +76,28 @@ function OpsStatChip({ value, suffix, label, description, color }: {
 export function OpsHeader({ compliance }: { compliance: AgentCompliance | null }) {
   if (!compliance) {
     return (
-      <div className="-mx-5 flex items-center border-y border-border bg-muted/30 px-5" style={{ minHeight: '48px' }}>
-        <div className="text-xs text-muted-foreground">Loading compliance data...</div>
+      <div className="flex-1 flex items-center">
+        <div className="text-xs text-muted-foreground">Loading compliance...</div>
       </div>
     )
   }
   const c = compliance.components
   const scoreColor = compliance.score > 800 ? 'var(--green)' : compliance.score > 500 ? 'var(--amber)' : 'var(--red)'
   return (
-    <div className="-mx-5 flex items-center border-y border-border bg-muted/30 px-5">
+    <div className="flex-1 flex items-center">
       <OpsStatChip value={compliance.score} suffix="/ 1000" label={compliance.band}
-        description="Compliance score" color={scoreColor} />
+        description="Compliance" color={scoreColor} />
       <div className="w-px self-stretch my-1 bg-border shrink-0" />
-      <OpsStatChip value={c.tool_governance} suffix="/ 400" label="tool governance"
-        description="Governed high-risk tools"
+      <OpsStatChip value={c.tool_governance} suffix="/ 400" label="tool gov"
+        description="Governed tools"
         color={c.tool_governance > 280 ? 'var(--green)' : c.tool_governance > 160 ? 'var(--amber)' : 'var(--red)'} />
       <div className="w-px self-stretch my-1 bg-border shrink-0" />
-      <OpsStatChip value={c.signal_safety} suffix="/ 300" label="signal safety"
-        description="Inverse of signal rate"
+      <OpsStatChip value={c.signal_safety} suffix="/ 300" label="signals"
+        description="Signal safety"
         color={c.signal_safety > 210 ? 'var(--green)' : c.signal_safety > 120 ? 'var(--amber)' : 'var(--red)'} />
       <div className="w-px self-stretch my-1 bg-border shrink-0" />
-      <OpsStatChip value={c.ops_readiness} suffix="/ 300" label="ops readiness"
-        description="Auth, baselines, budget, scoping"
+      <OpsStatChip value={c.ops_readiness} suffix="/ 300" label="ops"
+        description="Readiness"
         color={c.ops_readiness > 210 ? 'var(--green)' : c.ops_readiness > 120 ? 'var(--amber)' : 'var(--red)'} />
     </div>
   )
@@ -806,6 +806,28 @@ export function AgentOperationsV2({ agent, entries, servers }: {
 
   return (
     <div>
+      {/* Compliance score + pillar breakdown */}
+      {compliance && (
+        <div className="flex items-center mb-5">
+          <OpsStatChip value={compliance.score} suffix="/ 1000" label={compliance.band}
+            description="Compliance score"
+            color={compliance.score > 800 ? 'var(--green)' : compliance.score > 500 ? 'var(--amber)' : 'var(--red)'} />
+          <span className="text-lg text-muted-foreground/40 shrink-0 font-light">&#123;</span>
+          <OpsStatChip value={compliance.components.tool_governance} suffix="/ 400" label="tool governance"
+            description="Governed high-risk tools"
+            color={compliance.components.tool_governance > 280 ? 'var(--green)' : compliance.components.tool_governance > 160 ? 'var(--amber)' : 'var(--red)'} />
+          <span className="text-sm text-muted-foreground/40 shrink-0">+</span>
+          <OpsStatChip value={compliance.components.signal_safety} suffix="/ 300" label="signal safety"
+            description="Inverse of signal rate"
+            color={compliance.components.signal_safety > 210 ? 'var(--green)' : compliance.components.signal_safety > 120 ? 'var(--amber)' : 'var(--red)'} />
+          <span className="text-sm text-muted-foreground/40 shrink-0">+</span>
+          <OpsStatChip value={compliance.components.ops_readiness} suffix="/ 300" label="ops readiness"
+            description="Auth, baselines, budget, scoping"
+            color={compliance.components.ops_readiness > 210 ? 'var(--green)' : compliance.components.ops_readiness > 120 ? 'var(--amber)' : 'var(--red)'} />
+          <span className="text-lg text-muted-foreground/40 shrink-0 font-light">&#125;</span>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-8 mb-7">
         <DriftCard drift={drift} />
         <CoverageCard coverage={coverage} checks={compliance?.checks} />

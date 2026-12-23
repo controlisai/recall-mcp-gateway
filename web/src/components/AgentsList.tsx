@@ -34,7 +34,7 @@ import {
   type BudgetStatus,
 } from '@/lib/api'
 import type { ToolProfile } from '@/lib/types'
-import { AgentOperationsV2, ComplianceBandBadge, OpsHeader } from './AgentOpsCards'
+import { AgentOperationsV2, ComplianceBandBadge } from './AgentOpsCards'
 import { fetchAgentCompliance, type AgentCompliance } from '@/lib/api'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
@@ -518,7 +518,18 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             <h3 className="text-base font-semibold text-foreground font-mono">{agent.id}</h3>
             {sourceBadge(agent.source)}
           </div>
-          <div className="text-xs text-muted-foreground">{callCount} calls</div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{callCount} calls</span>
+            {compliance && (
+              <>
+                <span>&middot;</span>
+                <span className="font-mono font-semibold" style={{
+                  color: compliance.score > 800 ? 'var(--green)' : compliance.score > 500 ? 'var(--amber)' : 'var(--red)',
+                }}>{compliance.score}</span>
+                <ComplianceBandBadge band={compliance.band} />
+              </>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {canDelete && (
@@ -526,9 +537,6 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           )}
         </div>
       </div>
-
-      {/* Compliance strip — always visible under agent title */}
-      <OpsHeader compliance={compliance} />
 
       {/* Config / Operations tabs */}
       <DetailTabBar>
