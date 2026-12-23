@@ -94,6 +94,10 @@ type Pool struct {
 	// Hash of last registry state to skip redundant onRegistryRebuilt callbacks
 	lastRegistryHash uint64
 
+	// Schema change detection (C6)
+	previousSchemas map[string][]mcp.Tool     // serverName → tools from last rebuild
+	schemaChanges   map[string][]SchemaChange // serverName → ring buffer (max 50)
+
 	// Global MCP header mode default (per-server overrides in ServerConfig)
 	globalHeaderMode string
 }
@@ -112,8 +116,10 @@ func NewPool(servers []config.ServerConfig, oauth *OAuthConnector) *Pool {
 		reconnectSema: make(chan struct{}, maxConcurrentReconnects),
 		healthStop:    make(chan struct{}),
 		idleStop:      make(chan struct{}),
-		alertedDown:   make(map[string]bool),
-		events:        make(map[string][]ConnectionEvent),
+		alertedDown:     make(map[string]bool),
+		events:          make(map[string][]ConnectionEvent),
+		previousSchemas: make(map[string][]mcp.Tool),
+		schemaChanges:   make(map[string][]SchemaChange),
 	}
 }
 
@@ -891,6 +897,16 @@ func (p *Pool) Configs() []config.ServerConfig {
 	return result
 }
 
+// SchemaChanges returns recent schema changes for a server.
+func (p *Pool) SchemaChanges(serverName string) []SchemaChange {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	changes := p.schemaChanges[serverName]
+	result := make([]SchemaChange, len(changes))
+	copy(result, changes)
+	return result
+}
+
 // Close shuts down all upstream connections with graceful drain.
 // Stops health check and idle checker, waits for in-flight calls (up to 10s), then closes.
 func (p *Pool) Close() {
@@ -1512,6 +1528,24 @@ func (p *Pool) rebuildRegistry() {
 		return
 	}
 	p.lastRegistryHash = hash
+
+	// C6: Detect schema changes by diffing previous vs current tool lists
+	p.mu.Lock()
+	for name, currentTools := range serverTools {
+		if prev, hasPrev := p.previousSchemas[name]; hasPrev {
+			if diffs := DiffTools(name, prev, currentTools); len(diffs) > 0 {
+				changes := p.schemaChanges[name]
+				changes = append(changes, diffs...)
+				if len(changes) > 50 {
+					changes = changes[len(changes)-50:]
+				}
+				p.schemaChanges[name] = changes
+				slog.Info("schema changes detected", "component", "pool", "server", name, "changes", len(diffs))
+			}
+		}
+		p.previousSchemas[name] = currentTools
+	}
+	p.mu.Unlock()
 
 	slog.Info("registry rebuilt", "component", "pool", "tools", toolCount, "collisions", collisions)
 

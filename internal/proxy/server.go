@@ -65,6 +65,7 @@ type Server struct {
 	alertDetector *alerts.Detector
 	alertWebhook  *alerts.WebhookSender
 	safety        *detect.SafetyMonitor
+	correlation   *baseline.CorrelationTracker
 	skipLocalRules bool   // skip proxy rules when engine bridge is connected
 	clientTTLMs    int64  // TTL in ms for ListTools response to clients
 	sessionClients    sync.Map // sessionID -> client name (from MCP initialize)
@@ -95,8 +96,9 @@ type ServerConfig struct {
 	Latency        *baseline.LatencyTracker
 	AlertDetector  *alerts.Detector
 	AlertWebhook   *alerts.WebhookSender
-	SafetyMonitor  *detect.SafetyMonitor
-	SkipLocalRules bool   // skip proxy rules when engine connected (default true)
+	SafetyMonitor      *detect.SafetyMonitor
+	CorrelationTracker *baseline.CorrelationTracker
+	SkipLocalRules     bool   // skip proxy rules when engine connected (default true)
 	ClientTTLMs    int64  // TTL in ms for ListTools response to clients (default 30000)
 }
 
@@ -137,6 +139,7 @@ func NewServer(cfg ServerConfig) *Server {
 		alertDetector:  cfg.AlertDetector,
 		alertWebhook:   cfg.AlertWebhook,
 		safety:         cfg.SafetyMonitor,
+		correlation:    cfg.CorrelationTracker,
 		skipLocalRules: cfg.SkipLocalRules,
 		clientTTLMs:    cfg.ClientTTLMs,
 	}
@@ -1179,6 +1182,11 @@ func (s *Server) recordBaseline(agentID, tool, serverName string, isError bool, 
 
 	if s.latency != nil && latencyMs > 0 {
 		s.latency.Record(serverName, latencyMs, isError)
+	}
+
+	// D1: Cross-agent correlation tracking
+	if s.correlation != nil {
+		s.correlation.Record(agentID, serverName, isError)
 	}
 }
 

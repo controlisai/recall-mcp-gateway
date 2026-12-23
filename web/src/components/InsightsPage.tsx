@@ -10,12 +10,14 @@ import {
   fetchRulesConfig,
   fetchAllDataFlows,
   fetchRuleStats,
+  fetchDecisionQualitySummary,
   type AgentConfig,
   type RuleEntry,
   type Recommendation,
   type CompliancePreview,
   type DataFlow,
   type RuleStatsResult,
+  type DecisionQualitySummary,
 } from '@/lib/api'
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, warning: 3 }
@@ -29,6 +31,10 @@ const recCategories: Record<string, { label: string; color: string }> = {
   destructive_sql: { label: 'Security', color: 'var(--red)' },
   suspicious_sequence: { label: 'Security', color: 'var(--red)' },
   rate_limit: { label: 'Performance', color: 'var(--amber)' },
+  high_friction_rule: { label: 'Policy', color: 'var(--amber)' },
+  low_capability_agent: { label: 'Security', color: 'var(--red)' },
+  unreliable_tool: { label: 'Reliability', color: 'var(--amber)' },
+  dead_rules: { label: 'Policy', color: 'var(--muted)' },
 }
 
 const bandColor: Record<string, string> = {
@@ -45,6 +51,7 @@ export function InsightsPage() {
   const [recFilter, setRecFilter] = useState<string | null>(null)
   const [dataFlows, setDataFlows] = useState<DataFlow[]>([])
   const [policyHealth, setPolicyHealth] = useState<RuleStatsResult | null>(null)
+  const [decisionQuality, setDecisionQuality] = useState<DecisionQualitySummary | null>(null)
   const entries = useFeedStore(s => s.entries)
 
   // PII signals from model calls in the feed
@@ -76,6 +83,7 @@ export function InsightsPage() {
       setCompliance(insightData.compliancePreview || null)
       fetchAllDataFlows().then(d => setDataFlows(d.flows ?? [])).catch(() => {})
       fetchRuleStats('7d').then(setPolicyHealth).catch(() => {})
+      fetchDecisionQualitySummary().then(setDecisionQuality).catch(() => {})
     } catch (e) {
       console.error('Failed to load understand data:', e)
     }
@@ -272,6 +280,33 @@ export function InsightsPage() {
                 </div>
               )}
             </div>
+
+            {/* Decision Quality Summary (Phase 4) */}
+            {decisionQuality && (
+              <div className="mt-5 rounded-lg border border-border p-4">
+                <div className="flex items-center gap-1.5 mb-2">
+                  <ShieldCheck size={14} className="text-muted-foreground" />
+                  <span className="text-xs font-semibold text-foreground">Decision Quality</span>
+                </div>
+                {decisionQuality.stage === 'building' ? (
+                  <div className="text-xs text-muted-foreground">
+                    Building — need ~100 governance decisions with outcomes. Progress: {decisionQuality.total_decisions}/100.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="text-xs text-muted-foreground">
+                      Across all agents: <span className="font-mono font-semibold" style={{
+                        color: decisionQuality.accuracy >= 0.9 ? 'var(--green)' : decisionQuality.accuracy >= 0.7 ? 'var(--amber)' : 'var(--red)'
+                      }}>{(decisionQuality.accuracy * 100).toFixed(0)}%</span> accurate ({decisionQuality.total_decisions} decisions)
+                    </div>
+                    <div className="flex gap-4 text-xs text-muted-foreground">
+                      <span>FP: <span className="font-mono">{(decisionQuality.false_positive_rate * 100).toFixed(1)}%</span></span>
+                      <span>FN: <span className="font-mono">{(decisionQuality.false_negative_rate * 100).toFixed(1)}%</span></span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* PII in Prompts card */}
             <div className="mt-5 rounded-lg border border-border p-4">

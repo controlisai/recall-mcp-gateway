@@ -558,6 +558,9 @@ func main() {
 	// Safety monitor (structural safety rails)
 	safetyMonitor := detect.NewSafetyMonitor()
 
+	// Cross-agent correlation tracker (D1)
+	correlationTracker := baseline.NewCorrelationTracker()
+
 	// Engine bridge (connected mode)
 	var bridge *engine.Bridge
 	if cfg.IsConnectedMode() {
@@ -595,8 +598,9 @@ func main() {
 		Latency:       latencyTracker,
 		AlertDetector: alertDetector,
 		AlertWebhook:  alertWebhook,
-		SafetyMonitor: safetyMonitor,
-		SkipLocalRules: cfg.ShouldSkipLocalRules(),
+		SafetyMonitor:      safetyMonitor,
+		CorrelationTracker: correlationTracker,
+		SkipLocalRules:     cfg.ShouldSkipLocalRules(),
 		ClientTTLMs:    cfg.Proxy.ClientTTLMs,
 	})
 
@@ -742,6 +746,11 @@ func main() {
 	admin.NewToolReliabilityHandlers(auditor).RegisterRoutes(mux)
 	admin.NewRulesStatsHandlers(auditor, ruleEngine).RegisterRoutes(mux)
 	admin.NewExportHandlers(auditor).RegisterRoutes(mux)
+	// Phase 4: aggregate evals
+	var evalsAgentProvider admin.AgentProvider
+	// Set after agentHandlers creation below
+	evalsHandlers := admin.NewEvalsHandlers(auditor, func() []config.AgentConfig { return evalsAgentProvider() })
+	evalsHandlers.RegisterRoutes(mux)
 	// Runtime config handler — hot-reload header mode, approval TTL, origins
 	configHandlers := admin.NewConfigHandlers(admin.ConfigHandlersConfig{
 		ProxyServer:   proxyServer,
@@ -768,6 +777,8 @@ func main() {
 	auth.Swap(agentHandlers.Agents())
 	// Wire agent provider so recommendation engine and insights consider blockedTools
 	recEngine.SetAgentProvider(agentHandlers.Agents)
+	recEngine.SetAuditor(auditor)
+	evalsAgentProvider = agentHandlers.Agents
 	insightsAgentProvider = agentHandlers.Agents
 	// Wire Phase 3A governance observability dependencies + Phase 1 detection features
 	agentHandlers.SetGovernanceDeps(admin.GovernanceDeps{

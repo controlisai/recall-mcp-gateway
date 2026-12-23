@@ -46,6 +46,26 @@ func (h *ServerManagementHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/servers/remove/", h.handleRemove)
 	mux.HandleFunc("/admin/v1/servers/config/", h.handleConfig)
 	mux.HandleFunc("/admin/v1/servers/update/", h.handleUpdate)
+	mux.HandleFunc("/admin/v1/servers/schema-changes/", h.handleSchemaChanges)
+}
+
+func (h *ServerManagementHandlers) handleSchemaChanges(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	serverName := strings.TrimPrefix(r.URL.Path, "/admin/v1/servers/schema-changes/")
+	if serverName == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "server name required"})
+		return
+	}
+	changes := h.pool.SchemaChanges(serverName)
+	if changes == nil {
+		changes = []upstream.SchemaChange{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"changes": changes})
 }
 
 func (h *ServerManagementHandlers) handleAdd(w http.ResponseWriter, r *http.Request) {

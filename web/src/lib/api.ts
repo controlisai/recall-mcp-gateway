@@ -1062,3 +1062,45 @@ export interface AgentRankingsResult {
 export function fetchAgentRankings() {
   return apiFetch<AgentRankingsResult>('/admin/v1/agents/rankings')
 }
+
+// --- Phase 4: Cross-Entity Features ---
+
+// C6: Schema Change Detection
+export interface SchemaChange {
+  serverName: string
+  toolName: string
+  changeType: 'ADDED' | 'REMOVED' | 'CHANGED'
+  details?: string
+  timestamp: string
+  impact: number // 0=cosmetic, 1=minor, 2=breaking
+}
+
+// D1: Cross-Agent Correlation
+export interface CorrelationEvent {
+  serverName: string
+  triggerAgent: string
+  affectedAgent: string
+  triggerSpike: number
+  affectedError: number
+  timestamp: string
+  confidence: number
+}
+
+export function fetchSchemaChanges(serverName: string) {
+  return apiFetch<{ changes: SchemaChange[] }>(`/admin/v1/servers/schema-changes/${encodeURIComponent(serverName)}`)
+}
+
+// Insights: Decision Quality Summary
+export interface DecisionQualitySummary {
+  total_decisions: number
+  accuracy: number
+  false_positive_rate: number
+  false_negative_rate: number
+  friction_score: number
+  stage: string
+  per_agent: Array<{ agent_id: string; accuracy: number; total: number }>
+}
+
+export function fetchDecisionQualitySummary() {
+  return apiFetch<DecisionQualitySummary>('/admin/v1/evals/decision-quality-summary')
+}

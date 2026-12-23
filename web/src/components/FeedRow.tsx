@@ -131,6 +131,32 @@ function decisionBadge(entry: Entry) {
   )
 }
 
+const safetyRailIcons: Record<string, string> = {
+  loop_detection: '🔁',
+  repetition_guard: '⟳',
+  agentic_depth: '⚡',
+  fanout_rate: '📈',
+}
+
+function safetyBadges(signals: Entry['signals']) {
+  if (!signals) return null
+  const safety = signals.filter(s => s.category === 'safety')
+  if (safety.length === 0) return null
+  return (
+    <>
+      {safety.map((s, i) => (
+        <span key={i} style={{
+          fontSize: '10px', fontWeight: 600, padding: '1px 5px', borderRadius: '3px',
+          background: 'color-mix(in srgb, var(--amber) 15%, transparent)',
+          color: 'var(--amber)', marginLeft: '4px',
+        }} title={s.message}>
+          {safetyRailIcons[s.name] || '⚠'} {s.name.replace(/_/g, ' ')}
+        </span>
+      ))}
+    </>
+  )
+}
+
 function eraBadge(era: string | undefined) {
   if (!era) return null
   const color = era === 'modern' ? 'var(--green)' : 'var(--amber)'
@@ -278,6 +304,7 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
           {eraBadge(entry.protocolEra)}
           {identityBadge(entry.identitySource)}
           {decisionBadge(entry)}
+          {safetyBadges(entry.signals)}
         </div>
 
         {/* Agent / server line */}

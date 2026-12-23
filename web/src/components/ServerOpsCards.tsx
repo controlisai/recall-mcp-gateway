@@ -5,10 +5,12 @@ import { Badge } from '@/components/ui/badge'
 import {
   fetchAuditStats,
   fetchToolReliability,
+  fetchSchemaChanges,
   type AuditStatsResponse,
   type RuleEntry,
   type BaselineEntry,
   type ToolReliabilityResult,
+  type SchemaChange,
 } from '@/lib/api'
 import type { Server, ToolProfile, ConnectionEvent } from '@/lib/types'
 
@@ -145,11 +147,13 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
 }) {
   const [auditStats, setAuditStats] = useState<AuditStatsResponse | null>(null)
   const [toolReliability, setToolReliability] = useState<ToolReliabilityResult | null>(null)
+  const [schemaChanges, setSchemaChanges] = useState<SchemaChange[]>([])
 
   useEffect(() => {
     const from24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
     fetchAuditStats(from24h, undefined, server.name).then(setAuditStats).catch(() => null)
     fetchToolReliability(server.name).then(setToolReliability).catch(() => null)
+    fetchSchemaChanges(server.name).then(r => setSchemaChanges(r.changes ?? [])).catch(() => {})
   }, [server.name])
 
   // Health metrics
@@ -370,6 +374,38 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
             <div className="text-xs text-muted-foreground">No connection events recorded.</div>
           )}
         </div>
+      </div>
+
+      {/* C6: Schema Changes */}
+      <div className="mb-7">
+        <SectionHeader title="Tool Schema Changes" description="Detected differences in upstream tool schemas between refreshes.">
+          <span className="text-xs font-mono text-muted-foreground">{schemaChanges.length > 0 ? `${schemaChanges.length} change${schemaChanges.length !== 1 ? 's' : ''}` : 'none detected'}</span>
+        </SectionHeader>
+        {schemaChanges.length > 0 ? (
+          <div className="divide-y divide-border/50">
+            {schemaChanges.slice(-10).reverse().map((c, i) => {
+              const color = c.changeType === 'ADDED' ? 'var(--green)' : c.changeType === 'REMOVED' ? 'var(--red)' : 'var(--amber)'
+              const ago = new Date(c.timestamp).getTime() > 0
+                ? `${Math.round((Date.now() - new Date(c.timestamp).getTime()) / 60000)}m ago`
+                : ''
+              return (
+                <div key={i} className="flex items-center justify-between py-1.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Badge className="text-[10px] px-1.5 py-0" style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color, border: 'none' }}>{c.changeType}</Badge>
+                    <span className="font-mono text-foreground">{c.toolName}</span>
+                    {c.details && <span className="text-muted-foreground">— {c.details}</span>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {c.impact >= 2 && <Badge className="text-[10px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', color: 'var(--red)', border: 'none' }}>breaking</Badge>}
+                    <span className="text-muted-foreground">{ago}</span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="text-xs text-muted-foreground">No tool schema changes detected since startup. Checked on every tool list refresh.</div>
+        )}
       </div>
     </div>
   )
