@@ -202,18 +202,20 @@ export function InsightsPage() {
                 <ArrowRightLeft size={14} className="text-muted-foreground" />
                 <span className="text-xs font-semibold text-foreground">Sensitive Data Flows</span>
               </div>
-              {dataFlows.length > 0 ? (
+              {(() => {
+                const highRiskFlows = dataFlows.filter(f => f.risk === 'high')
+                return dataFlows.length > 0 ? (
                 <div className="space-y-2">
-                  {dataFlows.filter(f => f.risk === 'high').length > 0 && (
+                  {highRiskFlows.length > 0 && (
                     <div className="flex items-baseline gap-1.5 mb-1">
                       <span className="text-xs font-semibold" style={{ color: 'var(--red)' }}>
-                        {dataFlows.filter(f => f.risk === 'high').length} HIGH
+                        {highRiskFlows.length} HIGH
                       </span>
-                      <span className="text-xs text-muted-foreground">risk flow{dataFlows.filter(f => f.risk === 'high').length !== 1 ? 's' : ''}</span>
+                      <span className="text-xs text-muted-foreground">risk flow{highRiskFlows.length !== 1 ? 's' : ''}</span>
                     </div>
                   )}
-                  {dataFlows.slice(0, 5).map((f, i) => (
-                    <div key={i} className="text-xs">
+                  {dataFlows.slice(0, 5).map((f) => (
+                    <div key={`${f.dataType}-${f.entryTool}`} className="text-xs">
                       <span className="font-mono font-semibold" style={{ color: f.risk === 'high' ? 'var(--red)' : 'var(--amber)' }}>
                         {f.dataType}
                       </span>
@@ -232,7 +234,8 @@ export function InsightsPage() {
                 <div className="text-xs text-muted-foreground">
                   No PII or credential movement detected across tool call chains. Data flow tracking monitors how sensitive content enters through one tool and exits through another.
                 </div>
-              )}
+              )
+              })()}
             </div>
 
             {/* PII in Prompts card */}

@@ -46,7 +46,11 @@ function ArgDiffSection({ agentId, tool }: { agentId: string; tool: string }) {
 
   useEffect(() => {
     if (!agentId || !tool) return
-    fetchCallDiff(agentId, tool).then(d => { setDiff(d); setLoaded(true) }).catch(() => setLoaded(true))
+    let stale = false
+    fetchCallDiff(agentId, tool)
+      .then(d => { if (!stale) { setDiff(d); setLoaded(true) } })
+      .catch(() => { if (!stale) setLoaded(true) })
+    return () => { stale = true }
   }, [agentId, tool])
 
   if (!loaded || !diff?.diff) return null
