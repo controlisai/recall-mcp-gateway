@@ -1121,6 +1121,59 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           </div>
         )}
 
+        {/* Monitoring Config */}
+        <div>
+          <SectionHeader title="Monitoring" description="Behavioral dimensions and safety rails tracked for this agent. All enabled by default." />
+          {(() => {
+            const m = agent.monitoring || { toolDistribution: true, outcome: true, volume: true, sequence: true, riskProfile: true }
+            return (
+              <div className="space-y-2">
+                <div className="text-xs text-muted-foreground font-semibold">Drift Dimensions</div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  {[
+                    ['toolDistribution', 'Tool distribution'],
+                    ['outcome', 'Outcome'],
+                    ['volume', 'Volume'],
+                    ['sequence', 'Sequence'],
+                    ['riskProfile', 'Risk profile'],
+                  ].map(([key, label]) => (
+                    <span key={key} className="flex items-center gap-1">
+                      <span style={{ color: (m as Record<string, boolean>)[key] !== false ? 'var(--green)' : 'var(--red)' }}>
+                        {(m as Record<string, boolean>)[key] !== false ? '✓' : '✕'}
+                      </span>
+                      <span className="text-muted-foreground">{label}</span>
+                    </span>
+                  ))}
+                </div>
+                <div className="text-xs text-muted-foreground font-semibold mt-2">Safety Rails</div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  {[
+                    ['loopDetection', 'Loop detection'],
+                    ['repetitionGuard', 'Repetition guard'],
+                    ['agenticDepth', 'Agentic depth'],
+                    ['fanoutRate', 'Fan-out rate'],
+                  ].map(([key, label]) => {
+                    const cfg = (m as Record<string, { enabled?: boolean; mode?: string } | undefined>)[key]
+                    const enabled = cfg?.enabled !== false
+                    const mode = cfg?.mode || 'observe'
+                    return (
+                      <span key={key} className="flex items-center gap-1">
+                        <span style={{ color: enabled ? 'var(--green)' : 'var(--red)' }}>
+                          {enabled ? '✓' : '✕'}
+                        </span>
+                        <span className="text-muted-foreground">{label}</span>
+                        {enabled && mode === 'block' && (
+                          <Badge className="text-[9px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', color: 'var(--red)', border: 'none' }}>block</Badge>
+                        )}
+                      </span>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })()}
+        </div>
+
         </div>{/* end RIGHT COLUMN */}
 
       </div>{/* end 2-col grid */}

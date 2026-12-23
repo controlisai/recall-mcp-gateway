@@ -341,6 +341,9 @@ func (s *Server) ErrorAnalyzer() *detect.ErrorAnalyzer { return s.errorAnalyzer 
 // SafetyMonitor returns the safety rail monitor.
 func (s *Server) SafetyMonitor() *detect.SafetyMonitor { return s.safety }
 
+// CorrelationTracker returns the cross-agent correlation tracker.
+func (s *Server) CorrelationTracker() *baseline.CorrelationTracker { return s.correlation }
+
 
 // UnusedTools returns the unused tool tracker.
 func (s *Server) UnusedTools() *detect.UnusedToolTracker { return s.unusedTools }

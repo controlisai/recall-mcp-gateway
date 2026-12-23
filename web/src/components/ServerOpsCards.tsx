@@ -6,11 +6,13 @@ import {
   fetchAuditStats,
   fetchToolReliability,
   fetchSchemaChanges,
+  fetchServerCorrelations,
   type AuditStatsResponse,
   type RuleEntry,
   type BaselineEntry,
   type ToolReliabilityResult,
   type SchemaChange,
+  type CorrelationEvent,
 } from '@/lib/api'
 import type { Server, ToolProfile, ConnectionEvent } from '@/lib/types'
 
@@ -148,12 +150,14 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
   const [auditStats, setAuditStats] = useState<AuditStatsResponse | null>(null)
   const [toolReliability, setToolReliability] = useState<ToolReliabilityResult | null>(null)
   const [schemaChanges, setSchemaChanges] = useState<SchemaChange[]>([])
+  const [correlations, setCorrelations] = useState<CorrelationEvent[]>([])
 
   useEffect(() => {
     const from24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
     fetchAuditStats(from24h, undefined, server.name).then(setAuditStats).catch(() => null)
     fetchToolReliability(server.name).then(setToolReliability).catch(() => null)
     fetchSchemaChanges(server.name).then(r => setSchemaChanges(r.changes ?? [])).catch(() => {})
+    fetchServerCorrelations(server.name).then(r => setCorrelations(r.events ?? [])).catch(() => {})
   }, [server.name])
 
   // Health metrics
@@ -407,6 +411,32 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
           <div className="text-xs text-muted-foreground">No tool schema changes detected since startup. Checked on every tool list refresh.</div>
         )}
       </div>
+
+      {/* D1: Cross-Agent Impact Correlation (progressive disclosure) */}
+      {correlations.length > 0 && (
+        <div className="mb-7">
+          <SectionHeader title="Agent Impact Correlation" description="When one agent's behavior affects others on this server.">
+            <span className="text-xs font-mono text-muted-foreground">{correlations.length} pattern{correlations.length !== 1 ? 's' : ''}</span>
+          </SectionHeader>
+          <div className="divide-y divide-border/50">
+            {correlations.slice(-5).reverse().map((e, i) => (
+              <div key={i} className="py-2 text-xs">
+                <div className="flex items-center gap-1 mb-0.5">
+                  <span className="font-mono text-foreground font-medium">{e.triggerAgent}</span>
+                  <span className="text-muted-foreground">volume spike ({e.triggerSpike.toFixed(1)}x)</span>
+                  <span className="text-muted-foreground">→</span>
+                  <span className="font-mono text-foreground font-medium">{e.affectedAgent}</span>
+                  <span className="text-muted-foreground">error rate</span>
+                  <span className="font-mono" style={{ color: 'var(--red)' }}>{(e.affectedError * 100).toFixed(0)}%</span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {new Date(e.timestamp).toLocaleTimeString()}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

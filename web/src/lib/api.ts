@@ -75,6 +75,17 @@ export interface AgentConfig {
   complianceBand?: string
   complianceScore?: number
   complianceTrend?: string // improving, stable, declining
+  monitoring?: {
+    toolDistribution?: boolean
+    outcome?: boolean
+    volume?: boolean
+    sequence?: boolean
+    riskProfile?: boolean
+    loopDetection?: { enabled?: boolean; mode?: string }
+    repetitionGuard?: { enabled?: boolean; mode?: string }
+    agenticDepth?: { enabled?: boolean; mode?: string }
+    fanoutRate?: { enabled?: boolean; mode?: string }
+  }
 }
 
 export interface ServerConfig {
@@ -1099,6 +1110,10 @@ export interface DecisionQualitySummary {
   friction_score: number
   stage: string
   per_agent: Array<{ agent_id: string; accuracy: number; total: number }>
+}
+
+export function fetchServerCorrelations(serverName: string) {
+  return apiFetch<{ events: CorrelationEvent[] }>(`/admin/v1/servers/correlations/${encodeURIComponent(serverName)}`)
 }
 
 export function fetchDecisionQualitySummary() {

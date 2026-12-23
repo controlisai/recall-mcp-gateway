@@ -740,6 +740,7 @@ func main() {
 	if pgNotifier != nil {
 		serverMgmt.SetConfigNotifier(pgNotifier.For("servers"))
 	}
+	serverMgmt.SetCorrelationTracker(correlationTracker)
 	serverMgmt.RegisterRoutes(mux)
 	admin.NewBaselineHandlers(tracker).RegisterRoutes(mux)
 	admin.NewSequenceHandlers(auditor).RegisterRoutes(mux)
