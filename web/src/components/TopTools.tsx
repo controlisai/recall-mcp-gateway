@@ -29,12 +29,7 @@ export function TopTools({ onToolClick }: TopToolsProps) {
 
   if (toolStats.length === 0) {
     return (
-      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" className="text-muted-foreground opacity-30 mx-auto mb-2">
-          <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
-        </svg>
-        <div className="text-xs text-muted-foreground">No tools called yet — your leaderboard awaits</div>
-      </div>
+      <div className="text-xs text-muted-foreground py-2">No tools called in the last 24 hours.</div>
     )
   }
 

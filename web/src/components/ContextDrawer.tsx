@@ -63,14 +63,13 @@ function DrawerSection({ title, children, timeRange }: {
   title: string; children: React.ReactNode; timeRange?: string
 }) {
   return (
-    <div className="bg-card rounded-lg border border-border">
-      <div className="px-3.5 pt-3 pb-2 font-semibold text-sm text-foreground flex items-center justify-between">
-        {title}
-        {timeRange && <span className="text-[11px] font-normal text-muted-foreground">Last {timeRange}</span>}
+    <div>
+      <div className="flex items-center justify-between mb-1">
+        <span className="text-sm font-semibold text-foreground">{title}</span>
+        {timeRange && <span className="text-[11px] text-muted-foreground">Last {timeRange}</span>}
       </div>
-      <div className="px-3.5 pb-3">
-        {children}
-      </div>
+      <div className="border-b border-border mb-2.5" />
+      {children}
     </div>
   )
 }
