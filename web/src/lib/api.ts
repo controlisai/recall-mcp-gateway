@@ -945,3 +945,31 @@ export interface CapabilityProfile {
 export function fetchCapabilityProfile(agentId: string) {
   return apiFetch<CapabilityProfile>(`/admin/v1/agents/${encodeURIComponent(agentId)}/capability`)
 }
+
+// --- C5: Argument Diff ---
+
+export interface ArgumentChange {
+  before: unknown
+  after: unknown
+}
+
+export interface CallDiff {
+  tool: string
+  agent: string
+  diff: {
+    added?: Record<string, unknown>
+    removed?: Record<string, unknown>
+    changed?: Record<string, ArgumentChange>
+  } | null
+  note?: string
+}
+
+export function fetchCallDiff(agentId: string, tool: string) {
+  return apiFetch<CallDiff>(`/admin/v1/calls/_/diff?agentId=${encodeURIComponent(agentId)}&tool=${encodeURIComponent(tool)}`)
+}
+
+// --- C4: All Data Flows (system-wide for Insights) ---
+
+export function fetchAllDataFlows() {
+  return apiFetch<{ flows: DataFlow[] }>('/admin/v1/data-flows')
+}

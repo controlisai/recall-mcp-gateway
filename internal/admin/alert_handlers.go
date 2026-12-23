@@ -5,21 +5,24 @@ import (
 	"net/http"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/alerts"
+	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 )
 
-// AlertHandlers serves alert retrieval endpoints.
+// AlertHandlers serves alert retrieval and detection endpoints.
 type AlertHandlers struct {
-	detector *alerts.Detector
+	detector    *alerts.Detector
+	dataTracker *detect.DataFlowTracker
 }
 
 // NewAlertHandlers creates alert API handlers.
-func NewAlertHandlers(detector *alerts.Detector) *AlertHandlers {
-	return &AlertHandlers{detector: detector}
+func NewAlertHandlers(detector *alerts.Detector, dataTracker *detect.DataFlowTracker) *AlertHandlers {
+	return &AlertHandlers{detector: detector, dataTracker: dataTracker}
 }
 
 // RegisterRoutes mounts alert routes on the mux.
 func (h *AlertHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/alerts/recent", h.handleRecent)
+	mux.HandleFunc("/admin/v1/data-flows", h.handleDataFlows)
 }
 
 func (h *AlertHandlers) handleRecent(w http.ResponseWriter, r *http.Request) {
@@ -58,4 +61,23 @@ func (h *AlertHandlers) handleRecent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(map[string]any{"alerts": recent})
+}
+
+func (h *AlertHandlers) handleDataFlows(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+
+	if h.dataTracker == nil {
+		json.NewEncoder(w).Encode(map[string]any{"flows": []any{}})
+		return
+	}
+
+	flows := h.dataTracker.Flows()
+	if flows == nil {
+		flows = []detect.DataFlow{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"flows": flows})
 }

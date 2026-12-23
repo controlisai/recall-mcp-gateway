@@ -777,7 +777,7 @@ func main() {
 		WorkflowDetector: proxyServer.WorkflowDetector(),
 	})
 	agentHandlers.RegisterRoutes(mux)
-	admin.NewAlertHandlers(alertDetector).RegisterRoutes(mux)
+	admin.NewAlertHandlers(alertDetector, proxyServer.DataFlow()).RegisterRoutes(mux)
 
 	// Subscribe to config changes from other pods.
 	// PG mode: LISTEN/NOTIFY — reload from shared DB on each notification.

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp } from 'lucide-react'
+import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp, ArrowRightLeft } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import { Button } from '@/components/ui/button'
@@ -8,10 +8,12 @@ import {
   fetchInsights,
   dismissRecommendation,
   fetchRulesConfig,
+  fetchAllDataFlows,
   type AgentConfig,
   type RuleEntry,
   type Recommendation,
   type CompliancePreview,
+  type DataFlow,
 } from '@/lib/api'
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, warning: 3 }
@@ -39,6 +41,7 @@ export function InsightsPage() {
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [recFilter, setRecFilter] = useState<string | null>(null)
+  const [dataFlows, setDataFlows] = useState<DataFlow[]>([])
   const entries = useFeedStore(s => s.entries)
 
   // PII signals from model calls in the feed
@@ -68,6 +71,7 @@ export function InsightsPage() {
       setRecs(recData.recommendations || [])
       setDismissedCount(recData.dismissedCount || 0)
       setCompliance(insightData.compliancePreview || null)
+      fetchAllDataFlows().then(d => setDataFlows(d.flows ?? [])).catch(() => {})
     } catch (e) {
       console.error('Failed to load understand data:', e)
     }
@@ -191,6 +195,45 @@ export function InsightsPage() {
 
           <div className="flex-1 min-h-0 overflow-auto p-5">
             <ComplianceSection compliance={compliance} />
+
+            {/* Sensitive Data Flows card (C4) */}
+            <div className="mt-5 rounded-lg border border-border p-4">
+              <div className="flex items-center gap-1.5 mb-2">
+                <ArrowRightLeft size={14} className="text-muted-foreground" />
+                <span className="text-xs font-semibold text-foreground">Sensitive Data Flows</span>
+              </div>
+              {dataFlows.length > 0 ? (
+                <div className="space-y-2">
+                  {dataFlows.filter(f => f.risk === 'high').length > 0 && (
+                    <div className="flex items-baseline gap-1.5 mb-1">
+                      <span className="text-xs font-semibold" style={{ color: 'var(--red)' }}>
+                        {dataFlows.filter(f => f.risk === 'high').length} HIGH
+                      </span>
+                      <span className="text-xs text-muted-foreground">risk flow{dataFlows.filter(f => f.risk === 'high').length !== 1 ? 's' : ''}</span>
+                    </div>
+                  )}
+                  {dataFlows.slice(0, 5).map((f, i) => (
+                    <div key={i} className="text-xs">
+                      <span className="font-mono font-semibold" style={{ color: f.risk === 'high' ? 'var(--red)' : 'var(--amber)' }}>
+                        {f.dataType}
+                      </span>
+                      <span className="text-muted-foreground"> flow: </span>
+                      <span className="font-mono text-foreground">{f.entryTool}</span>
+                      <span className="text-muted-foreground"> → </span>
+                      <span className="font-mono text-foreground">{(f.exitTools ?? []).join(', ')}</span>
+                      <span className="text-muted-foreground"> ({f.occurrences} occurrence{f.occurrences !== 1 ? 's' : ''})</span>
+                    </div>
+                  ))}
+                  {dataFlows.length > 5 && (
+                    <div className="text-xs text-muted-foreground">+{dataFlows.length - 5} more flow{dataFlows.length - 5 !== 1 ? 's' : ''}</div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  No PII or credential movement detected across tool call chains. Data flow tracking monitors how sensitive content enters through one tool and exits through another.
+                </div>
+              )}
+            </div>
 
             {/* PII in Prompts card */}
             <div className="mt-5 rounded-lg border border-border p-4">
