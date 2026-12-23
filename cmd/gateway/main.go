@@ -763,15 +763,21 @@ func main() {
 	// Wire agent provider so recommendation engine and insights consider blockedTools
 	recEngine.SetAgentProvider(agentHandlers.Agents)
 	insightsAgentProvider = agentHandlers.Agents
-	// Wire Phase 3A governance observability dependencies
+	// Wire Phase 3A governance observability dependencies + Phase 1 detection features
 	agentHandlers.SetGovernanceDeps(admin.GovernanceDeps{
-		Profiler:      proxyServer.Profiler(),
-		RuleEngine:    ruleEngine,
-		Tracker:       tracker,
-		Auditor:       auditor,
-		AgentProvider: agentHandlers.Agents,
+		Profiler:         proxyServer.Profiler(),
+		RuleEngine:       ruleEngine,
+		Tracker:          tracker,
+		Auditor:          auditor,
+		AgentProvider:    agentHandlers.Agents,
+		ErrorAnalyzer:    proxyServer.ErrorAnalyzer(),
+		DataFlowTracker:  proxyServer.DataFlow(),
+		AlertDetector:    alertDetector,
+		History:          proxyServer.History(),
+		WorkflowDetector: proxyServer.WorkflowDetector(),
 	})
 	agentHandlers.RegisterRoutes(mux)
+	admin.NewAlertHandlers(alertDetector).RegisterRoutes(mux)
 
 	// Subscribe to config changes from other pods.
 	// PG mode: LISTEN/NOTIFY — reload from shared DB on each notification.

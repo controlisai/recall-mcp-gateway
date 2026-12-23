@@ -175,12 +175,12 @@ export function InsightsPage() {
           </div>
         </div>
 
-        {/* Right column: Compliance Preview */}
+        {/* Right column: Governance Score Preview */}
         <div className="flex-1 flex flex-col overflow-hidden bg-card">
           <div className="flex items-center justify-between px-5 py-3 shrink-0">
             <div className="flex items-center gap-2">
               <ShieldCheck size={16} strokeWidth={1.5} className="text-primary" />
-              <span className="text-sm font-semibold text-foreground">Compliance Preview</span>
+              <span className="text-sm font-semibold text-foreground">Governance Score</span>
             </div>
             <Button variant="outline" size="sm" asChild className="gap-1 text-[11px] h-7">
               <a href="/admin/v1/export/audit" target="_blank">
@@ -404,7 +404,7 @@ function ComplianceSection({ compliance }: { compliance: CompliancePreview | nul
     return (
       <div className="border border-dashed border-border rounded-md text-center py-8 px-5">
         <ShieldCheck size={28} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-2" />
-        <div className="text-[13px] text-muted-foreground">Compliance score available after more data</div>
+        <div className="text-[13px] text-muted-foreground">Governance score available after more data</div>
         <div className="text-xs text-muted-foreground opacity-60 mt-1">{compliance.note}</div>
       </div>
     )

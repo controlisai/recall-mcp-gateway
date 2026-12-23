@@ -157,7 +157,7 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
   const dataDist: Record<string, number> = {}
   let irreversibleCount = 0
   for (const t of tools) {
-    riskDist[t.riskClassification || 'LOW'] = (riskDist[t.riskClassification || 'LOW'] || 0) + 1
+    riskDist[t.riskTier || 'LOW'] = (riskDist[t.riskTier || 'LOW'] || 0) + 1
     blastDist[t.blastRadius || 'LOW'] = (blastDist[t.blastRadius || 'LOW'] || 0) + 1
     dataDist[t.dataSensitivity || 'MINIMAL'] = (dataDist[t.dataSensitivity || 'MINIMAL'] || 0) + 1
     if (t.reversible === false) irreversibleCount++
@@ -175,7 +175,7 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
     }
     return false
   })
-  const highRiskTools = tools.filter(t => t.riskClassification === 'DESTRUCTIVE' || t.riskClassification === 'SENSITIVE')
+  const highRiskTools = tools.filter(t => t.riskTier === 'DESTRUCTIVE' || t.riskTier === 'SENSITIVE')
   const governedHighRisk = highRiskTools.filter(t => governed.includes(t))
   const coveragePct = tools.length > 0 ? (governed.length / tools.length) * 100 : 0
   const highRiskPct = highRiskTools.length > 0 ? (governedHighRisk.length / highRiskTools.length) * 100 : 0
@@ -211,10 +211,10 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
       <div className="grid grid-cols-2 gap-8 mb-7">
         {/* Risk Profile */}
         <div>
-          <SectionHeader title="Risk Profile" description="Governance classification of tools on this server.">
+          <SectionHeader title="Risk Profile" description="Governance dimensions of tools on this server.">
             <span className="text-xs text-muted-foreground font-mono">{tools.length} tools</span>
           </SectionHeader>
-          <DistributionBar label="Risk Classification" description="Operation type — destructive (delete/drop), sensitive (write/execute), or low (read-only)."
+          <DistributionBar label="Risk Tier" description="Operation type — destructive (delete/drop), sensitive (write/execute), or low (read-only)."
             data={riskDist} colorMap={riskColor} order={['DESTRUCTIVE', 'SENSITIVE', 'LOW']} />
           <DistributionBar label="Blast Radius" description="Impact scope if something goes wrong — from single record to entire system."
             data={blastDist} colorMap={blastColor} order={['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']} />

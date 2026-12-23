@@ -139,8 +139,8 @@ export function AgentPanel({ agentId, onClose }: AgentPanelProps) {
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {srvTools.map(t => {
-                    const lc = t.classification.toLowerCase()
-                    const cls = classColors[lc] || { bg: 'rgba(255,255,255,0.06)', color: 'var(--muted)', label: t.classification }
+                    const lc = t.category.toLowerCase()
+                    const cls = classColors[lc] || { bg: 'rgba(255,255,255,0.06)', color: 'var(--muted)', label: t.category }
                     const isHigh = ['critical', 'high', 'destructive', 'external_comm', 'write'].includes(lc)
                     return (
                       <span key={t.name} className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded border border-border bg-background">

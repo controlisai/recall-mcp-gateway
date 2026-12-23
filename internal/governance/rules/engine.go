@@ -74,7 +74,7 @@ func (e *Engine) SetDefaultAction(action string) {
 // EvalContext provides optional context about the tool being evaluated.
 type EvalContext struct {
 	ServerName     string
-	Classification string
+	Category string
 	Archetype      string // agent archetype for per-archetype action resolution
 	RuleType       string // "mcp" (default) or "model" — filters rules by type
 }
@@ -119,7 +119,7 @@ func (e *Engine) EvaluateWithContext(agentID, toolName string, ctx EvalContext, 
 		}
 
 		// Check classification scope
-		if rule.Classification != "" && ctx.Classification != "" && rule.Classification != ctx.Classification {
+		if rule.Category != "" && ctx.Category != "" && rule.Category != ctx.Category {
 			continue
 		}
 

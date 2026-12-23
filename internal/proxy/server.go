@@ -230,9 +230,9 @@ func NewServer(cfg ServerConfig) *Server {
 					continue
 				}
 				// Classification-based hide: match tool's auto-classified risk type
-				if rule.Classification != "" {
+				if rule.Category != "" {
 					profile := s.profiler.GetProfile(tool.Name)
-					if profile == nil || !strings.EqualFold(profile.Classification, rule.Classification) {
+					if profile == nil || !strings.EqualFold(profile.Category, rule.Category) {
 						continue
 					}
 				}
@@ -618,7 +618,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 		evalCtx := rules.EvalContext{ServerName: route.ServerName, Archetype: archetype}
 		if !consentGranted {
 		if profile := s.profiler.GetProfile(exposedName); profile != nil {
-			evalCtx.Classification = profile.Classification
+			evalCtx.Category = profile.Category
 		}
 		if s.skipLocalRules && s.bridge != nil && s.bridge.IsConfigured() {
 			// Platform is the single governance authority — skip local rules
@@ -628,7 +628,7 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			if decision.Action != "allow" {
 				slog.Warn("tool call blocked", "component", "proxy", "tool", exposedName, "agent", agentID, "decision", decision.Action, "rule", decision.Rule, "reason", decision.Reason)
 			} else if s.ruleEngine.RuleCount() > 0 {
-				slog.Debug("tool call allowed (no match)", "component", "proxy", "tool", exposedName, "agent", agentID, "server", evalCtx.ServerName, "classification", evalCtx.Classification, "rules", s.ruleEngine.RuleCount())
+				slog.Debug("tool call allowed (no match)", "component", "proxy", "tool", exposedName, "agent", agentID, "server", evalCtx.ServerName, "category", evalCtx.Category, "rules", s.ruleEngine.RuleCount())
 			}
 		}
 		} // end !consentGranted

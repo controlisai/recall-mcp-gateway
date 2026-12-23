@@ -65,12 +65,12 @@ export interface Server {
 export interface ToolProfile {
   name: string
   server: string
-  classification: string
+  category: string
   riskLevel?: string
   riskReasons?: string[]
   inputRisk?: string
-  // Governance classification (Phase 3A)
-  riskClassification?: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
+  // Governance dimensions (Phase 3A)
+  riskTier?: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
   blastRadius?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   reversible?: boolean
   dataSensitivity?: 'MINIMAL' | 'PII' | 'PHI'

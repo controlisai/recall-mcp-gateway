@@ -136,7 +136,7 @@ export function usePageStats(page: PageId): PageStats | null {
       return {
         items: [
           { icon: 'bot', label: 'agents', value: realAgents.length, description: 'Registered agents' },
-          { icon: 'shield-check', label: 'healthy', value: healthyCount, color: healthyCount > 0 ? 'var(--green)' : undefined, description: 'Agents with HEALTHY compliance band' },
+          { icon: 'shield-check', label: 'healthy', value: healthyCount, color: healthyCount > 0 ? 'var(--green)' : undefined, description: 'Agents with HEALTHY governance band' },
           { icon: 'alert-triangle', label: 'at risk', value: atRiskCount, color: atRiskCount > 0 ? 'var(--red)' : undefined, description: 'Agents with AT_RISK or CRITICAL band' },
           { icon: 'key-round', label: 'authenticated', value: authCount, color: authCount > 0 ? 'var(--green)' : undefined, description: 'Agents with token or JWT auth' },
         ],
@@ -183,10 +183,10 @@ export function usePageStats(page: PageId): PageStats | null {
       const band = compliance?.band || ''
       const scoreColor = score > 800 ? 'var(--green)' : score > 500 ? 'var(--amber)' : 'var(--red)'
       const items: StatItem[] = [
-        { icon: 'gauge', label: 'score', value: score, color: scoreColor, description: 'Compliance score out of 1000' },
+        { icon: 'gauge', label: 'score', value: score, color: scoreColor, description: 'Governance score out of 1000' },
       ]
       if (band) {
-        items.push({ label: band.replace('_', ' '), value: '', color: scoreColor, description: 'Current compliance band' })
+        items.push({ label: band.replace('_', ' '), value: '', color: scoreColor, description: 'Current governance band' })
       }
       return { items, variant: 'detailed' }
     }

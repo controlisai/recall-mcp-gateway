@@ -1019,7 +1019,7 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           <div>
             <SectionHeader title={`Rules Affecting This Agent (${affectingRules.length})`} description="Governance rules that apply to this agent." />
             <div className="flex flex-col gap-1">
-              {affectingRules.map((r, i) => (
+              {affectingRules.slice(0, 5).map((r, i) => (
                 <div key={i} className="flex items-center gap-2 text-xs">
                   <span style={{
                     padding: '1px 5px', borderRadius: '3px', fontSize: '9px', fontWeight: 600,
@@ -1034,6 +1034,12 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
                   }}>{r.action.replace('require_', '')}</span>
                 </div>
               ))}
+              {affectingRules.length > 5 && (
+                <button className="text-xs text-primary hover:underline text-left mt-1"
+                  onClick={() => { window.location.hash = 'rules' }}>
+                  View all {affectingRules.length} rules →
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1051,8 +1057,8 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <div className="text-xs text-primary font-medium mb-1.5">{group.server}</div>
               <div className="flex flex-wrap gap-1.5">
                 {group.tools.map(({ tool, status }) => {
-                  const clsLabel = classLabels[tool.classification] || tool.classification || 'READ'
-                  const clsClr = classColor(tool.classification)
+                  const clsLabel = classLabels[tool.category] || tool.category || 'READ'
+                  const clsClr = classColor(tool.category)
                   const chipBg = status.label === 'allowed' ? 'var(--bg)' : `color-mix(in srgb, ${status.color} 8%, var(--bg))`
                   const lastSeen = toolLastSeen[tool.name]
                   const isStale = status.label === 'allowed' && (!lastSeen || (Date.now() - lastSeen) > STALE_MS)

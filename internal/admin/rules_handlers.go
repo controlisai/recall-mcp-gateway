@@ -168,7 +168,7 @@ func (h *RulesHandlers) handlePreview(w http.ResponseWriter, r *http.Request) {
 			if rule.Server != "" && rule.Server != profile.Server {
 				continue
 			}
-			if rule.Classification != "" && rule.Classification != profile.Classification {
+			if rule.Category != "" && rule.Category != profile.Category {
 				continue
 			}
 			matched = append(matched, profile.Name)

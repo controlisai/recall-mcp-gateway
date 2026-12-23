@@ -112,7 +112,7 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
   getIndex: (seq: SequenceAlert) => number
 }) {
   const tools = useGatewayStore(s => s.tools)
-  const toolClassMap = Object.fromEntries(tools.map(t => [t.name, t.classification]))
+  const toolCatMap = Object.fromEntries(tools.map(t => [t.name, t.category]))
 
   if (visibleSeqs.length === 0) {
     return (
@@ -151,10 +151,10 @@ function SequencesList({ sequences, visibleSeqs, onAssert, onDismiss, getIndex }
               </span>
             </div>
 
-            {/* Tool flow with classification badges */}
+            {/* Tool flow with category badges */}
             <div className="flex items-center gap-1 flex-wrap mb-1.5">
               {seq.tools.map((tool, i) => {
-                const cls = toolClassMap[tool] || 'READ_ONLY'
+                const cls = toolCatMap[tool] || 'READ_ONLY'
                 const clsLabel = classLabels[cls] || cls
                 const clsColor = classColors[cls] || 'var(--muted)'
                 return (

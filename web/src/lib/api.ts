@@ -734,9 +734,9 @@ export function fetchAgentCompliance(agentId: string) {
 export interface ToolProfileDimensions {
   name: string
   server: string
-  classification: string
+  category: string
   riskLevel: string
-  riskClassification: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
+  riskTier: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
   blastRadius: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   reversible: boolean
   dataSensitivity: 'MINIMAL' | 'PII' | 'PHI'
@@ -764,7 +764,7 @@ export interface CoverageDetail {
   name: string
   server: string
   riskLevel: string
-  riskClassification?: string
+  riskTier?: string
   dataSensitivity?: string
   governed: boolean
   route?: string
@@ -791,7 +791,7 @@ export function fetchAgentCoverage(agentId: string) {
 }
 
 export interface DriftDimension {
-  name: 'tool_distribution' | 'outcome' | 'volume'
+  name: 'tool_distribution' | 'outcome' | 'volume' | 'sequence' | 'risk_profile'
   score: number
   band: 'NOMINAL' | 'ELEVATED' | 'HIGH' | 'CRITICAL'
   current: number
@@ -829,4 +829,119 @@ export interface AgentDrift {
 
 export function fetchAgentDrift(agentId: string) {
   return apiFetch<AgentDrift>(`/admin/v1/agents/${encodeURIComponent(agentId)}/drift`)
+}
+
+// --- Phase 1: Advanced Observability Types ---
+
+export interface ErrorPattern {
+  failingTool: string
+  errorRate: number
+  correlatedWith: string
+  correlation: number
+  suggestion: string
+}
+
+export interface AgentErrorCorrelations {
+  agent_id: string
+  patterns: ErrorPattern[]
+}
+
+export function fetchAgentErrorCorrelations(agentId: string) {
+  return apiFetch<AgentErrorCorrelations>(`/admin/v1/agents/${encodeURIComponent(agentId)}/error-correlations`)
+}
+
+export interface DataFlow {
+  dataType: string
+  entryTool: string
+  exitTools: string[]
+  occurrences: number
+  risk: string
+}
+
+export interface AgentDataFlows {
+  agent_id: string
+  flows: DataFlow[]
+}
+
+export function fetchAgentDataFlows(agentId: string) {
+  return apiFetch<AgentDataFlows>(`/admin/v1/agents/${encodeURIComponent(agentId)}/data-flows`)
+}
+
+export interface WorkflowPattern {
+  steps: string[]
+  count: number
+  frequency: number
+  avgMs: number
+}
+
+export interface AgentWorkflows {
+  agent_id: string
+  observed: WorkflowPattern[]
+  expected: string[][]
+}
+
+export function fetchAgentWorkflows(agentId: string) {
+  return apiFetch<AgentWorkflows>(`/admin/v1/agents/${encodeURIComponent(agentId)}/workflows`)
+}
+
+export interface Alert {
+  id: string
+  type: string // rate_spike, new_tool, new_arg_pattern, off_hours, error_spike, signal_spike
+  severity: string // info, warning, critical
+  agentId: string
+  tool: string
+  message: string
+  current?: number
+  baseline?: number
+  deviation?: number
+  timestamp: string
+}
+
+export interface AlertsResponse {
+  alerts: Alert[]
+}
+
+export function fetchRecentAlerts(agentId?: string) {
+  const params = agentId ? `?agent=${encodeURIComponent(agentId)}` : ''
+  return apiFetch<AlertsResponse>(`/admin/v1/alerts/recent${params}`)
+}
+
+export interface DecisionQuality {
+  agent_id: string
+  stage: string // "building" | "active"
+  total_decisions: number
+  accuracy: number
+  false_positive_rate: number
+  false_negative_rate: number
+  friction_score: number
+  true_positive: number
+  true_negative: number
+  false_positive: number
+  false_negative: number
+  total_blocks: number
+  retried_blocks: number
+}
+
+export function fetchDecisionQuality(agentId: string) {
+  return apiFetch<DecisionQuality>(`/admin/v1/agents/${encodeURIComponent(agentId)}/decision-quality`)
+}
+
+export interface CategoryStats {
+  total: number
+  success: number
+  successRate: number
+  grade: string // "strong" | "moderate" | "weak" | "building" | "untested"
+}
+
+export interface CapabilityProfile {
+  agent_id: string
+  stage: string // "building" | "active"
+  total_calls: number
+  proficiency: number
+  by_category: Record<string, CategoryStats>
+  by_risk_level: Record<string, CategoryStats>
+}
+
+export function fetchCapabilityProfile(agentId: string) {
+  return apiFetch<CapabilityProfile>(`/admin/v1/agents/${encodeURIComponent(agentId)}/capability`)
 }

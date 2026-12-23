@@ -92,9 +92,9 @@ func (e *Engine) ruleMatchesTool(r config.RuleConfig, toolName string) bool {
 		return false
 	}
 	// Check classification scope: if rule has classification, tool must match
-	if r.Classification != "" {
+	if r.Category != "" {
 		profile := e.profiler.GetProfile(toolName)
-		if profile == nil || !strings.EqualFold(profile.Classification, r.Classification) {
+		if profile == nil || !strings.EqualFold(profile.Category, r.Category) {
 			return false
 		}
 	}
@@ -247,10 +247,10 @@ func (e *Engine) Generate(signals []SignalSummary) []Recommendation {
 		var desc string
 		if coverage.totalAgents == 0 || coverage.protectedCount == 0 {
 			desc = fmt.Sprintf("%s is classified as %s. No rules currently protect it.",
-				profile.Name, profile.Classification)
+				profile.Name, profile.Category)
 		} else {
 			desc = fmt.Sprintf("%s is classified as %s. %d of %d agents protected, %d unprotected.",
-				profile.Name, profile.Classification,
+				profile.Name, profile.Category,
 				coverage.protectedCount, coverage.totalAgents, coverage.unprotectedCount)
 		}
 
@@ -258,13 +258,13 @@ func (e *Engine) Generate(signals []SignalSummary) []Recommendation {
 			ID:          generateRecID(),
 			Type:        "unprotected_critical_tool",
 			Severity:    strings.ToLower(profile.RiskLevel),
-			Title:       fmt.Sprintf("Protect %s tool (%s)", profile.Name, profile.Classification),
+			Title:       fmt.Sprintf("Protect %s tool (%s)", profile.Name, profile.Category),
 			Description: desc,
 			Evidence:    fmt.Sprintf("Risk reasons: %s", strings.Join(profile.RiskReasons, ", ")),
 			SuggestedRule: config.RuleConfig{
 				Tool:   profile.Name,
 				Action: action,
-				Reason: fmt.Sprintf("%s tool — %s risk", profile.Classification, profile.RiskLevel),
+				Reason: fmt.Sprintf("%s tool — %s risk", profile.Category, profile.RiskLevel),
 			},
 			ImpactScore: computeRiskScore(profile.RiskLevel),
 			Source:      "deterministic",

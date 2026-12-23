@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/controlisai/recall-mcp-gateway/internal/alerts"
 	"github.com/controlisai/recall-mcp-gateway/internal/audit"
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 )
 
 // GovernanceDeps holds dependencies for agent governance endpoints.
@@ -18,6 +20,12 @@ type GovernanceDeps struct {
 	Tracker       *baseline.Tracker
 	Auditor       audit.AuditStore
 	AgentProvider AgentProvider
+	// Phase 1 observability: detection features
+	ErrorAnalyzer    *detect.ErrorAnalyzer
+	DataFlowTracker  *detect.DataFlowTracker
+	AlertDetector    *alerts.Detector
+	History          *proxy.HistoryBuffer
+	WorkflowDetector *detect.WorkflowDetector
 }
 
 // SetGovernanceDeps wires governance dependencies into agent handlers.
@@ -67,6 +75,16 @@ func (h *AgentHandlers) handleGovernanceSubPath(w http.ResponseWriter, r *http.R
 		h.handleCoverage(w, r, agent)
 	case "drift":
 		h.handleDrift(w, r, agent)
+	case "error-correlations":
+		h.handleErrorCorrelations(w, r, agent)
+	case "data-flows":
+		h.handleDataFlows(w, r, agent)
+	case "workflows":
+		h.handleAgentWorkflows(w, r, agent)
+	case "decision-quality":
+		h.handleDecisionQuality(w, r, agent)
+	case "capability":
+		h.handleCapabilityProfile(w, r, agent)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -179,7 +197,7 @@ func (h *AgentHandlers) agentOpsChecks(agent *config.AgentConfig) map[string]boo
 
 // governanceWeight returns the weighted importance for compliance denominator.
 func governanceWeight(p *detect.ToolProfile) float64 {
-	switch p.RiskClassification {
+	switch p.RiskTier {
 	case "DESTRUCTIVE":
 		return 3
 	case "SENSITIVE":
@@ -258,7 +276,7 @@ func (h *AgentHandlers) handleRiskProfile(w http.ResponseWriter, _ *http.Request
 				ToolProfile:          *p,
 				AuthorityRequirement: auth,
 			})
-			byRisk[p.RiskClassification]++
+			byRisk[p.RiskTier]++
 			byBlastRadius[p.BlastRadius]++
 			byDataSens[p.DataSensitivity]++
 			byAuthority[auth]++
@@ -309,7 +327,7 @@ type coverageDetail struct {
 	Name               string `json:"name"`
 	Server             string `json:"server"`
 	RiskLevel          string `json:"riskLevel"`
-	RiskClassification string `json:"riskClassification,omitempty"`
+	RiskTier           string `json:"riskTier,omitempty"`
 	DataSensitivity    string `json:"dataSensitivity,omitempty"`
 	Governed           bool   `json:"governed"`
 	Route              string `json:"route,omitempty"`
@@ -336,7 +354,7 @@ func (h *AgentHandlers) handleCoverage(w http.ResponseWriter, _ *http.Request, a
 				Name:               p.Name,
 				Server:             p.Server,
 				RiskLevel:          p.RiskLevel,
-				RiskClassification: p.RiskClassification,
+				RiskTier: p.RiskTier,
 				DataSensitivity:    p.DataSensitivity,
 				Governed:           covered,
 				Route:              route,
@@ -352,7 +370,7 @@ func (h *AgentHandlers) handleCoverage(w http.ResponseWriter, _ *http.Request, a
 				ungoverned = append(ungoverned, detail)
 			}
 
-			if p.RiskClassification == "DESTRUCTIVE" || p.RiskClassification == "SENSITIVE" {
+			if p.RiskTier == "DESTRUCTIVE" || p.RiskTier == "SENSITIVE" {
 				totalCritical++
 				if covered {
 					governedCritical++
@@ -365,7 +383,7 @@ func (h *AgentHandlers) handleCoverage(w http.ResponseWriter, _ *http.Request, a
 	var highRiskUngoverned []coverageDetail
 	ungovernedWeight := 0.0
 	for _, u := range ungoverned {
-		if u.RiskClassification == "DESTRUCTIVE" || u.RiskClassification == "SENSITIVE" {
+		if u.RiskTier == "DESTRUCTIVE" || u.RiskTier == "SENSITIVE" {
 			highRiskUngoverned = append(highRiskUngoverned, u)
 		}
 		// Sum ungoverned weight for improvement estimate
@@ -443,6 +461,359 @@ func (h *AgentHandlers) handleDrift(w http.ResponseWriter, _ *http.Request, agen
 
 	drift := h.govDeps.Tracker.AgentDrift(agent.ID)
 	json.NewEncoder(w).Encode(drift)
+}
+
+// --- Error Correlations (Phase 1 — surfaces C3) ---
+
+func (h *AgentHandlers) handleErrorCorrelations(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
+	deps := h.govDeps
+	if deps.ErrorAnalyzer == nil || deps.History == nil {
+		json.NewEncoder(w).Encode(map[string]any{
+			"agent_id": agent.ID,
+			"patterns": []any{},
+		})
+		return
+	}
+
+	// Re-analyze using this agent's history for agent-scoped correlations
+	history := deps.History.Get(agent.ID)
+	patterns := deps.ErrorAnalyzer.Analyze(history)
+	if patterns == nil {
+		patterns = []detect.ErrorPattern{}
+	}
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"agent_id": agent.ID,
+		"patterns": patterns,
+	})
+}
+
+// --- Data Flows (Phase 1 — surfaces C4) ---
+
+func (h *AgentHandlers) handleDataFlows(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
+	deps := h.govDeps
+	if deps.DataFlowTracker == nil {
+		json.NewEncoder(w).Encode(map[string]any{
+			"agent_id": agent.ID,
+			"flows":    []any{},
+		})
+		return
+	}
+
+	// DataFlowTracker stores flows globally — filter by tools this agent has called
+	allFlows := deps.DataFlowTracker.Flows()
+	calledTools := make(map[string]bool)
+	if deps.History != nil {
+		for _, e := range deps.History.Get(agent.ID) {
+			calledTools[e.Tool] = true
+		}
+	}
+
+	var agentFlows []detect.DataFlow
+	for _, f := range allFlows {
+		if calledTools[f.EntryTool] {
+			agentFlows = append(agentFlows, f)
+		}
+	}
+	if agentFlows == nil {
+		agentFlows = []detect.DataFlow{}
+	}
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"agent_id": agent.ID,
+		"flows":    agentFlows,
+	})
+}
+
+// --- Agent Workflows (Phase 1 — surfaces C2) ---
+
+func (h *AgentHandlers) handleAgentWorkflows(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
+	deps := h.govDeps
+	if deps.History == nil || deps.WorkflowDetector == nil {
+		json.NewEncoder(w).Encode(map[string]any{
+			"agent_id": agent.ID,
+			"observed": []any{},
+			"expected": [][]string{},
+		})
+		return
+	}
+
+	history := deps.History.Get(agent.ID)
+	var observed []detect.WorkflowPattern
+	if len(history) >= 5 {
+		observed = detect.DiscoverWorkflows(history, 2, 4)
+	}
+	if observed == nil {
+		observed = []detect.WorkflowPattern{}
+	}
+
+	expected := deps.WorkflowDetector.GetExpected(agent.ID)
+	if expected == nil {
+		expected = [][]string{}
+	}
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"agent_id": agent.ID,
+		"observed": observed,
+		"expected": expected,
+	})
+}
+
+// --- Decision Quality Eval (Phase 1 — E1) ---
+
+func (h *AgentHandlers) handleDecisionQuality(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
+	deps := h.govDeps
+
+	// Get recent decisions with outcomes for this agent
+	entries := deps.Auditor.Search(audit.SearchFilter{AgentID: agent.ID, Limit: 500})
+
+	totalDecisions := 0
+	truePositive := 0  // allowed + success
+	falseNegative := 0 // allowed + failure/error
+	trueNegative := 0  // blocked + (inferred correct)
+	falsePositive := 0 // blocked but similar calls succeeded
+	retried := 0       // blocked then same tool called again within 60s
+
+	// Track successful tool calls for false positive detection
+	successfulTools := make(map[string]int) // tool -> success count
+	for _, e := range entries {
+		if e.CallType == "model" {
+			continue
+		}
+		if e.Decision == "allow" && e.OutcomeStatus == "SUCCESS" {
+			successfulTools[e.Tool]++
+		}
+	}
+
+	for _, e := range entries {
+		if e.CallType == "model" || e.Tool == "" || e.Tool == "tools/list" {
+			continue
+		}
+		if e.Decision == "" {
+			continue
+		}
+
+		totalDecisions++
+
+		switch e.Decision {
+		case "allow":
+			switch e.OutcomeStatus {
+			case "SUCCESS":
+				truePositive++
+			case "FAILURE", "ERROR":
+				falseNegative++
+			default:
+				truePositive++ // no outcome = assume correct
+			}
+		case "block", "rate_limited":
+			// Check if this tool also succeeded for this agent (false positive signal)
+			if successfulTools[e.Tool] > 0 {
+				falsePositive++
+			} else {
+				trueNegative++
+			}
+		}
+	}
+
+	// Friction: count blocks that were retried (same tool within 60s)
+	for i, e := range entries {
+		if e.Decision != "block" && e.Decision != "rate_limited" {
+			continue
+		}
+		for j := i + 1; j < len(entries) && j < i+10; j++ {
+			if entries[j].Tool == e.Tool && entries[j].Timestamp.Sub(e.Timestamp).Abs() < 60*1000000000 {
+				retried++
+				break
+			}
+		}
+	}
+
+	stage := "active"
+	if totalDecisions < 100 {
+		stage = "building"
+	}
+
+	accuracy := 0.0
+	fpRate := 0.0
+	fnRate := 0.0
+	frictionScore := 0.0
+	totalBlocks := trueNegative + falsePositive
+
+	if totalDecisions > 0 {
+		accuracy = float64(truePositive+trueNegative) / float64(totalDecisions)
+	}
+	if totalBlocks > 0 {
+		fpRate = float64(falsePositive) / float64(totalBlocks)
+		frictionScore = float64(retried) / float64(totalBlocks)
+	}
+	totalAllows := truePositive + falseNegative
+	if totalAllows > 0 {
+		fnRate = float64(falseNegative) / float64(totalAllows)
+	}
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"agent_id":         agent.ID,
+		"stage":            stage,
+		"total_decisions":  totalDecisions,
+		"accuracy":         accuracy,
+		"false_positive_rate": fpRate,
+		"false_negative_rate": fnRate,
+		"friction_score":   frictionScore,
+		"true_positive":    truePositive,
+		"true_negative":    trueNegative,
+		"false_positive":   falsePositive,
+		"false_negative":   falseNegative,
+		"total_blocks":     totalBlocks,
+		"retried_blocks":   retried,
+	})
+}
+
+// --- Capability Profile Eval (Phase 1 — E2) ---
+
+func (h *AgentHandlers) handleCapabilityProfile(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
+	deps := h.govDeps
+
+	entries := deps.Auditor.Search(audit.SearchFilter{AgentID: agent.ID, Limit: 500})
+
+	// Build tool -> classification lookup
+	toolCategory := make(map[string]string)
+	toolRiskLevel := make(map[string]string)
+	if deps.Profiler != nil {
+		for _, p := range deps.Profiler.AllProfiles() {
+			toolCategory[p.Name] = p.Category
+			toolRiskLevel[p.Name] = p.RiskTier
+		}
+	}
+
+	type catStats struct {
+		Total   int `json:"total"`
+		Success int `json:"success"`
+	}
+
+	byCategory := make(map[string]*catStats)
+	byRiskLevel := make(map[string]*catStats)
+	totalCalls := 0
+
+	for _, e := range entries {
+		if e.CallType == "model" || e.Tool == "" || e.Tool == "tools/list" {
+			continue
+		}
+		if e.Decision != "allow" {
+			continue
+		}
+		if e.OutcomeStatus == "" {
+			continue
+		}
+		totalCalls++
+
+		cat := toolCategory[e.Tool]
+		if cat == "" {
+			cat = "UNKNOWN"
+		}
+		risk := toolRiskLevel[e.Tool]
+		if risk == "" {
+			risk = "UNKNOWN"
+		}
+
+		if byCategory[cat] == nil {
+			byCategory[cat] = &catStats{}
+		}
+		byCategory[cat].Total++
+		if e.OutcomeStatus == "SUCCESS" {
+			byCategory[cat].Success++
+		}
+
+		if byRiskLevel[risk] == nil {
+			byRiskLevel[risk] = &catStats{}
+		}
+		byRiskLevel[risk].Total++
+		if e.OutcomeStatus == "SUCCESS" {
+			byRiskLevel[risk].Success++
+		}
+	}
+
+	// Compute proficiency score (weighted by risk)
+	riskWeights := map[string]float64{"LOW": 1, "SENSITIVE": 2, "DESTRUCTIVE": 3, "UNKNOWN": 1}
+	totalWeight := 0.0
+	weightedSuccess := 0.0
+	for risk, stats := range byRiskLevel {
+		if stats.Total < 5 {
+			continue // need minimum calls
+		}
+		w := riskWeights[risk]
+		if w == 0 {
+			w = 1
+		}
+		totalWeight += w * float64(stats.Total)
+		weightedSuccess += w * float64(stats.Success)
+	}
+
+	proficiency := 0
+	if totalWeight > 0 {
+		proficiency = int(weightedSuccess / totalWeight * 100)
+	}
+
+	stage := "active"
+	if totalCalls < 20 {
+		stage = "building"
+	}
+
+	// Convert to response format with rates
+	type catResponse struct {
+		Total       int     `json:"total"`
+		Success     int     `json:"success"`
+		SuccessRate float64 `json:"successRate"`
+		Grade       string  `json:"grade"`
+	}
+	byCatResp := make(map[string]catResponse)
+	for cat, stats := range byCategory {
+		rate := 0.0
+		if stats.Total > 0 {
+			rate = float64(stats.Success) / float64(stats.Total)
+		}
+		grade := "untested"
+		if stats.Total >= 5 {
+			if rate >= 0.85 {
+				grade = "strong"
+			} else if rate >= 0.5 {
+				grade = "moderate"
+			} else {
+				grade = "weak"
+			}
+		} else if stats.Total > 0 {
+			grade = "building"
+		}
+		byCatResp[cat] = catResponse{Total: stats.Total, Success: stats.Success, SuccessRate: rate, Grade: grade}
+	}
+	byRiskResp := make(map[string]catResponse)
+	for risk, stats := range byRiskLevel {
+		rate := 0.0
+		if stats.Total > 0 {
+			rate = float64(stats.Success) / float64(stats.Total)
+		}
+		grade := "untested"
+		if stats.Total >= 5 {
+			if rate >= 0.85 {
+				grade = "strong"
+			} else if rate >= 0.5 {
+				grade = "moderate"
+			} else {
+				grade = "weak"
+			}
+		} else if stats.Total > 0 {
+			grade = "building"
+		}
+		byRiskResp[risk] = catResponse{Total: stats.Total, Success: stats.Success, SuccessRate: rate, Grade: grade}
+	}
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"agent_id":      agent.ID,
+		"stage":         stage,
+		"total_calls":   totalCalls,
+		"proficiency":   proficiency,
+		"by_category":   byCatResp,
+		"by_risk_level": byRiskResp,
+	})
 }
 
 // --- Shared helper ---

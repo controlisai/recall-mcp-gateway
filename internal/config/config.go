@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -353,7 +354,7 @@ type RuleConfig struct {
 	Reason         string             `yaml:"reason,omitempty" json:"reason,omitempty"`
 	Agents         []string           `yaml:"agents,omitempty" json:"agents,omitempty"`
 	Server         string             `yaml:"server,omitempty" json:"server,omitempty"`
-	Classification string             `yaml:"classification,omitempty" json:"classification,omitempty"`
+	Category       string             `yaml:"category,omitempty" json:"category,omitempty"` // operation category filter (READ_ONLY, WRITE, DESTRUCTIVE, etc.)
 	RateLimit      string             `yaml:"rate_limit,omitempty" json:"rate_limit,omitempty"`
 	Notify         string             `yaml:"notify,omitempty" json:"notify,omitempty"`
 	Schedule       *ScheduleConfig    `yaml:"schedule,omitempty" json:"schedule,omitempty"`
@@ -364,6 +365,22 @@ type RuleConfig struct {
 	ConsentForm      *ConsentFormConfig `yaml:"consent_form,omitempty" json:"consentForm,omitempty"`       // form definition for require_consent rules
 	DelegationNotify string              `yaml:"delegation_notify,omitempty" json:"delegationNotify,omitempty"` // webhook URL for delegated user notification (in addition to Notify for admin)
 	RequiredScopes   []string            `yaml:"required_scopes,omitempty" json:"requiredScopes,omitempty"`     // OAuth scopes required for this tool — triggers 403 scope step-up if insufficient
+}
+
+// UnmarshalJSON supports backward compatibility: accepts both "classification" (old) and "category" (new).
+func (r *RuleConfig) UnmarshalJSON(data []byte) error {
+	type Alias RuleConfig
+	aux := &struct {
+		*Alias
+		Classification string `json:"classification,omitempty"`
+	}{Alias: (*Alias)(r)}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+	if r.Category == "" && aux.Classification != "" {
+		r.Category = aux.Classification
+	}
+	return nil
 }
 
 // ScheduleConfig defines time-based rule activation.
