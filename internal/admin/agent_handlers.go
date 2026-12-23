@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/controlisai/recall-mcp-gateway/internal/audit"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 	"github.com/controlisai/recall-mcp-gateway/internal/store"
@@ -37,6 +38,7 @@ type AgentHandlers struct {
 	persistDB      *sql.DB  // shared DB for agent persistence (nil = use file)
 	lastSeen       map[string]time.Time // agentID -> last seen time (auto-discovered only)
 	configNotifier configNotifier // PG LISTEN/NOTIFY for multi-pod (nil = standalone)
+	govDeps        *GovernanceDeps // Phase 3A governance observability dependencies
 	// onUpdate is called when agent configs change (e.g., to refresh tool filter).
 	onUpdate func(agents []config.AgentConfig)
 }
@@ -335,7 +337,19 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			AllowedModelAccess     *[]config.ModelAccessEntry `json:"allowedModelAccess"` // null=unrestricted, []=locked, entries=restricted
 			DefaultModel           string                     `json:"defaultModel,omitempty"`
 			Budget                 *config.ModelBudget `json:"budget,omitempty"`
+			ComplianceBand         string `json:"complianceBand,omitempty"`
+			ComplianceScore        int    `json:"complianceScore,omitempty"`
+			ComplianceTrend        string `json:"complianceTrend,omitempty"` // improving, stable, declining
 		}
+
+		// Fetch compliance bands for all agents (single query)
+		var complianceBands map[string]audit.AgentBandInfo
+		if h.govDeps != nil {
+			if sqlStore, ok := h.govDeps.Auditor.(*audit.SQLiteStore); ok {
+				complianceBands = sqlStore.AgentComplianceBands()
+			}
+		}
+
 		agents := make([]agentResponse, len(h.agents))
 		for i, a := range h.agents {
 			servers := a.AllowedServers
@@ -360,7 +374,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				entries := a.AllowedModelAccess
 				modelAccessPtr = &entries
 			}
-			agents[i] = agentResponse{
+			resp := agentResponse{
 				ID:                     a.ID,
 				Archetype:              a.Archetype,
 				Product:                a.Product,
@@ -378,6 +392,12 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				DefaultModel:           a.DefaultModel,
 				Budget:                 a.Budget,
 			}
+			if info, ok := complianceBands[a.ID]; ok {
+				resp.ComplianceBand = info.Band
+				resp.ComplianceScore = info.Score
+				resp.ComplianceTrend = info.TrendDirection
+			}
+			agents[i] = resp
 		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"agents": agents,
@@ -481,7 +501,7 @@ func (h *AgentHandlers) handleByID(w http.ResponseWriter, r *http.Request) {
 		subPath = parts[1]
 	}
 
-	if agentID == "" {
+	if agentID == "" || !isValidAgentID(agentID) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -495,6 +515,8 @@ func (h *AgentHandlers) handleByID(w http.ResponseWriter, r *http.Request) {
 		h.handleRotateToken(w, r, agentID)
 	case "reveal-token":
 		h.handleRevealToken(w, r, agentID)
+	case "compliance", "risk-profile", "coverage", "drift":
+		h.handleGovernanceSubPath(w, r, agentID, subPath)
 	case "":
 		h.handleUpdateAgent(w, r, agentID)
 	default:

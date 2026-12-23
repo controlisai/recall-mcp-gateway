@@ -11,7 +11,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 // AgentProvider returns current agent configs for dynamic ops readiness checks.

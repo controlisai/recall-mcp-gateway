@@ -17,7 +17,6 @@ import { useFeedStore } from '@/stores/feed-store'
 import {
   fetchAgentConfigs,
   fetchRulesConfig,
-  fetchModelUsageSummary,
   createAgent,
   deleteAgent,
   updateAgentServers,
@@ -32,10 +31,11 @@ import {
   type ModelEntry,
   type ProviderConfig,
   type RuleEntry,
-  type ModelUsageSummary,
   type BudgetStatus,
 } from '@/lib/api'
 import type { ToolProfile } from '@/lib/types'
+import { AgentOperationsV2, ComplianceBandBadge } from './AgentOpsCards'
+import { fetchAgentCompliance, type AgentCompliance } from '@/lib/api'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
 
@@ -343,7 +343,7 @@ export function AgentsList() {
                     <span className={cn("text-sm truncate font-mono", isSelected ? "font-semibold text-foreground" : "text-foreground")}>
                       {agent.id}
                     </span>
-                    {sourceBadge(agent.source)}
+                    <ComplianceBandBadge band={agent.complianceBand} trend={agent.complianceTrend} />
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <span>{archetypeLabels[agent.archetype || 'autonomous']?.split(' —')[0] || 'Autonomous'}</span>
@@ -492,15 +492,19 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
   }
 
   const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
-  const [modelUsage, setModelUsage] = useState<ModelUsageSummary | null>(null)
+  const [compliance, setCompliance] = useState<AgentCompliance | null>(null)
 
-  // Fetch model usage when Operations tab is active
+  // Fetch compliance for the header strip (visible on both tabs)
   useEffect(() => {
-    if (detailTab !== 'operations') return
-    fetchModelUsageSummary({ agent: agent.id })
-      .then(setModelUsage)
-      .catch(() => setModelUsage(null))
-  }, [detailTab, agent.id])
+    fetchAgentCompliance(agent.id).then(setCompliance).catch(() => setCompliance(null))
+  }, [agent.id])
+  // Poll every 60s
+  useEffect(() => {
+    const iv = setInterval(() => {
+      fetchAgentCompliance(agent.id).then(setCompliance).catch(() => {})
+    }, 60_000)
+    return () => clearInterval(iv)
+  }, [agent.id])
 
   // Reset tab when agent changes
   useEffect(() => { setDetailTab('config') }, [agent.id])
@@ -514,7 +518,18 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
             <h3 className="text-base font-semibold text-foreground font-mono">{agent.id}</h3>
             {sourceBadge(agent.source)}
           </div>
-          <div className="text-xs text-muted-foreground">{callCount} calls</div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{callCount} calls</span>
+            {compliance && (
+              <>
+                <span>&middot;</span>
+                <span className="font-mono font-semibold" style={{
+                  color: compliance.score > 800 ? 'var(--green)' : compliance.score > 500 ? 'var(--amber)' : 'var(--red)',
+                }}>{compliance.score}</span>
+                <ComplianceBandBadge band={compliance.band} />
+              </>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {canDelete && (
@@ -535,11 +550,10 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
 
       {/* Operations tab */}
       {detailTab === 'operations' && (
-        <AgentOperations
+        <AgentOperationsV2
           agent={agent}
           entries={entries}
-          callCount={callCount}
-          modelUsage={modelUsage}
+          servers={useGatewayStore.getState().servers}
         />
       )}
 
@@ -1101,175 +1115,11 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
   )
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   Agent Operations Tab
-   ═══════════════════════════════════════════════════════════════ */
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return String(n)
-}
-
 function formatSpend(usd: number): string {
   if (usd >= 1) return `$${usd.toFixed(2)}`
   if (usd >= 0.01) return `$${usd.toFixed(4)}`
   if (usd > 0) return `$${usd.toFixed(6)}`
   return '$0.00'
-}
-
-function AgentOperations({ agent, entries, callCount, modelUsage }: {
-  agent: AgentConfig
-  entries: import('@/lib/types').Entry[]
-  callCount: number
-  modelUsage: ModelUsageSummary | null
-}) {
-  // Compute tool call stats from recent entries
-  const toolStats = useMemo(() => {
-    let allowed = 0, blocked = 0, rateLimited = 0, approvals = 0, errors = 0
-    for (const e of entries) {
-      if (e.agentId !== agent.id) continue
-      if (e.callType === 'model') continue // model calls handled separately
-      if (e.decision === 'block') blocked++
-      else if (e.decision === 'rate_limited') rateLimited++
-      else if (e.decision === 'pending_approval' || e.decision === 'pending_consent') approvals++
-      else allowed++
-      if (e.isError) errors++
-    }
-    return { allowed, blocked, rateLimited, approvals, errors }
-  }, [entries, agent.id])
-
-  // Signal counts from recent entries
-  const signalCounts = useMemo(() => {
-    let pii = 0, credential = 0, destructive = 0
-    for (const e of entries) {
-      if (e.agentId !== agent.id || !e.signals) continue
-      for (const s of e.signals) {
-        if (s.category === 'pii') pii++
-        else if (s.category === 'credential') credential++
-        else if (s.category === 'destructive') destructive++
-      }
-    }
-    return { pii, credential, destructive }
-  }, [entries, agent.id])
-
-  const hasModelUsage = modelUsage && modelUsage.total_calls > 0
-
-  return (
-    <div className="grid grid-cols-2 gap-8">
-      {/* Left column */}
-      <div className="space-y-7">
-        {/* Tool Calls */}
-        <div>
-          <SectionHeader title="Tool Calls (session)" description="MCP tool call decisions for this agent." />
-          <div className="divide-y divide-border/50">
-            <div className="flex items-center justify-between py-2 text-xs">
-              <span className="text-muted-foreground">Total</span>
-              <span className="font-mono text-foreground">{callCount}</span>
-            </div>
-            <div className="flex items-center justify-between py-2 text-xs">
-              <span className="text-muted-foreground">Allowed</span>
-              <span className="font-mono" style={{ color: 'var(--green)' }}>{toolStats.allowed}</span>
-            </div>
-            {toolStats.blocked > 0 && (
-              <div className="flex items-center justify-between py-2 text-xs">
-                <span className="text-muted-foreground">Blocked</span>
-                <span className="font-mono" style={{ color: 'var(--red)' }}>{toolStats.blocked}</span>
-              </div>
-            )}
-            {toolStats.rateLimited > 0 && (
-              <div className="flex items-center justify-between py-2 text-xs">
-                <span className="text-muted-foreground">Rate limited</span>
-                <span className="font-mono" style={{ color: 'var(--amber)' }}>{toolStats.rateLimited}</span>
-              </div>
-            )}
-            {toolStats.approvals > 0 && (
-              <div className="flex items-center justify-between py-2 text-xs">
-                <span className="text-muted-foreground">Approvals</span>
-                <span className="font-mono" style={{ color: 'var(--purple)' }}>{toolStats.approvals}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Signals */}
-        {(signalCounts.pii > 0 || signalCounts.credential > 0 || signalCounts.destructive > 0) && (
-          <div>
-            <SectionHeader title="Signals (session)" />
-            <div className="divide-y divide-border/50">
-              {signalCounts.pii > 0 && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">PII</span>
-                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{signalCounts.pii}</span>
-                </div>
-              )}
-              {signalCounts.credential > 0 && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Credentials</span>
-                  <span className="font-mono" style={{ color: 'var(--red)' }}>{signalCounts.credential}</span>
-                </div>
-              )}
-              {signalCounts.destructive > 0 && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Destructive</span>
-                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{signalCounts.destructive}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Right column */}
-      <div className="space-y-7">
-        {/* Model Usage */}
-        <div>
-          <SectionHeader title="Model Usage (24h)" description="LLM calls, tokens, and cost." />
-          {hasModelUsage ? (
-            <>
-              <div className="divide-y divide-border/50">
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Calls</span>
-                  <span className="font-mono text-foreground">{modelUsage.total_calls}</span>
-                </div>
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Tokens</span>
-                  <span className="font-mono">{formatTokens(modelUsage.total_input_tokens)} in · {formatTokens(modelUsage.total_output_tokens)} out</span>
-                </div>
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Cost</span>
-                  <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatSpend(modelUsage.total_cost_usd)}</span>
-                </div>
-              </div>
-              {/* Top models */}
-              {modelUsage.by_model && Object.keys(modelUsage.by_model).length > 0 && (
-                <div className="mt-5">
-                  <SectionHeader title="Top Models" />
-                  <div className="divide-y divide-border/50">
-                    {Object.entries(modelUsage.by_model)
-                      .sort(([, a], [, b]) => b.cost_usd - a.cost_usd)
-                      .slice(0, 5)
-                      .map(([model, stats]) => (
-                        <div key={model} className="flex items-center justify-between py-2 text-xs">
-                          <span className="font-mono text-foreground truncate mr-2">{model}</span>
-                          <span className="text-muted-foreground font-mono shrink-0">
-                            {stats.calls} {stats.calls === 1 ? 'call' : 'calls'} · {formatSpend(stats.cost_usd)}
-                          </span>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="text-xs text-muted-foreground py-2">
-              No model calls in last 24 hours
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  )
 }
 
 /* ═══════════════════════════════════════════════════════════════

@@ -19,6 +19,11 @@ type ToolProfile struct {
 	RiskLevel      string   `json:"riskLevel"`      // LOW, MEDIUM, HIGH, CRITICAL
 	RiskReasons    []string `json:"riskReasons"`
 	InputRisk      string   `json:"inputRisk"` // BOUNDED or UNBOUNDED
+	// Governance classification (5 dimensions) — auto-detected, read-only in Phase 3A
+	RiskClassification string `json:"riskClassification"` // LOW, SENSITIVE, DESTRUCTIVE
+	BlastRadius        string `json:"blastRadius"`        // LOW, MEDIUM, HIGH, CRITICAL
+	Reversible         bool   `json:"reversible"`
+	DataSensitivity    string `json:"dataSensitivity"` // MINIMAL, PII, PHI
 }
 
 // HistoryEntry is a minimal record stored in the per-agent call history buffer.

@@ -606,8 +606,8 @@ function ProviderOperations({ provider, circuitState }: {
           const state = circuitState || 'closed'
           return (
             <div>
-              <SectionHeader title="Circuit Breaker" />
-              <div className="flex items-center justify-between py-2 text-xs border-t border-border/50">
+              <SectionHeader title="Circuit Breaker" description="Provider health gate — opens after consecutive failures, probes before full recovery." />
+              <div className="flex items-center justify-between py-2 text-xs">
                 <div className="flex items-center gap-2">
                   <span className={cn(
                     "w-2 h-2 rounded-full",
@@ -619,7 +619,7 @@ function ProviderOperations({ provider, circuitState }: {
                      state === 'half_open' ? 'Probing' : 'Open (tripped)'}
                   </span>
                 </div>
-                <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono">{state}</Badge>
+                <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 font-mono">{state}</Badge>
               </div>
             </div>
           )
@@ -628,7 +628,7 @@ function ProviderOperations({ provider, circuitState }: {
         {/* Selection Metrics */}
         {totalCalls > 0 && (
           <div>
-            <SectionHeader title="Selection Metrics" />
+            <SectionHeader title="Selection Metrics" description="Cost and routing efficiency for this provider." />
             <div className="divide-y divide-border/50">
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Avg Cost/Token (input)</span>
@@ -652,7 +652,7 @@ function ProviderOperations({ provider, circuitState }: {
         {/* Top Agents */}
         {topAgents.length > 0 && (
           <div>
-            <SectionHeader title="Top Agents" />
+            <SectionHeader title="Top Agents" description="Agents with the most calls to this provider." />
             <div className="divide-y divide-border/50">
               {topAgents.map(([agentId, stats]) => (
                 <div key={agentId} className="flex items-center justify-between py-2 text-xs">
@@ -670,7 +670,7 @@ function ProviderOperations({ provider, circuitState }: {
         {/* Top Models */}
         {topModels.length > 0 && (
           <div>
-            <SectionHeader title="Top Models" />
+            <SectionHeader title="Top Models" description="Models with the most calls on this provider." />
             <div className="divide-y divide-border/50">
               {topModels.map(([model, stats]) => (
                 <div key={model} className="flex items-center justify-between py-2 text-xs">

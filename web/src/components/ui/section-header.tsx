@@ -20,7 +20,7 @@ interface SectionHeaderProps {
  */
 export function SectionHeader({ title, description, children, className }: SectionHeaderProps) {
   return (
-    <div className={cn("flex items-start justify-between", children ? "mb-3" : description ? "mb-3" : "mb-2", className)}>
+    <div className={cn("flex items-start justify-between border-b border-border pb-2", children ? "mb-3" : description ? "mb-3" : "mb-2", className)}>
       <div>
         <div className="text-sm font-semibold text-foreground">{title}</div>
         {description && <div className="text-xs text-muted-foreground">{description}</div>}

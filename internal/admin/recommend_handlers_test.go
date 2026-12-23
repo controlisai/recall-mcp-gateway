@@ -12,7 +12,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 )
 
 func setupRecommendTest(t *testing.T) (*recommend.Engine, *rules.Engine, *http.ServeMux) {

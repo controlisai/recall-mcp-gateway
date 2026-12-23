@@ -115,7 +115,126 @@ func classifyTool(serverName string, tool mcp.Tool) *ToolProfile {
 		profile.RiskLevel = elevateRisk(profile.RiskLevel)
 	}
 
+	// Governance classification — 5 independent dimensions
+	classifyGovernanceDimensions(profile, text, tool.InputSchema.Properties)
+
 	return profile
+}
+
+// classifyGovernanceDimensions runs independent heuristics for each governance dimension.
+func classifyGovernanceDimensions(p *ToolProfile, toolText string, properties map[string]any) {
+	p.RiskClassification = classifyRisk(toolText)
+	p.BlastRadius = classifyBlastRadius(toolText, properties)
+	p.Reversible = classifyReversibility(toolText)
+	p.DataSensitivity = classifyDataSensitivity(toolText, properties)
+}
+
+func classifyRisk(text string) string {
+	destructiveVerbs := []string{"delete", "drop", "terminate", "kill", "destroy", "purge", "truncate", "wipe", "erase"}
+	for _, v := range destructiveVerbs {
+		if strings.Contains(text, v) {
+			return "DESTRUCTIVE"
+		}
+	}
+	sensitiveVerbs := []string{"write", "update", "create", "modify", "execute", "send", "transfer", "deploy", "insert", "move", "rename", "configure"}
+	for _, v := range sensitiveVerbs {
+		if strings.Contains(text, v) {
+			return "SENSITIVE"
+		}
+	}
+	return "LOW"
+}
+
+func classifyBlastRadius(text string, schema map[string]any) string {
+	criticalScope := []string{"all ", "every ", "entire ", "system-wide", "global", "database", "cluster", "recursive"}
+	for _, s := range criticalScope {
+		if strings.Contains(text, s) {
+			return "CRITICAL"
+		}
+	}
+	highScope := []string{"bulk", "batch", "table", "collection", "namespace", "schema", "multiple"}
+	for _, s := range highScope {
+		if strings.Contains(text, s) {
+			return "HIGH"
+		}
+	}
+	if hasUnboundedArrayInput(schema) {
+		return "MEDIUM"
+	}
+	singleScope := []string{"by_id", "single", "one ", "specific"}
+	for _, s := range singleScope {
+		if strings.Contains(text, s) {
+			return "LOW"
+		}
+	}
+	return "LOW"
+}
+
+func classifyReversibility(text string) bool {
+	recoverablePatterns := []string{"soft_delete", "soft delete", "trash", "archive", "recycle"}
+	for _, p := range recoverablePatterns {
+		if strings.Contains(text, p) {
+			return true
+		}
+	}
+	irreversiblePatterns := []string{"delete", "drop", "truncate", "purge", "destroy", "remove permanently", "force", "wipe", "erase"}
+	for _, p := range irreversiblePatterns {
+		if strings.Contains(text, p) {
+			return false
+		}
+	}
+	return true
+}
+
+func classifyDataSensitivity(text string, schema map[string]any) string {
+	phiPatterns := []string{"patient", "diagnosis", "medical", "health_record", "treatment", "prescription", "clinical", "hipaa", "health record", "medical record"}
+	for _, p := range phiPatterns {
+		if strings.Contains(text, p) {
+			return "PHI"
+		}
+	}
+	if schemaFieldsMatch(schema, phiPatterns) {
+		return "PHI"
+	}
+	piiPatterns := []string{"email", "phone", "ssn", "social_security", "credit_card", "address", "passport", "license_number", "date_of_birth", "personal"}
+	for _, p := range piiPatterns {
+		if strings.Contains(text, p) {
+			return "PII"
+		}
+	}
+	if schemaFieldsMatch(schema, piiPatterns) {
+		return "PII"
+	}
+	return "MINIMAL"
+}
+
+// hasUnboundedArrayInput checks if schema has array properties without maxItems.
+func hasUnboundedArrayInput(schema map[string]any) bool {
+	for _, prop := range schema {
+		propMap, ok := prop.(map[string]any)
+		if !ok {
+			continue
+		}
+		if propMap["type"] == "array" {
+			if _, hasMax := propMap["maxItems"]; !hasMax {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// schemaFieldsMatch checks if any property name in the schema matches any pattern.
+func schemaFieldsMatch(schema map[string]any, patterns []string) bool {
+	for fieldName := range schema {
+		lower := strings.ToLower(fieldName)
+		for _, p := range patterns {
+			if strings.Contains(lower, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func analyzeInputRisk(tool mcp.Tool) string {

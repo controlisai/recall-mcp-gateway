@@ -3,32 +3,38 @@ package baseline
 import (
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 )
 
 // Observation is a single data point recorded by the tracker.
 type Observation struct {
-	AgentID     string
-	Tool        string
-	IsError     bool
-	SignalCount int
-	Args        map[string]any
-	Timestamp   time.Time
+	AgentID       string
+	Tool          string
+	IsError       bool
+	OutcomeStatus string // SUCCESS, FAILURE, ERROR, or "" (not applicable)
+	SignalCount   int
+	Args          map[string]any
+	Timestamp     time.Time
 }
 
 // Tracker maintains EWMA baselines per (agent, tool).
 type Tracker struct {
-	mu        sync.RWMutex
-	baselines map[string]*Baseline // key: "agent:tool"
-	startTime time.Time
+	mu                 sync.RWMutex
+	baselines          map[string]*Baseline       // key: "agent:tool"
+	agentHistograms    map[string]*ToolHistogram   // key: agentID → current window histogram
+	agentDistributions map[string]*ToolDistribution // key: agentID → baseline distribution
+	startTime          time.Time
 }
 
 // NewTracker creates a new baseline tracker.
 func NewTracker() *Tracker {
 	return &Tracker{
-		baselines: make(map[string]*Baseline),
-		startTime: time.Now(),
+		baselines:          make(map[string]*Baseline),
+		agentHistograms:    make(map[string]*ToolHistogram),
+		agentDistributions: make(map[string]*ToolDistribution),
+		startTime:          time.Now(),
 	}
 }
 
@@ -94,6 +100,44 @@ func (t *Tracker) Record(obs Observation) {
 	day := utc.Weekday()
 	bl.ActiveHours[hour] = true
 	bl.ActiveDays[day] = true
+
+	// Update outcome tracking for drift scoring
+	if obs.OutcomeStatus == "SUCCESS" || obs.OutcomeStatus == "FAILURE" || obs.OutcomeStatus == "ERROR" {
+		successVal := 0.0
+		if obs.OutcomeStatus == "SUCCESS" {
+			successVal = 1.0
+		}
+		bl.MeanSuccessRate = ewma(bl.MeanSuccessRate, successVal, alpha)
+		bl.RecentTotalCount++
+		if obs.OutcomeStatus == "SUCCESS" {
+			bl.RecentSuccessCount++
+		}
+		if bl.RecentTotalCount > 0 {
+			bl.RecentSuccessRate = float64(bl.RecentSuccessCount) / float64(bl.RecentTotalCount)
+		}
+	}
+
+	// Update recent call rate
+	hoursSince := time.Since(bl.CreatedAt).Hours()
+	if hoursSince > 0 {
+		bl.RecentCallRate = float64(bl.SampleCount) / hoursSince
+	}
+
+	// Update per-agent histogram for tool distribution drift
+	hist := t.agentHistograms[obs.AgentID]
+	if hist == nil {
+		hist = &ToolHistogram{
+			Counts:    make(map[string]int),
+			WindowEnd: time.Now().Add(time.Hour),
+		}
+		t.agentHistograms[obs.AgentID] = hist
+	}
+	// Roll window if expired
+	if time.Now().After(hist.WindowEnd) {
+		t.rollHistogramWindow(obs.AgentID, hist)
+	}
+	hist.Counts[obs.Tool]++
+	hist.Total++
 
 	// Check if baseline is ready (for non-default baselines)
 	if !bl.BaselineReady {
@@ -331,6 +375,33 @@ func (t *Tracker) SetBaselines(baselines map[string]*Baseline) {
 	t.baselines = baselines
 }
 
+// DriftState returns copies of the drift histogram and distribution maps for persistence.
+func (t *Tracker) DriftState() (map[string]*ToolHistogram, map[string]*ToolDistribution) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	histograms := make(map[string]*ToolHistogram, len(t.agentHistograms))
+	for k, v := range t.agentHistograms {
+		histograms[k] = v
+	}
+	distributions := make(map[string]*ToolDistribution, len(t.agentDistributions))
+	for k, v := range t.agentDistributions {
+		distributions[k] = v
+	}
+	return histograms, distributions
+}
+
+// SetDriftState restores drift histogram and distribution maps from persistence.
+func (t *Tracker) SetDriftState(histograms map[string]*ToolHistogram, distributions map[string]*ToolDistribution) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if histograms != nil {
+		t.agentHistograms = histograms
+	}
+	if distributions != nil {
+		t.agentDistributions = distributions
+	}
+}
+
 func (t *Tracker) totalSamples() int {
 	total := 0
 	for _, bl := range t.baselines {
@@ -364,4 +435,319 @@ func containsStr(slice []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// --- Drift Scoring ---
+
+// rollHistogramWindow converts current histogram to distribution, EWMA-updates baseline, resets window.
+func (t *Tracker) rollHistogramWindow(agentID string, hist *ToolHistogram) {
+	if hist.Total == 0 {
+		hist.WindowEnd = time.Now().Add(time.Hour)
+		return
+	}
+
+	// Convert current histogram to distribution
+	currentDist := make(map[string]float64, len(hist.Counts))
+	for tool, count := range hist.Counts {
+		currentDist[tool] = float64(count) / float64(hist.Total)
+	}
+
+	// EWMA-update baseline distribution
+	dist := t.agentDistributions[agentID]
+	if dist == nil {
+		dist = &ToolDistribution{
+			Frequencies: currentDist,
+			SampleCount: 1,
+		}
+		t.agentDistributions[agentID] = dist
+	} else {
+		alpha := AlphaResponsive
+		if dist.SampleCount > 10 {
+			alpha = AlphaStable
+		}
+		// Merge keys
+		allKeys := make(map[string]bool)
+		for k := range dist.Frequencies {
+			allKeys[k] = true
+		}
+		for k := range currentDist {
+			allKeys[k] = true
+		}
+		merged := make(map[string]float64, len(allKeys))
+		for k := range allKeys {
+			merged[k] = ewma(dist.Frequencies[k], currentDist[k], alpha)
+		}
+		dist.Frequencies = merged
+		dist.SampleCount++
+	}
+
+	// Reset histogram for next window
+	hist.Counts = make(map[string]int)
+	hist.Total = 0
+	hist.WindowEnd = time.Now().Add(time.Hour)
+}
+
+// ForAgent returns all baselines for a specific agent.
+func (t *Tracker) ForAgent(agentID string) map[string]*Baseline {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	result := make(map[string]*Baseline)
+	prefix := agentID + ":"
+	for k, v := range t.baselines {
+		if strings.HasPrefix(k, prefix) {
+			result[k] = v
+		}
+	}
+	return result
+}
+
+// AgentDrift computes the aggregate drift score for an agent.
+func (t *Tracker) AgentDrift(agentID string) AgentDrift {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	baselines := make(map[string]*Baseline)
+	prefix := agentID + ":"
+	for k, v := range t.baselines {
+		if strings.HasPrefix(k, prefix) {
+			// Skip model baselines
+			toolPart := k[len(prefix):]
+			if strings.HasPrefix(toolPart, "model:") {
+				continue
+			}
+			baselines[k] = v
+		}
+	}
+
+	// 1. Tool Distribution drift (agent-level)
+	var distScore float64
+	var topMovers []TopMover
+	hist := t.agentHistograms[agentID]
+	dist := t.agentDistributions[agentID]
+	if dist != nil && hist != nil && hist.Total >= 30 {
+		currentDist := normalizeHistogram(hist)
+		distScore = jsd(currentDist, dist.Frequencies)
+		topMovers = computeTopMovers(currentDist, dist.Frequencies, 3)
+	}
+
+	// 2. Per-tool drift (outcome + volume)
+	var perTool []ToolDrift
+	var agentOutcomeScores, agentVolumeScores []float64
+
+	for key, bl := range baselines {
+		toolName := key[len(prefix):]
+		stage := computeStage(bl.SampleCount)
+
+		var dims []DriftDimension
+
+		// Volume drift
+		volumeScore := 0.0
+		if bl.MeanCallsPerHour > 0 {
+			volumeScore = math.Min(math.Abs(bl.RecentCallRate-bl.MeanCallsPerHour)/(bl.MeanCallsPerHour*3), 1.0)
+		}
+		dims = append(dims, DriftDimension{
+			Name: "volume", Score: volumeScore, Band: driftBand(volumeScore),
+			Current: bl.RecentCallRate, Baseline: bl.MeanCallsPerHour,
+		})
+
+		// Outcome drift
+		outcomeScore := 0.0
+		if bl.MeanSuccessRate > 0 && bl.RecentTotalCount > 0 {
+			outcomeScore = math.Min(math.Abs(bl.RecentSuccessRate-bl.MeanSuccessRate)/math.Max(bl.MeanSuccessRate, 0.1), 1.0)
+		}
+		dims = append(dims, DriftDimension{
+			Name: "outcome", Score: outcomeScore, Band: driftBand(outcomeScore),
+			Current: bl.RecentSuccessRate, Baseline: bl.MeanSuccessRate,
+		})
+
+		composite := math.Max(volumeScore, outcomeScore)
+
+		if stage != StageBuilding {
+			agentVolumeScores = append(agentVolumeScores, volumeScore)
+			agentOutcomeScores = append(agentOutcomeScores, outcomeScore)
+		}
+
+		perTool = append(perTool, ToolDrift{
+			Tool: toolName, Dimensions: dims,
+			Composite: composite, Band: driftBand(composite),
+			Stage: stage, SampleCount: bl.SampleCount,
+		})
+	}
+
+	// 3. Agent-level composite = max(toolDistribution, avg(outcome), avg(volume))
+	agentOutcome := avgFloat(agentOutcomeScores)
+	agentVolume := avgFloat(agentVolumeScores)
+
+	agentDims := []DriftDimension{
+		{Name: "tool_distribution", Score: distScore, Band: driftBand(distScore)},
+		{Name: "outcome", Score: agentOutcome, Band: driftBand(agentOutcome)},
+		{Name: "volume", Score: agentVolume, Band: driftBand(agentVolume)},
+	}
+
+	composite := math.Max(distScore, math.Max(agentOutcome, agentVolume))
+	triggering := triggeringDimension(agentDims)
+
+	// Stage: building if any tool is building, shadow if any shadow, else active
+	building, shadow, active := countStages(perTool)
+	agentStage := StageActive
+	if building > 0 {
+		agentStage = StageBuilding
+	} else if shadow > 0 {
+		agentStage = StageShadow
+	}
+
+	return AgentDrift{
+		AgentID:        agentID,
+		Composite:      composite,
+		Band:           driftBand(composite),
+		TriggeringType: triggering,
+		Stage:          agentStage,
+		Dimensions:     agentDims,
+		TopMovers:      topMovers,
+		PerTool:        perTool,
+		ToolCount:      len(baselines),
+		ActiveCount:    active,
+		ShadowCount:    shadow,
+		BuildingCount:  building,
+	}
+}
+
+// jsd computes Jensen-Shannon Divergence between two probability distributions.
+func jsd(p, q map[string]float64) float64 {
+	allKeys := make(map[string]bool)
+	for k := range p {
+		allKeys[k] = true
+	}
+	for k := range q {
+		allKeys[k] = true
+	}
+
+	m := make(map[string]float64, len(allKeys))
+	for k := range allKeys {
+		m[k] = (p[k] + q[k]) / 2
+	}
+
+	klPM := klDivergence(p, m)
+	klQM := klDivergence(q, m)
+	return (klPM + klQM) / 2
+}
+
+func klDivergence(p, q map[string]float64) float64 {
+	var sum float64
+	for k, pk := range p {
+		if pk == 0 {
+			continue
+		}
+		qk := q[k]
+		if qk == 0 {
+			qk = 1e-10
+		}
+		sum += pk * math.Log2(pk/qk)
+	}
+	return sum
+}
+
+func normalizeHistogram(hist *ToolHistogram) map[string]float64 {
+	if hist.Total == 0 {
+		return nil
+	}
+	result := make(map[string]float64, len(hist.Counts))
+	for tool, count := range hist.Counts {
+		result[tool] = float64(count) / float64(hist.Total)
+	}
+	return result
+}
+
+func driftBand(score float64) string {
+	if score >= 0.75 {
+		return "CRITICAL"
+	}
+	if score >= 0.50 {
+		return "HIGH"
+	}
+	if score >= 0.25 {
+		return "ELEVATED"
+	}
+	return "NOMINAL"
+}
+
+func computeStage(sampleCount int) string {
+	if sampleCount >= 100 {
+		return StageActive
+	}
+	if sampleCount >= 30 {
+		return StageShadow
+	}
+	return StageBuilding
+}
+
+func avgFloat(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	sum := 0.0
+	for _, v := range vals {
+		sum += v
+	}
+	return sum / float64(len(vals))
+}
+
+func triggeringDimension(dims []DriftDimension) string {
+	best := ""
+	bestScore := -1.0
+	for _, d := range dims {
+		if d.Score > bestScore {
+			bestScore = d.Score
+			best = d.Name
+		}
+	}
+	return best
+}
+
+// computeTopMovers returns the N tools with the biggest absolute frequency delta.
+func computeTopMovers(current, baseline map[string]float64, n int) []TopMover {
+	allKeys := make(map[string]bool)
+	for k := range current {
+		allKeys[k] = true
+	}
+	for k := range baseline {
+		allKeys[k] = true
+	}
+
+	var movers []TopMover
+	for k := range allKeys {
+		delta := current[k] - baseline[k]
+		if delta == 0 {
+			continue
+		}
+		movers = append(movers, TopMover{Tool: k, Delta: delta})
+	}
+
+	// Sort by absolute delta descending
+	for i := 0; i < len(movers); i++ {
+		for j := i + 1; j < len(movers); j++ {
+			if math.Abs(movers[j].Delta) > math.Abs(movers[i].Delta) {
+				movers[i], movers[j] = movers[j], movers[i]
+			}
+		}
+	}
+
+	if len(movers) > n {
+		movers = movers[:n]
+	}
+	return movers
+}
+
+func countStages(tools []ToolDrift) (building, shadow, active int) {
+	for _, t := range tools {
+		switch t.Stage {
+		case StageBuilding:
+			building++
+		case StageShadow:
+			shadow++
+		case StageActive:
+			active++
+		}
+	}
+	return
 }

@@ -511,6 +511,88 @@ func TestLogger_Stats(t *testing.T) {
 	}
 }
 
+func TestSQLiteStore_OutcomeStatus(t *testing.T) {
+	store, err := NewSQLiteStore(SQLiteConfig{Path: tempDBPath(t)})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now()
+	store.Log(Entry{Timestamp: now, Tool: "t1", Decision: "allow", OutcomeStatus: "SUCCESS"})
+	store.Log(Entry{Timestamp: now, Tool: "t2", Decision: "allow", OutcomeStatus: "FAILURE", IsError: true})
+	store.Log(Entry{Timestamp: now, Tool: "t3", Decision: "allow", OutcomeStatus: "ERROR", IsError: true})
+	store.Log(Entry{Timestamp: now, Tool: "t4", Decision: "block"}) // blocked — no outcome
+
+	// Verify roundtrip via Recent
+	recent := store.Recent()
+	if len(recent) != 4 {
+		t.Fatalf("expected 4, got %d", len(recent))
+	}
+	if recent[0].OutcomeStatus != "SUCCESS" {
+		t.Errorf("entry[0] outcome = %q, want SUCCESS", recent[0].OutcomeStatus)
+	}
+	if recent[1].OutcomeStatus != "FAILURE" {
+		t.Errorf("entry[1] outcome = %q, want FAILURE", recent[1].OutcomeStatus)
+	}
+	if recent[2].OutcomeStatus != "ERROR" {
+		t.Errorf("entry[2] outcome = %q, want ERROR", recent[2].OutcomeStatus)
+	}
+	if recent[3].OutcomeStatus != "" {
+		t.Errorf("entry[3] outcome = %q, want empty", recent[3].OutcomeStatus)
+	}
+
+	// Verify Stats ByOutcome
+	stats := store.Stats(StatsFilter{})
+	if stats.ByOutcome["SUCCESS"] != 1 {
+		t.Errorf("byOutcome[SUCCESS] = %d, want 1", stats.ByOutcome["SUCCESS"])
+	}
+	if stats.ByOutcome["FAILURE"] != 1 {
+		t.Errorf("byOutcome[FAILURE] = %d, want 1", stats.ByOutcome["FAILURE"])
+	}
+	if stats.ByOutcome["ERROR"] != 1 {
+		t.Errorf("byOutcome[ERROR] = %d, want 1", stats.ByOutcome["ERROR"])
+	}
+
+	// Verify Search by outcome
+	results := store.Search(SearchFilter{Outcome: "FAILURE"})
+	if len(results) != 1 || results[0].Tool != "t2" {
+		t.Errorf("search outcome=FAILURE: got %d results", len(results))
+	}
+}
+
+func TestSQLiteStore_AgentComplianceScore(t *testing.T) {
+	store, err := NewSQLiteStore(SQLiteConfig{Path: tempDBPath(t)})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	defer store.Close()
+
+	store.RecordAgentComplianceScore("agent-1", 750, "DEGRADED", AgentComplianceComponents{
+		ToolGovernance: 300, SignalSafety: 250, OpsReadiness: 200,
+	})
+	store.RecordAgentComplianceScore("agent-2", 900, "HEALTHY", AgentComplianceComponents{
+		ToolGovernance: 350, SignalSafety: 280, OpsReadiness: 270,
+	})
+
+	trend := store.AgentComplianceTrend("agent-1", 7)
+	if len(trend) != 1 {
+		t.Fatalf("expected 1 trend point, got %d", len(trend))
+	}
+	if trend[0].Score != 750 {
+		t.Errorf("score = %d, want 750", trend[0].Score)
+	}
+	if trend[0].Band != "DEGRADED" {
+		t.Errorf("band = %q, want DEGRADED", trend[0].Band)
+	}
+
+	// Agent 2 should be separate
+	trend2 := store.AgentComplianceTrend("agent-2", 7)
+	if len(trend2) != 1 || trend2[0].Score != 900 {
+		t.Errorf("agent-2 trend: got %v", trend2)
+	}
+}
+
 // Verify Logger implements AuditStore (compile-time check)
 var _ AuditStore = (*Logger)(nil)
 var _ AuditStore = (*SQLiteStore)(nil)

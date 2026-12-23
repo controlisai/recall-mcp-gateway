@@ -11,7 +11,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/admin"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	modelopenai "github.com/controlisai/recall-mcp-gateway/internal/models/openai"
 	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
 	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"

@@ -23,7 +23,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/engine"
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
 )
 

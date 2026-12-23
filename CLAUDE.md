@@ -24,14 +24,20 @@ internal/
                              auto-reconnect, idle cleanup, merged tool registry
   config/                    YAML config loading, validation, persistence
   audit/                     AuditStore interface + SQLite (default) and JSONL/memory impls.
-                             Compliance score persistence also lives here.
-  detect/                    Zero-config auto-detection: tool risk profiling, content regex
-                             (PII, creds, SQL), suspicious sequences, workflow discovery,
-                             argument diffing, PII data flow tracking, error correlation
-  rules/                     First-match-wins rule engine with glob matching + sliding-window
+                             Compliance score persistence (global + per-agent). outcome_status
+                             column (SUCCESS/FAILURE/ERROR). Stats support agent + server filters.
+  detect/                    Zero-config auto-detection: tool risk profiling (operational +
+                             governance 5-dimension classification), content regex (PII, creds,
+                             SQL), suspicious sequences, workflow discovery, argument diffing,
+                             PII data flow tracking, error correlation
+  governance/                Governance domain group — all policy and rule evaluation
+    rules/                   First-match-wins rule engine with glob matching + sliding-window
                              rate limiter per (agent, tool)
+    attributes/              Attribute registry + resolution (Phase 3B placeholder)
+    policies/                Attribute-based policy evaluation (Phase 3B placeholder)
+    governance.go            Protocol-agnostic Evaluator interface, Decision, EvaluationRequest
   baseline/                  EWMA behavioral baselines per (agent, tool) + server latency.
-                             JSON file persistence survives restarts.
+                             Drift scoring (JSD, outcome, volume). JSON file persistence.
   alerts/                    6 anomaly types with cooldown + webhook delivery
   approval/                  In-memory pending approvals with TTL + reviewer webhooks
   recommend/                 4 deterministic recommendation generators + optional LLM,
@@ -86,7 +92,7 @@ make build-full             # web-build + build (React + Go in one step)
 go test -race -run TestName ./internal/package/...
 
 # Run tests in a specific package
-go test -race -count=1 ./internal/rules/...
+go test -race -count=1 ./internal/governance/rules/...
 
 # Build check (no binary output)
 go build ./...
@@ -267,12 +273,107 @@ Dynamic server lifecycle management via dashboard and API:
 ## Compliance & Governance Model
 
 - **Score pillars** — 3 GRC-aligned: Tool Governance (400), Signal Safety (300), Ops Readiness (300) = 1000 max
-- **Tool Governance** — % of HIGH/CRITICAL tools governed. Per-agent, per-server.
+- **Tool Governance** — % of governed tools weighted by governance classification. Per-agent, per-server.
 - **Signal Safety** — Inverse of unacknowledged signal rate (PII, credentials, destructive SQL)
 - **Ops Readiness** — 4 infra checks at 75 pts each (baselines, audit persistence, agent scoping, observability)
+- **Per-agent compliance** — Same 3 pillars scoped to one agent. Stored in `agent_compliance_scores` table. Computed every 5 min.
 - **Recommendation engine** — 4 types (unprotected_critical_tool, pii_exposure, destructive_sql, rate_limit)
 - **Sequence Alerts** — detected suspicious call sequences (data exfiltration, bulk delete, privilege escalation)
 - **Score Trend** — 7-day sparkline, daily high scores persisted in `compliance_scores` table
+
+## Tool Classification (Two Systems)
+
+The gateway produces two independent classification systems from the same heuristic pass on tool discovery:
+
+### Operational Classification (existing)
+
+Quick triage for dashboard badges, compliance denominator, recommendations.
+- **Categories:** READ_ONLY, WRITE, DATA_TRANSFER, EXTERNAL_COMM, CODE_EXECUTION, DESTRUCTIVE
+- **Risk levels:** LOW, MEDIUM, HIGH, CRITICAL
+- **Heuristics:** Keyword matching on `tool.Name + " " + tool.Description`. Input schema analysis elevates risk for unbounded string/array params.
+- **Storage:** In-memory only (`Profiler.profiles`). Recomputed on tool discovery.
+
+### Governance Classification (5 dimensions)
+
+Policy-evaluable attributes for proportional governance. Each dimension has its own independent heuristic — no dimension derives from another or from operational classification.
+
+| Dimension | Values | Heuristic approach |
+|---|---|---|
+| `riskClassification` | LOW / SENSITIVE / DESTRUCTIVE | Verb analysis: destructive verbs (`delete`, `drop`, `terminate`) → DESTRUCTIVE. Mutation verbs (`write`, `update`, `execute`) → SENSITIVE. Read verbs → LOW. |
+| `blastRadius` | LOW / MEDIUM / HIGH / CRITICAL | Scope indicators: `all`, `bulk`, `database`, `system-wide` → HIGH/CRITICAL. `single`, `by_id` → LOW. Unbounded array inputs → elevate. |
+| `reversible` | boolean | Irreversible patterns (`delete`, `drop`, `truncate`, `purge`) → false. Recoverable overrides (`soft_delete`, `trash`, `archive`) → true. Default: true (conservative). |
+| `dataSensitivity` | MINIMAL / PII / PHI | PII patterns in name/description/schema fields (`email`, `ssn`, `credit_card`). PHI patterns (`patient`, `diagnosis`, `medical`). PHI > PII when both match. |
+| `authorityRequirement` | NONE / CONDITIONAL / ALWAYS | Query-time only (not stored on profile). Derived from rules: `require_approval` → ALWAYS, `require_consent` → CONDITIONAL. |
+
+**Why both systems coexist:** Operational is a quick summary ("is this risky?"). Governance dimensions are the breakdown ("why is it risky, in what way?"). A tool can be `RiskLevel: HIGH` but `riskClassification: SENSITIVE, blastRadius: LOW, reversible: true` — it writes data but scope is narrow.
+
+**Lifecycle across phases:**
+- **Phase 3A:** Auto-detected, read-only in dashboard. Feeds per-agent compliance scoring.
+- **Phase 3B:** Becomes registered attributes in attribute registry. Admins can override auto-detected values. Policy rules reference them: `IF intent:riskClassification == DESTRUCTIVE → BLOCK`.
+- **Phase 3C:** Profile defaults: "In this profile, all DESTRUCTIVE tools require approval."
+
+## Drift Scoring
+
+Behavioral drift detection per agent. Measures whether an agent's behavior pattern is changing compared to its established baseline.
+
+### Three Dimensions (Phase 3A)
+
+| Dimension | Level | Algorithm | What it detects |
+|---|---|---|---|
+| **Tool Distribution** | Agent | Jensen-Shannon Divergence over tool frequency histogram | "Agent shifted from 80% reads to 60% deletes" — catches pattern drift without volume change |
+| **Outcome** | Per-tool | Success rate deviation from EWMA baseline | "Agent's success rate on execute_sql dropped from 95% to 60%" |
+| **Volume** | Per-tool | Call rate deviation from EWMA mean, normalized to [0,1] | "Agent is calling execute_sql 4x more than usual" |
+
+### Future Dimensions (Phase 3B/3C)
+
+| Dimension | Algorithm | Prerequisite |
+|---|---|---|
+| **Sequence** | Markov transition matrix: P(prevTool → currentTool) | Needs tool call sequence tracking in `governance/` |
+| **Risk Distribution** | JSD over governance risk classification distribution | Needs stable tool governance classifications |
+| **Reasoning** | Embedding cosine distance | Deferred indefinitely — requires embedding model |
+
+### Aggregation: Two Levels
+
+```
+Per-tool:
+  volume + outcome → max → per-tool composite + band
+
+Agent-level:
+  tool_distribution (agent-wide JSD)
+  + avg(per-tool outcome scores)   ← avg smooths noise within dimension
+  + avg(per-tool volume scores)    ← avg smooths noise within dimension
+  → max of three                   ← max preserves signal across dimensions
+  → agent composite + band + triggering_type
+```
+
+**Why avg for per-tool → agent:** If 1 of 10 tools has a volume spike, the agent's volume dimension shouldn't be CRITICAL. The spike is in per-tool detail.
+
+**Why max for across dimensions:** If tool distribution is CRITICAL but volume and outcome are NOMINAL, the agent IS in trouble — it's doing something very different. Same philosophy as most-restrictive-wins in the three-pillar evaluator.
+
+### Bands (platform-aligned, 4-band)
+
+```
+NOMINAL  (<0.25) — business as usual
+ELEVATED (0.25–0.50) — worth watching
+HIGH     (0.50–0.75) — investigate
+CRITICAL (≥0.75) — alert
+```
+
+### Cold-Start Stages (platform-aligned)
+
+| Stage | Observations | Behavior |
+|---|---|---|
+| **BUILDING** | < 30 | No drift score. UI shows "Building baseline..." |
+| **SHADOW** | 30–100 | Score computed, marked shadow. Not used in compliance. |
+| **ACTIVE** | > 100 | Full scoring. Used in compliance and policy rules (Phase 3B). |
+
+### New Tool Appearance
+
+A tool entering an agent's call pattern for the first time is captured by **tool distribution drift** (JSD spikes because the new tool has non-zero probability in current but zero in baseline). The new tool's own per-tool baselines enter BUILDING stage. This is why tool distribution is the highest-value dimension — it catches what per-tool baselines can't.
+
+### Scoping
+
+All drift is strictly per-agent. Agent A calling `execute_sql` and Agent B calling `execute_sql` have completely independent baselines, histograms, and drift scores. A tool only enters an agent's drift computation after that agent has actually called it (baseline entry exists).
 
 ## Storage Architecture
 
@@ -309,6 +410,7 @@ Dynamic server lifecycle management via dashboard and API:
 | `model_aliases` | Virtual model names → provider + model resolution |
 | `model_config` | Key-value global model proxy settings (default_model, selection_strategy, inference_fallback) |
 | `provider_credentials` | Multiple API keys per provider (weighted rotation, rate-limit tracking) |
+| `agent_compliance_scores` | Per-agent daily compliance scores (3 pillars, band, trend) |
 
 ### Multi-Pod Sync (PostgreSQL + LISTEN/NOTIFY)
 
@@ -345,6 +447,7 @@ web/
       layout/     Layout.tsx (sidebar + content), Sidebar.tsx (collapsible nav)
       ui/         shadcn components: Button, Badge, Card, Input, Label, Dialog, Tooltip, etc.
       ActivityPage.tsx, InsightsPage.tsx, ServersList.tsx, AgentsList.tsx,
+      AgentOpsCards.tsx, ServerOpsCards.tsx,
       RulesEditor.tsx, ModelsPlaceholder.tsx, SettingsTab.tsx, DocsTab.tsx
     hooks/        use-sse.ts (EventSource + auto-reconnect), use-theme.ts (dark/light)
     stores/       gateway-store.ts (SSE init config), feed-store.ts (live entries), stats-store.ts (audit-backed 24h stats)
@@ -377,7 +480,7 @@ web/
 - Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
 - Light + dark themes via `data-theme` attribute
 
-**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Servers and Agents use shadcn for forms/sheets but retain inline styles in detail panels. FeedRow, FeedList, AgentPanel, StatsStrip, ServersList detail still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
+**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Agents and Servers now have Config/Ops tabs with governance observability (Phase 3A). Agent Ops: compliance strip, drift, coverage, activity, risk profile, compliance trend, model cost. Server Ops: health strip, risk profile, coverage, call activity, top callers, connection history. FeedRow, FeedList, AgentPanel, StatsStrip still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
 
 **CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors. The `html, body { overflow: hidden }` prevents viewport-level scrollbar shifts.
 
@@ -390,6 +493,8 @@ web/
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
 - **ModelsPage** (`web/src/components/ModelsPage.tsx`): Full Models page with 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers with Config/Ops sub-tabs.
+- **AgentOpsCards** (`web/src/components/AgentOpsCards.tsx`): Agent Operations tab components — compliance strip (OpsStatChip with { + } pillar grouping), DriftCard (progressive BUILDING/SHADOW/ACTIVE), CoverageCard (risk-weighted %, ungoverned Sheet), ActivityCard (stacked bars + hourly chart), RiskProfileCard (distribution bars + all-tools Sheet), ComplianceTrendChart (inline SVG with thresholds), ModelCostCard (budget progress). Exports `ComplianceBandBadge`, `OpsHeader`, `AgentOperationsV2`.
+- **ServerOpsCards** (`web/src/components/ServerOpsCards.tsx`): Server Operations tab — health strip, risk profile (DistributionBar), governance coverage, call activity (ActivityBar + HourlyChart), top callers, connection history. Exports reusable `DistributionBar`, `ActivityBar`, `HourlyChart`.
 
 ### Standardized UI Primitives
 
@@ -399,7 +504,7 @@ Three shared components enforce visual consistency across all dashboard pages. *
 - `SubTabBar` — container with `border-b border-border px-5 bg-card`. Accepts `trailing` slot for right-aligned controls.
 - `SubTab` — individual tab: `text-sm font-medium`, icon `size={14}`, active = `border-b-primary font-semibold`.
 - `DetailTabBar` — variant for master-detail right panels (adds `-mx-5 px-5 mb-5` to span full panel width).
-- Used by: Activity (Live/Audit/Sequences), Rules (MCP Tools/Models), Models (Providers/Aliases/Pricing), Agent detail (Config/Ops), Provider detail (Config/Ops).
+- Used by: Activity (Live/Audit/Sequences), Rules (MCP Tools/Models), Models (Providers/Aliases/Pricing), Agent detail (Config/Ops), Provider detail (Config/Ops), Server detail (Config/Ops).
 
 **DataTable** (`web/src/components/ui/data-table.tsx`): Flat table primitives — no outer border, no rounded corners.
 - `TableHeader` — grid header: `text-[11px] font-medium text-muted-foreground uppercase tracking-wider`, `px-5 py-2.5`, `border-b border-border`.
@@ -417,9 +522,10 @@ Three shared components enforce visual consistency across all dashboard pages. *
 
 **SectionHeader** (`web/src/components/ui/section-header.tsx`): Section title + description for detail panels and content areas.
 - Title: `text-sm font-semibold text-foreground`. Description: `text-xs text-muted-foreground`.
-- Optional `children` slot for right-aligned actions (buttons, links).
+- Default `border-b border-border pb-2` on every section header (horizontal divider line).
+- Optional `children` slot for right-aligned actions (buttons, links). Border stops before trailing content.
 - Always use this for section headers in detail panels — never use `text-[10px] uppercase tracking-wider`.
-- Used by: Provider Config/Ops, Agent Config/Ops, Server detail, Aliases/Pricing/Routing tabs.
+- Used by: Provider Config/Ops, Agent Config/Ops, Server Config/Ops, Aliases/Pricing/Routing tabs.
 
 ### Content Area Layout Patterns
 

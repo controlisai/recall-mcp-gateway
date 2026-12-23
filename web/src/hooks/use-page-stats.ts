@@ -129,17 +129,16 @@ export function usePageStats(page: PageId): PageStats | null {
     }
 
     case 'agents': {
-      const authCount = agents.filter(a => a.hasToken || a.authMethod === 'jwt').length
-      const totalPerms = agents.reduce((sum, a) => {
-        const accessible = !a.serverAccessRestricted && (!a.allowedServers || a.allowedServers.length === 0)
-          ? tools : tools.filter(t => (a.allowedServers || []).includes(t.server))
-        return sum + accessible.length
-      }, 0)
+      const realAgents = agents.filter(a => a.id !== 'system' && a.id !== 'unauthorized' && a.id !== 'anonymous')
+      const healthyCount = realAgents.filter(a => a.complianceBand === 'HEALTHY').length
+      const atRiskCount = realAgents.filter(a => a.complianceBand === 'AT_RISK' || a.complianceBand === 'CRITICAL').length
+      const authCount = realAgents.filter(a => a.hasToken || a.authMethod === 'jwt').length
       return {
         items: [
-          { icon: 'bot', label: 'agents', value: agents.length, description: 'Registered agents' },
+          { icon: 'bot', label: 'agents', value: realAgents.length, description: 'Registered agents' },
+          { icon: 'shield-check', label: 'healthy', value: healthyCount, color: healthyCount > 0 ? 'var(--green)' : undefined, description: 'Agents with HEALTHY compliance band' },
+          { icon: 'alert-triangle', label: 'at risk', value: atRiskCount, color: atRiskCount > 0 ? 'var(--red)' : undefined, description: 'Agents with AT_RISK or CRITICAL band' },
           { icon: 'key-round', label: 'authenticated', value: authCount, color: authCount > 0 ? 'var(--green)' : undefined, description: 'Agents with token or JWT auth' },
-          { icon: 'shield', label: 'tool permissions', value: totalPerms, description: 'Total tool access grants across agents' },
         ],
         variant: 'detailed',
       }

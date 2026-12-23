@@ -40,7 +40,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
-	"github.com/controlisai/recall-mcp-gateway/internal/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
 	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"
@@ -518,6 +518,7 @@ func main() {
 	latencyTracker := baseline.NewLatencyTracker()
 	if state, err := baseline.LoadStateFromDB(gwDB.DB()); err == nil && state != nil {
 		tracker.SetBaselines(state.Baselines)
+		tracker.SetDriftState(state.AgentHistograms, state.AgentDistributions)
 		latencyTracker.SetServers(state.ServerHealth)
 	} else if err != nil {
 		slog.Warn("failed to load baseline state from gateway.db", "component", "baseline", "error", err)
@@ -762,6 +763,14 @@ func main() {
 	// Wire agent provider so recommendation engine and insights consider blockedTools
 	recEngine.SetAgentProvider(agentHandlers.Agents)
 	insightsAgentProvider = agentHandlers.Agents
+	// Wire Phase 3A governance observability dependencies
+	agentHandlers.SetGovernanceDeps(admin.GovernanceDeps{
+		Profiler:      proxyServer.Profiler(),
+		RuleEngine:    ruleEngine,
+		Tracker:       tracker,
+		Auditor:       auditor,
+		AgentProvider: agentHandlers.Agents,
+	})
 	agentHandlers.RegisterRoutes(mux)
 
 	// Subscribe to config changes from other pods.
@@ -829,6 +838,20 @@ func main() {
 		}()
 		slog.Info("config sync subscriber started", "component", "pg-notify")
 	}
+
+	// Periodic per-agent compliance scoring (every 5 minutes)
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				agentHandlers.RecordAllAgentCompliance()
+			}
+		}
+	}()
 
 	// Periodic cleanup: prune stale baselines and auto-discovered agents (every 24h)
 	go func() {
@@ -1095,6 +1118,7 @@ func main() {
 					ErrorMessage:   event.ErrorMessage,
 					IdentitySource: event.IdentitySource,
 					CallType:       "model",
+					OutcomeStatus:  event.OutcomeStatus,
 				}
 				// Map PII signals to audit signal entries
 				for _, s := range event.Signals {

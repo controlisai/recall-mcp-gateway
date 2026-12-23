@@ -1,0 +1,334 @@
+import { useState, useEffect } from 'react'
+import { SectionHeader } from '@/components/ui/section-header'
+import { Button } from '@/components/ui/button'
+import {
+  fetchAuditStats,
+  type AuditStatsResponse,
+  type RuleEntry,
+  type BaselineEntry,
+} from '@/lib/api'
+import type { Server, ToolProfile, ConnectionEvent } from '@/lib/types'
+
+// ─── Shared colors ───────────────────────────────────
+
+const riskColor: Record<string, string> = { DESTRUCTIVE: 'var(--red)', SENSITIVE: 'var(--amber)', LOW: 'var(--green)' }
+const blastColor: Record<string, string> = { CRITICAL: 'var(--red)', HIGH: 'var(--red)', MEDIUM: 'var(--amber)', LOW: 'var(--green)' }
+const dataColor: Record<string, string> = { PHI: 'var(--purple)', PII: 'var(--amber)', MINIMAL: 'var(--muted)' }
+
+// ─── Reusable: Distribution Bar ──────────────────────
+
+export function DistributionBar({ data, colorMap, label, description, order }: {
+  data: Record<string, number>; colorMap: Record<string, string>
+  label: string; description: string; order: string[]
+}) {
+  const total = Object.values(data).reduce((s, v) => s + v, 0)
+  if (total === 0) return null
+  const ordered = order.filter(k => (data[k] || 0) > 0)
+  return (
+    <div className="mb-3">
+      <div className="text-xs text-muted-foreground font-semibold mb-0.5">{label}</div>
+      <div className="text-xs text-muted-foreground mb-1">{description}</div>
+      <div className="flex h-2 rounded-full overflow-hidden bg-muted/20 mb-1">
+        {ordered.map(key => (
+          <div key={key} style={{ width: `${((data[key] || 0) / total) * 100}%`, background: colorMap[key] || 'var(--muted)', minWidth: '3px' }} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0 text-xs">
+        {ordered.map(key => (
+          <span key={key} className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full" style={{ background: colorMap[key] || 'var(--muted)' }} />
+            <span className="text-muted-foreground">{key}</span>
+            <span className="font-mono text-foreground">{data[key]}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ─── Reusable: Activity Bar ──────────────────────────
+
+export function ActivityBar({ label, description, emptyMessage, segments }: {
+  label: string; description: string; emptyMessage: string
+  segments: { label: string; value: number; color: string }[]
+}) {
+  const total = segments.reduce((s, seg) => s + seg.value, 0)
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-0.5">
+        <span className="text-xs text-muted-foreground font-semibold">{label}</span>
+        <span className="text-xs font-mono text-foreground">{total}</span>
+      </div>
+      <div className="text-xs text-muted-foreground mb-1">{description}</div>
+      {total > 0 ? (
+        <>
+          <div className="flex h-2 rounded-full overflow-hidden bg-muted/20 mb-1">
+            {segments.filter(s => s.value > 0).map(seg => (
+              <div key={seg.label} style={{ width: `${(seg.value / total) * 100}%`, background: seg.color, minWidth: '3px' }} />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-3 text-xs">
+            {segments.filter(s => s.value > 0).map(seg => (
+              <span key={seg.label} className="flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ background: seg.color }} />
+                <span className="text-muted-foreground">{seg.label}</span>
+                <span className="font-mono" style={{ color: seg.color }}>{seg.value}</span>
+              </span>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="text-xs text-muted-foreground">{emptyMessage}</div>
+      )}
+    </div>
+  )
+}
+
+// ─── Reusable: Hourly Chart ──────────────────────────
+
+export function HourlyChart({ buckets }: { buckets: { hour: string; total: number; errors: number }[] | null }) {
+  if (!buckets || buckets.length === 0) return null
+  const nonEmpty = buckets.filter(b => b.total > 0)
+  if (nonEmpty.length < 2) return null
+  const bucketMap = new Map(buckets.map(b => [b.hour, b]))
+  const now = new Date()
+  const slots: { hour: string; total: number; errors: number }[] = []
+  for (let i = 23; i >= 0; i--) {
+    const h = new Date(now.getTime() - i * 60 * 60 * 1000)
+    const key = h.toISOString().slice(0, 13) + ':00:00Z'
+    slots.push(bucketMap.get(key) || { hour: key, total: 0, errors: 0 })
+  }
+  const maxVal = Math.max(...slots.map(b => b.total), 1)
+  return (
+    <div className="flex items-end gap-px h-8 mb-3">
+      {slots.map((b, i) => {
+        const h = (b.total / maxVal) * 100
+        const errH = b.errors > 0 ? (b.errors / maxVal) * 100 : 0
+        const hourLabel = b.hour.slice(11, 16)
+        return (
+          <div key={i} className="flex-1 relative" style={{ height: '100%' }} title={`${hourLabel}: ${b.total} calls, ${b.errors} errors`}>
+            {b.total > 0 && <div className="absolute bottom-0 left-0 right-0 rounded-t-sm bg-primary opacity-30" style={{ height: `${Math.max(h, 4)}%` }} />}
+            {errH > 0 && <div className="absolute bottom-0 left-0 right-0 rounded-t-sm opacity-70" style={{ height: `${errH}%`, background: 'var(--red)' }} />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ─── Server Operations Component ─────────────────────
+
+function eventDot(evt: ConnectionEvent) {
+  const t = evt.type
+  if (t === 'connected') return { symbol: '●', color: 'var(--green)' }
+  if (t === 'disconnected' || t === 'error' || t === 'circuit_open') return { symbol: '●', color: 'var(--red)' }
+  if (t === 'reconnecting' || t === 'circuit_half_open') return { symbol: '●', color: 'var(--amber)' }
+  return { symbol: '·', color: 'var(--muted)' }
+}
+
+function timeAgo(ts: string): string {
+  const diff = Date.now() - new Date(ts).getTime()
+  if (diff < 60_000) return `${Math.floor(diff / 1000)}s ago`
+  if (diff < 3600_000) return `${Math.floor(diff / 60_000)}m ago`
+  if (diff < 86400_000) return `${Math.floor(diff / 3600_000)}h ago`
+  return `${Math.floor(diff / 86400_000)}d ago`
+}
+
+export default function ServerOperations({ server, tools, baselines, rules }: {
+  server: Server
+  tools: ToolProfile[]
+  baselines: BaselineEntry[]
+  rules: RuleEntry[]
+}) {
+  const [auditStats, setAuditStats] = useState<AuditStatsResponse | null>(null)
+
+  useEffect(() => {
+    const from24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    fetchAuditStats(from24h, undefined, server.name).then(setAuditStats).catch(() => null)
+  }, [server.name])
+
+  // Health metrics
+  const circuitState = server.circuit_state || 'closed'
+  const circuitColor = circuitState === 'closed' ? 'var(--green)' : circuitState === 'half_open' ? 'var(--amber)' : 'var(--red)'
+
+  // Risk profile from tool governance dimensions
+  const riskDist: Record<string, number> = {}
+  const blastDist: Record<string, number> = {}
+  const dataDist: Record<string, number> = {}
+  let irreversibleCount = 0
+  for (const t of tools) {
+    riskDist[t.riskClassification || 'LOW'] = (riskDist[t.riskClassification || 'LOW'] || 0) + 1
+    blastDist[t.blastRadius || 'LOW'] = (blastDist[t.blastRadius || 'LOW'] || 0) + 1
+    dataDist[t.dataSensitivity || 'MINIMAL'] = (dataDist[t.dataSensitivity || 'MINIMAL'] || 0) + 1
+    if (t.reversible === false) irreversibleCount++
+  }
+
+  // Governance coverage for this server
+  const governed = tools.filter(t => {
+    for (const r of rules) {
+      if (r.tool === '*') continue
+      let matches = r.tool === t.name
+      if (!matches && r.tool?.includes('*')) {
+        try { matches = new RegExp('^' + r.tool.replace(/\*/g, '.*') + '$').test(t.name) } catch { /* ignore */ }
+      }
+      if (matches) return true
+    }
+    return false
+  })
+  const highRiskTools = tools.filter(t => t.riskClassification === 'DESTRUCTIVE' || t.riskClassification === 'SENSITIVE')
+  const governedHighRisk = highRiskTools.filter(t => governed.includes(t))
+  const coveragePct = tools.length > 0 ? (governed.length / tools.length) * 100 : 0
+  const highRiskPct = highRiskTools.length > 0 ? (governedHighRisk.length / highRiskTools.length) * 100 : 0
+  const coverageColor = coveragePct >= 80 ? 'var(--green)' : coveragePct >= 50 ? 'var(--amber)' : 'var(--red)'
+
+  // Baselines
+  const learned = baselines.filter(b => b.baseline?.baselineSource === 'learned').length
+  const totalBl = baselines.length
+
+  return (
+    <div>
+      {/* Health strip */}
+      <div className="flex items-center gap-4 mb-5 text-xs">
+        <span className="flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full" style={{ background: circuitColor }} />
+          <span className="text-foreground font-medium">{server.status === 'connected' ? 'Connected' : server.status}</span>
+        </span>
+        {server.meanLatencyMs != null && server.meanLatencyMs > 0 && (
+          <span className="text-muted-foreground font-mono">{Math.round(server.meanLatencyMs)}ms avg</span>
+        )}
+        {server.errorRate != null && server.errorRate > 0.01 && (
+          <span className="font-mono" style={{ color: 'var(--red)' }}>{(server.errorRate * 100).toFixed(0)}% err</span>
+        )}
+        <span className="text-muted-foreground">circuit: <span className="font-mono" style={{ color: circuitColor }}>{circuitState}</span></span>
+        {server.reconnect_count > 0 && (
+          <span className="text-muted-foreground">{server.reconnect_count} reconnect{server.reconnect_count !== 1 ? 's' : ''}</span>
+        )}
+        {totalBl > 0 && (
+          <span className="text-muted-foreground">baselines: {learned}/{totalBl} learned</span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-8 mb-7">
+        {/* Risk Profile */}
+        <div>
+          <SectionHeader title="Risk Profile" description="Governance classification of tools on this server.">
+            <span className="text-xs text-muted-foreground font-mono">{tools.length} tools</span>
+          </SectionHeader>
+          <DistributionBar label="Risk Classification" description="Operation type — destructive (delete/drop), sensitive (write/execute), or low (read-only)."
+            data={riskDist} colorMap={riskColor} order={['DESTRUCTIVE', 'SENSITIVE', 'LOW']} />
+          <DistributionBar label="Blast Radius" description="Impact scope if something goes wrong — from single record to entire system."
+            data={blastDist} colorMap={blastColor} order={['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']} />
+          <DistributionBar label="Data Sensitivity" description="What kind of data flows through — PHI (health), PII (personal), or minimal."
+            data={dataDist} colorMap={dataColor} order={['PHI', 'PII', 'MINIMAL']} />
+          <div className="text-xs text-muted-foreground mt-1">
+            <span className="font-mono text-foreground">{irreversibleCount}</span> irreversible
+          </div>
+        </div>
+
+        {/* Governance Coverage */}
+        <div>
+          <SectionHeader title="Governance Coverage" description="Percentage of this server's tools with governance rules.">
+            <span className="font-mono text-lg font-bold" style={{ color: coverageColor }}>{coveragePct.toFixed(0)}%</span>
+          </SectionHeader>
+          <div className="h-1.5 rounded-full bg-muted/30 overflow-hidden mb-1.5">
+            <div className="h-full rounded-full transition-all" style={{ width: `${Math.max(coveragePct, 1)}%`, background: coverageColor }} />
+          </div>
+          <div className="text-xs text-muted-foreground mb-1">{governed.length} of {tools.length} tools governed</div>
+          {highRiskTools.length > 0 && (
+            <div className="text-xs mb-3">
+              <div className="text-muted-foreground font-semibold mb-0.5">High-risk tools</div>
+              <div className="text-xs text-muted-foreground mb-1">DESTRUCTIVE and SENSITIVE tools on this server.</div>
+              <span className="font-mono" style={{ color: highRiskPct >= 80 ? 'var(--green)' : highRiskPct >= 50 ? 'var(--amber)' : 'var(--red)' }}>
+                {governedHighRisk.length} of {highRiskTools.length} governed ({highRiskPct.toFixed(0)}%)
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Call Activity */}
+      <div className="mb-7">
+        <SectionHeader title="Call Activity (24h)" description="Tool call decisions for all agents calling this server.">
+          <span className="font-mono text-sm text-foreground">{auditStats?.totalCount || 0} calls</span>
+        </SectionHeader>
+        <HourlyChart buckets={auditStats?.hourlyActivity || null} />
+        <div className="space-y-3">
+          <ActivityBar label="Decisions" description="Governance decisions for tool calls on this server."
+            emptyMessage="No call data in the last 24 hours."
+            segments={[
+              { label: 'Allowed', value: Math.max((auditStats?.totalCount || 0) - (auditStats?.blockedCount || 0), 0), color: 'var(--green)' },
+              { label: 'Blocked', value: auditStats?.blockedCount || 0, color: 'var(--red)' },
+            ]} />
+          {auditStats?.byOutcome && Object.keys(auditStats.byOutcome).length > 0 && (
+            <ActivityBar label="Outcomes" description="Upstream response status for forwarded calls."
+              emptyMessage="No outcome data yet."
+              segments={[
+                { label: 'Success', value: auditStats.byOutcome['SUCCESS'] || 0, color: 'var(--green)' },
+                { label: 'Failure', value: auditStats.byOutcome['FAILURE'] || 0, color: 'var(--amber)' },
+                { label: 'Error', value: auditStats.byOutcome['ERROR'] || 0, color: 'var(--red)' },
+              ]} />
+          )}
+          <div>
+            <div className="text-xs text-muted-foreground font-semibold mb-0.5">Signals</div>
+            <div className="text-xs text-muted-foreground mb-1">Auto-detected sensitive content in tool arguments and results on this server.</div>
+            {auditStats?.signalCounts && Object.values(auditStats.signalCounts).some(v => v > 0) ? (
+              <div className="flex gap-3 text-xs text-muted-foreground">
+                {Object.entries(auditStats.signalCounts).filter(([,v]) => v > 0).map(([k, v]) => (
+                  <span key={k}>{k}: <span className="font-mono" style={{ color: k === 'credential' ? 'var(--red)' : 'var(--amber)' }}>{v}</span></span>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">No signals detected on this server.</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Top Callers + Connection History side by side */}
+      <div className="grid grid-cols-2 gap-8">
+        {/* Top Callers */}
+        <div>
+          <SectionHeader title="Top Callers" description="Agents with the most tool calls to this server." />
+          {auditStats?.topAgents && auditStats.topAgents.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {auditStats.topAgents.slice(0, 5).map(a => (
+                <div key={a.id} className="flex items-center justify-between py-1.5 text-xs">
+                  <span className="font-mono text-foreground">{a.id}</span>
+                  <span className="text-muted-foreground font-mono">{a.count} calls</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">No caller data in the last 24 hours.</div>
+          )}
+        </div>
+
+        {/* Connection History */}
+        <div>
+          <SectionHeader title="Connection History" description="Connection events — connects, disconnects, idle timeouts, circuit state changes.">
+            <Button variant="link" className="text-xs h-auto p-0" onClick={() => { window.location.hash = 'activity' }}>
+              View full history →
+            </Button>
+          </SectionHeader>
+          {server.events && server.events.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              {server.events.slice(-8).reverse().map((evt: ConnectionEvent, i: number) => {
+                const dot = eventDot(evt)
+                return (
+                  <div key={i} className="flex items-center gap-2 text-xs">
+                    <span className="w-3.5 text-center font-mono" style={{ color: dot.color }}>{dot.symbol}</span>
+                    <span className="text-muted-foreground font-mono min-w-[50px]">{timeAgo(evt.timestamp)}</span>
+                    <span style={{ color: dot.color }}>{evt.type.replace(/_/g, ' ')}</span>
+                    {evt.details && <span className="text-muted-foreground truncate">{evt.details}</span>}
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">No connection events recorded.</div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

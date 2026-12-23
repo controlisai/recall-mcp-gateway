@@ -156,6 +156,9 @@ func (l *Logger) Search(filter SearchFilter) []Entry {
 		if filter.Server != "" && e.Server != filter.Server {
 			continue
 		}
+		if filter.Outcome != "" && e.OutcomeStatus != filter.Outcome {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}
@@ -182,6 +185,7 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	decisionCounts := make(map[string]int64)
 	serverCounts := make(map[string]int64)
 	modeCounts := make(map[string]int64)
+	outcomeCounts := make(map[string]int)
 	var total, errors, totalLatency int64
 
 	// Dashboard-specific tracking
@@ -202,6 +206,12 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	dashUniqueAgents := make(map[string]bool)
 
 	for _, e := range l.recent {
+		if filter.AgentID != "" && e.AgentID != filter.AgentID {
+			continue
+		}
+		if filter.ServerID != "" && e.Server != filter.ServerID {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}
@@ -217,6 +227,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		totalLatency += e.LatencyMs
 		if e.IsError {
 			errors++
+		}
+		if e.OutcomeStatus != "" {
+			outcomeCounts[e.OutcomeStatus]++
 		}
 
 		// Dashboard aggregations (exclude system/pseudo)
@@ -295,6 +308,12 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	// Hourly activity buckets
 	hourlyMap := make(map[string]*HourlyBucket)
 	for _, e := range l.recent {
+		if filter.AgentID != "" && e.AgentID != filter.AgentID {
+			continue
+		}
+		if filter.ServerID != "" && e.Server != filter.ServerID {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}
@@ -334,6 +353,7 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		ByDecision:     mapToBuckets(decisionCounts),
 		ByServer:       mapToBuckets(serverCounts),
 		ByMode:         mapToBuckets(modeCounts),
+		ByOutcome:      outcomeCounts,
 		ErrorCount:     errors,
 		AvgLatencyMs:   avgLatency,
 		BlockedCount:   blocked,
