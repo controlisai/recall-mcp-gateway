@@ -52,6 +52,7 @@ export function InsightsPage() {
   const [dataFlows, setDataFlows] = useState<DataFlow[]>([])
   const [policyHealth, setPolicyHealth] = useState<RuleStatsResult | null>(null)
   const [decisionQuality, setDecisionQuality] = useState<DecisionQualitySummary | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const entries = useFeedStore(s => s.entries)
 
   // PII signals from model calls in the feed
@@ -81,9 +82,10 @@ export function InsightsPage() {
       setRecs(recData.recommendations || [])
       setDismissedCount(recData.dismissedCount || 0)
       setCompliance(insightData.compliancePreview || null)
+      setLoaded(true)
       fetchAllDataFlows().then(d => setDataFlows(d.flows ?? [])).catch(() => {})
-      fetchRuleStats('7d').then(setPolicyHealth).catch(() => {})
-      fetchDecisionQualitySummary().then(setDecisionQuality).catch(() => {})
+      fetchRuleStats('7d').then(setPolicyHealth).catch(() => setPolicyHealth(null))
+      fetchDecisionQualitySummary().then(setDecisionQuality).catch(() => setDecisionQuality(null))
     } catch (e) {
       console.error('Failed to load understand data:', e)
     }
@@ -206,7 +208,7 @@ export function InsightsPage() {
           </div>
 
           <div className="flex-1 min-h-0 overflow-auto p-5">
-            <ComplianceSection compliance={compliance} />
+            <ComplianceSection compliance={compliance} loaded={loaded} />
 
             {/* Sensitive Data Flows card (C4) */}
             <div className="mt-5 rounded-lg border border-border p-4">
@@ -274,9 +276,9 @@ export function InsightsPage() {
                 </div>
               ) : (
                 <div className="text-xs text-muted-foreground">
-                  {policyHealth?.summary.totalRules === 0
-                    ? 'No governance rules configured. Add rules to see policy health metrics.'
-                    : 'Loading policy health...'}
+                  {!policyHealth
+                    ? 'Policy health data not available yet. Add governance rules and generate traffic.'
+                    : 'No governance rules configured. Add rules to see policy health metrics.'}
                 </div>
               )}
             </div>
@@ -511,9 +513,18 @@ function RecommendationCard({ rec, agents, rules, tools, onDismiss, onApply }: {
   )
 }
 
-function ComplianceSection({ compliance }: { compliance: CompliancePreview | null }) {
+function ComplianceSection({ compliance, loaded }: { compliance: CompliancePreview | null; loaded?: boolean }) {
   if (!compliance) {
-    return <div className="text-muted-foreground text-[13px] text-center py-10">Loading compliance data...</div>
+    if (loaded) {
+      return (
+        <div className="border border-dashed border-border rounded-md text-center py-8 px-5">
+          <ShieldCheck size={28} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-2" />
+          <div className="text-[13px] text-muted-foreground">Governance score available after agents make tool calls</div>
+          <div className="text-xs text-muted-foreground opacity-60 mt-1">Connect MCP servers, create agents, and start making tool calls to see governance metrics.</div>
+        </div>
+      )
+    }
+    return <div className="text-muted-foreground text-[13px] text-center py-10">Loading governance data...</div>
   }
 
   if (compliance.note && compliance.score == null) {
