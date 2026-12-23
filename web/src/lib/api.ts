@@ -968,6 +968,28 @@ export function fetchCallDiff(agentId: string, tool: string) {
   return apiFetch<CallDiff>(`/admin/v1/calls/_/diff?agentId=${encodeURIComponent(agentId)}&tool=${encodeURIComponent(tool)}`)
 }
 
+// --- Phase 2: Safety Rails ---
+
+export interface RailStatusItem {
+  name: string
+  enabled: boolean
+  mode: 'observe' | 'block'
+  current: number
+  limit: number
+  breaches: number
+  lastBreach: string | null
+  status: 'ok' | 'idle' | 'warning' | 'triggered'
+}
+
+export interface SafetyRailsResponse {
+  agent_id: string
+  rails: RailStatusItem[]
+}
+
+export function fetchSafetyRails(agentId: string) {
+  return apiFetch<SafetyRailsResponse>(`/admin/v1/agents/${encodeURIComponent(agentId)}/safety-rails`)
+}
+
 // --- C4: All Data Flows (system-wide for Insights) ---
 
 export function fetchAllDataFlows() {

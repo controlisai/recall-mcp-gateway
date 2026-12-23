@@ -555,6 +555,9 @@ func main() {
 	}
 	alertWebhook := alerts.NewWebhookSender(alertWebhookURL, baseURL+"/dashboard")
 
+	// Safety monitor (structural safety rails)
+	safetyMonitor := detect.NewSafetyMonitor()
+
 	// Engine bridge (connected mode)
 	var bridge *engine.Bridge
 	if cfg.IsConnectedMode() {
@@ -592,6 +595,7 @@ func main() {
 		Latency:       latencyTracker,
 		AlertDetector: alertDetector,
 		AlertWebhook:  alertWebhook,
+		SafetyMonitor: safetyMonitor,
 		SkipLocalRules: cfg.ShouldSkipLocalRules(),
 		ClientTTLMs:    cfg.Proxy.ClientTTLMs,
 	})
@@ -775,6 +779,7 @@ func main() {
 		AlertDetector:    alertDetector,
 		History:          proxyServer.History(),
 		WorkflowDetector: proxyServer.WorkflowDetector(),
+		SafetyMonitor:    safetyMonitor,
 	})
 	agentHandlers.RegisterRoutes(mux)
 	admin.NewAlertHandlers(alertDetector, proxyServer.DataFlow()).RegisterRoutes(mux)

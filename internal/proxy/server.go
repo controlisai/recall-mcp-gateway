@@ -64,6 +64,7 @@ type Server struct {
 	latency       *baseline.LatencyTracker
 	alertDetector *alerts.Detector
 	alertWebhook  *alerts.WebhookSender
+	safety        *detect.SafetyMonitor
 	skipLocalRules bool   // skip proxy rules when engine bridge is connected
 	clientTTLMs    int64  // TTL in ms for ListTools response to clients
 	sessionClients    sync.Map // sessionID -> client name (from MCP initialize)
@@ -94,6 +95,7 @@ type ServerConfig struct {
 	Latency        *baseline.LatencyTracker
 	AlertDetector  *alerts.Detector
 	AlertWebhook   *alerts.WebhookSender
+	SafetyMonitor  *detect.SafetyMonitor
 	SkipLocalRules bool   // skip proxy rules when engine connected (default true)
 	ClientTTLMs    int64  // TTL in ms for ListTools response to clients (default 30000)
 }
@@ -134,6 +136,7 @@ func NewServer(cfg ServerConfig) *Server {
 		latency:        cfg.Latency,
 		alertDetector:  cfg.AlertDetector,
 		alertWebhook:   cfg.AlertWebhook,
+		safety:         cfg.SafetyMonitor,
 		skipLocalRules: cfg.SkipLocalRules,
 		clientTTLMs:    cfg.ClientTTLMs,
 	}
@@ -331,6 +334,9 @@ func (s *Server) DataFlow() *detect.DataFlowTracker { return s.dataflow }
 
 // ErrorAnalyzer returns the error analyzer.
 func (s *Server) ErrorAnalyzer() *detect.ErrorAnalyzer { return s.errorAnalyzer }
+
+// SafetyMonitor returns the safety rail monitor.
+func (s *Server) SafetyMonitor() *detect.SafetyMonitor { return s.safety }
 
 
 // UnusedTools returns the unused tool tracker.
@@ -613,6 +619,39 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 			}
 		}
 		s.agentMu.RUnlock()
+
+		// Structural safety rails — run before rule engine (B1-B4)
+		if s.safety != nil {
+			s.agentMu.RLock()
+			var agentCfg *config.AgentConfig
+			for i := range s.agentConfigs {
+				if s.agentConfigs[i].ID == agentID {
+					ac := s.agentConfigs[i]
+					agentCfg = &ac
+					break
+				}
+			}
+			s.agentMu.RUnlock()
+			monitoring := config.DefaultMonitoringConfig()
+			if agentCfg != nil {
+				monitoring = agentCfg.EffectiveMonitoring()
+			}
+			safetyResult := s.safety.CheckToolCall(agentID, exposedName, args, monitoring)
+			if safetyResult.Blocked {
+				reason := "safety rail violation"
+				if len(safetyResult.Violations) > 0 {
+					reason = safetyResult.Violations[0].Message
+				}
+				return governanceError(ErrCodeBlocked, requestID, "safety rail: %s", reason), nil
+			}
+			// Observe mode: log violations as signals
+			for _, v := range safetyResult.Violations {
+				signals = append(signals, detect.Signal{
+					Name: v.Rail, Category: "safety", Severity: "warning",
+					Message: v.Message,
+				})
+			}
+		}
 
 		// Rule evaluation — skipped when consent already granted
 		evalCtx := rules.EvalContext{ServerName: route.ServerName, Archetype: archetype}
@@ -1120,6 +1159,12 @@ func (s *Server) recordBaseline(agentID, tool, serverName string, isError bool, 
 	}
 
 	if s.tracker != nil {
+		riskTier := ""
+		if s.profiler != nil {
+			if p := s.profiler.GetProfile(tool); p != nil {
+				riskTier = p.RiskTier
+			}
+		}
 		s.tracker.Record(baseline.Observation{
 			AgentID:       agentID,
 			Tool:          tool,
@@ -1128,6 +1173,7 @@ func (s *Server) recordBaseline(agentID, tool, serverName string, isError bool, 
 			SignalCount:   signalCount,
 			Args:          args,
 			Timestamp:     time.Now(),
+			RiskTier:      riskTier,
 		})
 	}
 

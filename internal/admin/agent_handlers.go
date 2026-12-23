@@ -516,7 +516,8 @@ func (h *AgentHandlers) handleByID(w http.ResponseWriter, r *http.Request) {
 	case "reveal-token":
 		h.handleRevealToken(w, r, agentID)
 	case "compliance", "risk-profile", "coverage", "drift",
-		"error-correlations", "data-flows", "workflows", "decision-quality", "capability":
+		"error-correlations", "data-flows", "workflows", "decision-quality", "capability",
+		"safety-rails":
 		h.handleGovernanceSubPath(w, r, agentID, subPath)
 	case "":
 		h.handleUpdateAgent(w, r, agentID)

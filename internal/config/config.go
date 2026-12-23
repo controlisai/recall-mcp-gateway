@@ -247,6 +247,78 @@ type AgentConfig struct {
 
 	// Budget enforcement (Phase 2A)
 	Budget *ModelBudget `yaml:"budget,omitempty" json:"budget,omitempty"`
+
+	// Monitoring config — per-agent drift and safety rail toggles
+	Monitoring *MonitoringConfig `yaml:"monitoring,omitempty" json:"monitoring,omitempty"`
+}
+
+// EffectiveMonitoring returns the agent's monitoring config with defaults applied.
+func (a AgentConfig) EffectiveMonitoring() MonitoringConfig {
+	if a.Monitoring != nil {
+		return *a.Monitoring
+	}
+	return DefaultMonitoringConfig()
+}
+
+// MonitoringConfig holds per-agent observability toggles and safety rail limits.
+type MonitoringConfig struct {
+	// Drift dimension toggles (all default true)
+	ToolDistribution bool `json:"toolDistribution" yaml:"tool_distribution"`
+	Outcome          bool `json:"outcome" yaml:"outcome"`
+	Volume           bool `json:"volume" yaml:"volume"`
+	Sequence         bool `json:"sequence" yaml:"sequence"`
+	RiskProfile      bool `json:"riskProfile" yaml:"risk_profile"`
+
+	// Safety rail configs
+	LoopDetection   *LoopConfig       `json:"loopDetection,omitempty" yaml:"loop_detection,omitempty"`
+	RepetitionGuard *RepetitionConfig  `json:"repetitionGuard,omitempty" yaml:"repetition_guard,omitempty"`
+	AgenticDepth    *DepthConfig       `json:"agenticDepth,omitempty" yaml:"agentic_depth,omitempty"`
+	FanoutRate      *FanoutConfig      `json:"fanoutRate,omitempty" yaml:"fanout_rate,omitempty"`
+}
+
+// LoopConfig configures circular tool sequence detection (B1).
+type LoopConfig struct {
+	Enabled  bool   `json:"enabled" yaml:"enabled"`   // default true
+	Mode     string `json:"mode" yaml:"mode"`          // "observe" (default) or "block"
+	WindowMs int    `json:"windowMs" yaml:"window_ms"` // default 60000
+}
+
+// RepetitionConfig configures same-call repetition detection (B2).
+type RepetitionConfig struct {
+	Enabled    bool   `json:"enabled" yaml:"enabled"`       // default true
+	Mode       string `json:"mode" yaml:"mode"`              // "observe" (default) or "block"
+	MaxRepeats int    `json:"maxRepeats" yaml:"max_repeats"` // default 5
+	WindowMs   int    `json:"windowMs" yaml:"window_ms"`     // default 30000
+}
+
+// DepthConfig configures agentic loop depth tracking (B3).
+type DepthConfig struct {
+	Enabled      bool   `json:"enabled" yaml:"enabled"`             // default true
+	Mode         string `json:"mode" yaml:"mode"`                    // "observe" (default) or "block"
+	MaxPerMinute int    `json:"maxPerMinute" yaml:"max_per_minute"` // default 20
+}
+
+// FanoutConfig configures concurrent call rate tracking (B4).
+type FanoutConfig struct {
+	Enabled   bool   `json:"enabled" yaml:"enabled"`       // default true
+	Mode      string `json:"mode" yaml:"mode"`              // "observe" (default) or "block"
+	SoftLimit int    `json:"softLimit" yaml:"soft_limit"`   // default 10 (warning)
+	HardLimit int    `json:"hardLimit" yaml:"hard_limit"`   // default 25 (block when mode=block)
+}
+
+// DefaultMonitoringConfig returns config with all dimensions enabled and sensible safety defaults.
+func DefaultMonitoringConfig() MonitoringConfig {
+	return MonitoringConfig{
+		ToolDistribution: true,
+		Outcome:          true,
+		Volume:           true,
+		Sequence:         true,
+		RiskProfile:      true,
+		LoopDetection:    &LoopConfig{Enabled: true, Mode: "observe", WindowMs: 60000},
+		RepetitionGuard:  &RepetitionConfig{Enabled: true, Mode: "observe", MaxRepeats: 5, WindowMs: 30000},
+		AgenticDepth:     &DepthConfig{Enabled: true, Mode: "observe", MaxPerMinute: 20},
+		FanoutRate:       &FanoutConfig{Enabled: true, Mode: "observe", SoftLimit: 10, HardLimit: 25},
+	}
 }
 
 // ModelAccessEntry defines a (provider, model) pair for agent model access control.

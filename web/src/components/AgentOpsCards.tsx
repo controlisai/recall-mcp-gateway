@@ -16,6 +16,7 @@ import {
   fetchRecentAlerts,
   fetchDecisionQuality,
   fetchCapabilityProfile,
+  fetchSafetyRails,
   type AgentCompliance,
   type AgentDrift,
   type AgentCoverage,
@@ -28,6 +29,7 @@ import {
   type AlertsResponse,
   type DecisionQuality,
   type CapabilityProfile,
+  type SafetyRailsResponse,
 } from '@/lib/api'
 import type { Entry, Server } from '@/lib/types'
 
@@ -297,6 +299,89 @@ function DriftSkeleton() {
         <div className="h-1.5 w-full bg-muted/30 rounded" />
         <div className="h-1.5 w-full bg-muted/30 rounded" />
         <div className="h-1.5 w-full bg-muted/30 rounded" />
+      </div>
+    </div>
+  )
+}
+
+// ─── Safety Rails Card (Phase 2 — B1-B4) ────────────
+
+const railDescriptions: Record<string, string> = {
+  loop_detection: 'Circular tool sequences (A→B→A) in time window',
+  repetition_guard: 'Same tool + same arguments called repeatedly',
+  agentic_depth: 'Model→tool→model cycle count per minute',
+  fanout_rate: 'Concurrent tool calls per second',
+}
+
+const railLabels: Record<string, string> = {
+  loop_detection: 'Loop Detection',
+  repetition_guard: 'Repetition Guard',
+  agentic_depth: 'Agentic Depth',
+  fanout_rate: 'Fan-out Rate',
+}
+
+const statusDot: Record<string, { color: string; label: string }> = {
+  ok: { color: 'var(--green)', label: 'OK' },
+  idle: { color: 'var(--muted)', label: 'IDLE' },
+  warning: { color: 'var(--amber)', label: 'ELEVATED' },
+  triggered: { color: 'var(--red)', label: 'TRIGGERED' },
+}
+
+function SafetyRailsCard({ safetyRails }: { safetyRails: SafetyRailsResponse | null }) {
+  if (!safetyRails) return null
+  const rails = safetyRails.rails ?? []
+
+  const headerStatus = rails.some(r => r.status === 'triggered') ? 'TRIGGERED'
+    : rails.some(r => r.status === 'warning') ? 'ELEVATED'
+    : rails.some(r => r.status === 'ok') ? 'ACTIVE' : 'IDLE'
+
+  return (
+    <div>
+      <SectionHeader title="Safety Rails" description="Real-time structural limits that catch dangerous patterns as they happen — not trends, hard stops.">
+        <Badge className="text-xs px-1.5 py-0" style={{
+          background: headerStatus === 'TRIGGERED' ? 'color-mix(in srgb, var(--red) 12%, transparent)'
+            : headerStatus === 'ELEVATED' ? 'color-mix(in srgb, var(--amber) 12%, transparent)'
+            : 'color-mix(in srgb, var(--green) 12%, transparent)',
+          color: headerStatus === 'TRIGGERED' ? 'var(--red)' : headerStatus === 'ELEVATED' ? 'var(--amber)' : 'var(--green)',
+          border: 'none',
+        }}>{headerStatus}</Badge>
+      </SectionHeader>
+
+      <div className="divide-y divide-border/50">
+        {rails.map(rail => {
+          const dot = statusDot[rail.status] || statusDot.idle
+          return (
+            <div key={rail.name} className="py-2">
+              <div className="flex items-center justify-between text-xs mb-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dot.color }} />
+                  <span className="text-foreground font-medium">{railLabels[rail.name] || rail.name}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-muted-foreground" style={{ color: rail.status === 'triggered' ? 'var(--red)' : undefined }}>
+                    {dot.label}
+                  </span>
+                  {rail.mode === 'block' && (
+                    <Badge className="text-[9px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', color: 'var(--red)', border: 'none' }}>BLOCK</Badge>
+                  )}
+                </div>
+              </div>
+              <div className="text-[11px] text-muted-foreground ml-4">
+                {railDescriptions[rail.name]}
+              </div>
+              {rail.status !== 'idle' && (
+                <div className="text-[11px] text-muted-foreground ml-4 mt-0.5">
+                  {rail.name === 'fanout_rate' || rail.name === 'agentic_depth'
+                    ? <>Current: <span className="font-mono text-foreground">{rail.current}</span> / {rail.limit}</>
+                    : rail.breaches > 0
+                    ? <>Triggered <span className="font-mono text-foreground">{rail.breaches}</span> time{rail.breaches !== 1 ? 's' : ''}{rail.lastBreach ? ` · last ${relativeTime(rail.lastBreach)}` : ''}</>
+                    : <>Monitoring — no violations detected</>
+                  }
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -1123,6 +1208,7 @@ export function AgentOperationsV2({ agent, entries, servers }: {
   const [alertsData, setAlertsData] = useState<AlertsResponse | null>(null)
   const [decisionQuality, setDecisionQuality] = useState<DecisionQuality | null>(null)
   const [capability, setCapability] = useState<CapabilityProfile | null>(null)
+  const [safetyRails, setSafetyRails] = useState<SafetyRailsResponse | null>(null)
 
   useEffect(() => {
     const from24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
@@ -1139,11 +1225,12 @@ export function AgentOperationsV2({ agent, entries, servers }: {
       fetchRecentAlerts(agent.id).catch(() => null),
       fetchDecisionQuality(agent.id).catch(() => null),
       fetchCapabilityProfile(agent.id).catch(() => null),
-    ]).then(([comp, dr, cov, rp, stats, mu, ec, wf, al, dq, cap]) => {
+      fetchSafetyRails(agent.id).catch(() => null),
+    ]).then(([comp, dr, cov, rp, stats, mu, ec, wf, al, dq, cap, sr]) => {
       setCompliance(comp); setDrift(dr); setCoverage(cov)
       setRiskProfile(rp); setAuditStats(stats); setModelUsage(mu)
       setErrorCorrelations(ec); setWorkflows(wf); setAlertsData(al)
-      setDecisionQuality(dq); setCapability(cap)
+      setDecisionQuality(dq); setCapability(cap); setSafetyRails(sr)
     })
   }, [agent.id])
 
@@ -1187,19 +1274,14 @@ export function AgentOperationsV2({ agent, entries, servers }: {
       <SectionGroupHeader title="Behavioral Intelligence" />
       <div className="grid grid-cols-2 gap-8 mb-7">
         <DriftCard drift={drift} />
-        <div className="space-y-7">
+        <SafetyRailsCard safetyRails={safetyRails} />
+      </div>
+      {(hasWorkflows || hasErrorCorrelations) && (
+        <div className="grid grid-cols-2 gap-8 mb-7">
           {hasWorkflows && <WorkflowPatternsCard workflows={workflows} />}
           {hasErrorCorrelations && <ErrorCorrelationCard correlations={errorCorrelations} />}
-          {!hasWorkflows && !hasErrorCorrelations && (
-            <div>
-              <SectionHeader title="Pattern Detection" description="Workflow patterns and error correlations appear here when enough data is collected." />
-              <div className="text-xs text-muted-foreground">
-                No patterns detected yet. As this agent makes tool calls, the gateway discovers recurring sequences and failure correlations automatically.
-              </div>
-            </div>
-          )}
         </div>
-      </div>
+      )}
 
       {/* ═══ EVALS ═══ */}
       <SectionGroupHeader title="Evals" />

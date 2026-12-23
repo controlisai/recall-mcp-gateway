@@ -26,6 +26,8 @@ type GovernanceDeps struct {
 	AlertDetector    *alerts.Detector
 	History          *proxy.HistoryBuffer
 	WorkflowDetector *detect.WorkflowDetector
+	// Phase 2: safety rails
+	SafetyMonitor *detect.SafetyMonitor
 }
 
 // SetGovernanceDeps wires governance dependencies into agent handlers.
@@ -85,6 +87,8 @@ func (h *AgentHandlers) handleGovernanceSubPath(w http.ResponseWriter, r *http.R
 		h.handleDecisionQuality(w, r, agent)
 	case "capability":
 		h.handleCapabilityProfile(w, r, agent)
+	case "safety-rails":
+		h.handleSafetyRails(w, r, agent)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -839,4 +843,19 @@ func agentHasCoverageShared(engine *rules.Engine, agent config.AgentConfig, tool
 		return true, "acknowledged"
 	}
 	return false, ""
+}
+
+// --- Safety Rails (Phase 2 — B1-B4) ---
+
+func (h *AgentHandlers) handleSafetyRails(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
+	if h.govDeps.SafetyMonitor == nil {
+		json.NewEncoder(w).Encode(detect.SafetyRailStatus{
+			AgentID: agent.ID,
+			Rails:   []detect.RailStatus{},
+		})
+		return
+	}
+	cfg := agent.EffectiveMonitoring()
+	status := h.govDeps.SafetyMonitor.Status(agent.ID, cfg)
+	json.NewEncoder(w).Encode(status)
 }

@@ -17,6 +17,7 @@ type Observation struct {
 	SignalCount   int
 	Args          map[string]any
 	Timestamp     time.Time
+	RiskTier      string // LOW, SENSITIVE, DESTRUCTIVE — from tool profiler
 }
 
 // Tracker maintains EWMA baselines per (agent, tool).
@@ -25,14 +26,24 @@ type Tracker struct {
 	baselines          map[string]*Baseline       // key: "agent:tool"
 	agentHistograms    map[string]*ToolHistogram   // key: agentID → current window histogram
 	agentDistributions map[string]*ToolDistribution // key: agentID → baseline distribution
-	startTime          time.Time
+	// Phase 2: sequence drift (A1)
+	agentTransitions         map[string]*TransitionMatrix       // key: agentID → current window
+	agentTransitionBaselines map[string]*TransitionDistribution // key: agentID → EWMA baseline
+	// Phase 2: risk distribution drift (A2)
+	agentRiskHistograms    map[string]*RiskHistogram    // key: agentID → current window
+	agentRiskDistributions map[string]*RiskDistribution // key: agentID → EWMA baseline
+	startTime              time.Time
 }
 
 // NewTracker creates a new baseline tracker.
 func NewTracker() *Tracker {
 	return &Tracker{
-		baselines:          make(map[string]*Baseline),
-		agentHistograms:    make(map[string]*ToolHistogram),
+		baselines:                make(map[string]*Baseline),
+		agentHistograms:          make(map[string]*ToolHistogram),
+		agentTransitions:         make(map[string]*TransitionMatrix),
+		agentTransitionBaselines: make(map[string]*TransitionDistribution),
+		agentRiskHistograms:      make(map[string]*RiskHistogram),
+		agentRiskDistributions:   make(map[string]*RiskDistribution),
 		agentDistributions: make(map[string]*ToolDistribution),
 		startTime:          time.Now(),
 	}
@@ -138,6 +149,88 @@ func (t *Tracker) Record(obs Observation) {
 	}
 	hist.Counts[obs.Tool]++
 	hist.Total++
+
+	// Update transition matrix for sequence drift (A1)
+	tm := t.agentTransitions[obs.AgentID]
+	if tm == nil {
+		tm = &TransitionMatrix{
+			Counts:    make(map[string]map[string]int),
+			TotalFrom: make(map[string]int),
+		}
+		t.agentTransitions[obs.AgentID] = tm
+	}
+	if tm.LastTool != "" {
+		from := tm.LastTool
+		if tm.Counts[from] == nil {
+			tm.Counts[from] = make(map[string]int)
+		}
+		tm.Counts[from][obs.Tool]++
+		tm.TotalFrom[from]++
+		tm.SampleCount++
+
+		// Initialize baseline when enough transitions accumulated
+		if tm.SampleCount == 50 || (tm.SampleCount > 50 && tm.SampleCount%100 == 0) {
+			tb := t.agentTransitionBaselines[obs.AgentID]
+			currentFlat := flattenTransitions(tm)
+			if tb == nil {
+				probs := make(map[string]map[string]float64)
+				for from, tos := range tm.Counts {
+					probs[from] = make(map[string]float64)
+					total := tm.TotalFrom[from]
+					for to, count := range tos {
+						probs[from][to] = float64(count) / float64(total)
+					}
+				}
+				t.agentTransitionBaselines[obs.AgentID] = &TransitionDistribution{
+					Probabilities: probs,
+					SampleCount:   1,
+				}
+			} else {
+				// EWMA update: merge current flat distribution into baseline
+				alpha := AlphaStable
+				baseFlat := flattenTransitionDist(tb)
+				allKeys := make(map[string]bool)
+				for k := range currentFlat {
+					allKeys[k] = true
+				}
+				for k := range baseFlat {
+					allKeys[k] = true
+				}
+				// Rebuild probabilities from merged flat
+				newProbs := make(map[string]map[string]float64)
+				for k := range allKeys {
+					val := ewma(baseFlat[k], currentFlat[k], alpha)
+					parts := strings.SplitN(k, "→", 2)
+					if len(parts) == 2 {
+						if newProbs[parts[0]] == nil {
+							newProbs[parts[0]] = make(map[string]float64)
+						}
+						newProbs[parts[0]][parts[1]] = val
+					}
+				}
+				tb.Probabilities = newProbs
+				tb.SampleCount++
+			}
+		}
+	}
+	tm.LastTool = obs.Tool
+
+	// Update risk histogram for risk distribution drift (A2)
+	if obs.RiskTier != "" {
+		rh := t.agentRiskHistograms[obs.AgentID]
+		if rh == nil {
+			rh = &RiskHistogram{
+				Counts:    make(map[string]int),
+				WindowEnd: time.Now().Add(time.Hour),
+			}
+			t.agentRiskHistograms[obs.AgentID] = rh
+		}
+		if time.Now().After(rh.WindowEnd) {
+			t.rollRiskWindow(obs.AgentID, rh)
+		}
+		rh.Counts[obs.RiskTier]++
+		rh.Total++
+	}
 
 	// Check if baseline is ready (for non-default baselines)
 	if !bl.BaselineReady {
@@ -487,6 +580,50 @@ func (t *Tracker) rollHistogramWindow(agentID string, hist *ToolHistogram) {
 	hist.WindowEnd = time.Now().Add(time.Hour)
 }
 
+// rollRiskWindow converts current risk histogram to distribution, EWMA-updates baseline, resets.
+func (t *Tracker) rollRiskWindow(agentID string, hist *RiskHistogram) {
+	if hist.Total == 0 {
+		hist.WindowEnd = time.Now().Add(time.Hour)
+		return
+	}
+
+	currentDist := make(map[string]float64, len(hist.Counts))
+	for tier, count := range hist.Counts {
+		currentDist[tier] = float64(count) / float64(hist.Total)
+	}
+
+	dist := t.agentRiskDistributions[agentID]
+	if dist == nil {
+		dist = &RiskDistribution{
+			Frequencies: currentDist,
+			SampleCount: 1,
+		}
+		t.agentRiskDistributions[agentID] = dist
+	} else {
+		alpha := AlphaResponsive
+		if dist.SampleCount > 10 {
+			alpha = AlphaStable
+		}
+		allKeys := make(map[string]bool)
+		for k := range dist.Frequencies {
+			allKeys[k] = true
+		}
+		for k := range currentDist {
+			allKeys[k] = true
+		}
+		merged := make(map[string]float64, len(allKeys))
+		for k := range allKeys {
+			merged[k] = ewma(dist.Frequencies[k], currentDist[k], alpha)
+		}
+		dist.Frequencies = merged
+		dist.SampleCount++
+	}
+
+	hist.Counts = make(map[string]int)
+	hist.Total = 0
+	hist.WindowEnd = time.Now().Add(time.Hour)
+}
+
 // ForAgent returns all baselines for a specific agent.
 func (t *Tracker) ForAgent(agentID string) map[string]*Baseline {
 	t.mu.RLock()
@@ -578,13 +715,37 @@ func (t *Tracker) AgentDrift(agentID string) AgentDrift {
 	agentOutcome := avgFloat(agentOutcomeScores)
 	agentVolume := avgFloat(agentVolumeScores)
 
+	// 4. Sequence drift (A1) — JSD over flattened transition matrices
+	var seqScore float64
+	tm := t.agentTransitions[agentID]
+	tb := t.agentTransitionBaselines[agentID]
+	if tm != nil && tb != nil && tm.SampleCount >= 50 && tb.SampleCount > 0 {
+		currentFlat := flattenTransitions(tm)
+		baselineFlat := flattenTransitionDist(tb)
+		seqScore = jsd(currentFlat, baselineFlat)
+	}
+
+	// 5. Risk distribution drift (A2) — JSD over risk tier distribution
+	var riskDistScore float64
+	rh := t.agentRiskHistograms[agentID]
+	rd := t.agentRiskDistributions[agentID]
+	if rh != nil && rd != nil && rh.Total >= 30 && rd.SampleCount > 0 {
+		currentRisk := make(map[string]float64, len(rh.Counts))
+		for tier, count := range rh.Counts {
+			currentRisk[tier] = float64(count) / float64(rh.Total)
+		}
+		riskDistScore = jsd(currentRisk, rd.Frequencies)
+	}
+
 	agentDims := []DriftDimension{
 		{Name: "tool_distribution", Score: distScore, Band: driftBand(distScore)},
 		{Name: "outcome", Score: agentOutcome, Band: driftBand(agentOutcome)},
 		{Name: "volume", Score: agentVolume, Band: driftBand(agentVolume)},
+		{Name: "sequence", Score: seqScore, Band: driftBand(seqScore)},
+		{Name: "risk_profile", Score: riskDistScore, Band: driftBand(riskDistScore)},
 	}
 
-	composite := math.Max(distScore, math.Max(agentOutcome, agentVolume))
+	composite := math.Max(distScore, math.Max(agentOutcome, math.Max(agentVolume, math.Max(seqScore, riskDistScore))))
 	triggering := triggeringDimension(agentDims)
 
 	// Stage: building if any tool is building, shadow if any shadow, else active
@@ -736,6 +897,53 @@ func computeTopMovers(current, baseline map[string]float64, n int) []TopMover {
 		movers = movers[:n]
 	}
 	return movers
+}
+
+// flattenTransitions converts a TransitionMatrix into a flat probability distribution (sums to 1).
+func flattenTransitions(tm *TransitionMatrix) map[string]float64 {
+	result := make(map[string]float64)
+	if tm.SampleCount == 0 {
+		return result
+	}
+	for from, tos := range tm.Counts {
+		for to, count := range tos {
+			key := from + "→" + to
+			result[key] = float64(count)
+		}
+	}
+	// Normalize to sum to 1
+	total := 0.0
+	for _, v := range result {
+		total += v
+	}
+	if total > 0 {
+		for k, v := range result {
+			result[k] = v / total
+		}
+	}
+	return result
+}
+
+// flattenTransitionDist converts a TransitionDistribution into a flat probability distribution.
+func flattenTransitionDist(td *TransitionDistribution) map[string]float64 {
+	result := make(map[string]float64)
+	for from, tos := range td.Probabilities {
+		for to, prob := range tos {
+			key := from + "→" + to
+			result[key] = prob
+		}
+	}
+	// Normalize to sum to 1
+	total := 0.0
+	for _, v := range result {
+		total += v
+	}
+	if total > 0 {
+		for k, v := range result {
+			result[k] = v / total
+		}
+	}
+	return result
 }
 
 func countStages(tools []ToolDrift) (building, shadow, active int) {
