@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react'
 import { SectionHeader } from '@/components/ui/section-header'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import {
   fetchAuditStats,
+  fetchToolReliability,
   type AuditStatsResponse,
   type RuleEntry,
   type BaselineEntry,
+  type ToolReliabilityResult,
 } from '@/lib/api'
 import type { Server, ToolProfile, ConnectionEvent } from '@/lib/types'
 
@@ -141,10 +144,12 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
   rules: RuleEntry[]
 }) {
   const [auditStats, setAuditStats] = useState<AuditStatsResponse | null>(null)
+  const [toolReliability, setToolReliability] = useState<ToolReliabilityResult | null>(null)
 
   useEffect(() => {
     const from24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
     fetchAuditStats(from24h, undefined, server.name).then(setAuditStats).catch(() => null)
+    fetchToolReliability(server.name).then(setToolReliability).catch(() => null)
   }, [server.name])
 
   // Health metrics
@@ -245,6 +250,43 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
           )}
         </div>
       </div>
+
+      {/* E3: Tool Reliability */}
+      {toolReliability && (
+        <div className="mb-7">
+          <SectionHeader title="Tool Reliability" description="Cross-agent failure rates — identifies whether failures are tool problems or agent problems.">
+            {toolReliability.allHealthy ? (
+              <Badge className="text-xs px-1.5 py-0" style={{ background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)', border: 'none' }}>ALL HEALTHY</Badge>
+            ) : toolReliability.stage === 'building' ? (
+              <Badge variant="outline" className="text-xs">BUILDING</Badge>
+            ) : (
+              <span className="text-xs font-mono text-muted-foreground">{toolReliability.tools.length} issue{toolReliability.tools.length !== 1 ? 's' : ''}</span>
+            )}
+          </SectionHeader>
+          {toolReliability.allHealthy ? (
+            <div className="text-xs text-muted-foreground">All tools on this server have failure rates below 5% across all calling agents.</div>
+          ) : toolReliability.tools.length === 0 && toolReliability.stage === 'building' ? (
+            <div className="text-xs text-muted-foreground">Need 50+ calls per tool for reliability analysis.</div>
+          ) : (
+            <div className="divide-y divide-border/50">
+              {toolReliability.tools.map(t => {
+                const verdictColor = t.verdict === 'healthy' ? 'var(--green)' : t.verdict === 'tool_issue' ? 'var(--red)' : 'var(--amber)'
+                const verdictLabel = t.verdict === 'tool_issue' ? 'Tool issue' : t.verdict === 'agent_issue' ? 'Agent issue' : 'Healthy'
+                return (
+                  <div key={t.tool} className="flex items-center justify-between py-1.5 text-xs">
+                    <span className="font-mono text-foreground truncate mr-2">{t.tool}</span>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-mono" style={{ color: verdictColor }}>{(t.globalFailRate * 100).toFixed(1)}%</span>
+                      <Badge className="text-xs px-1.5 py-0" style={{ background: `color-mix(in srgb, ${verdictColor} 12%, transparent)`, color: verdictColor, border: 'none' }}>{verdictLabel}</Badge>
+                      {t.outlierAgent && t.outlierRate != null && <span className="text-muted-foreground">{t.outlierAgent}: {(t.outlierRate * 100).toFixed(0)}%</span>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Call Activity */}
       <div className="mb-7">

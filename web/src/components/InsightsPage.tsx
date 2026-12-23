@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp, ArrowRightLeft } from 'lucide-react'
+import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp, ArrowRightLeft, Scale } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import { Button } from '@/components/ui/button'
@@ -9,11 +9,13 @@ import {
   dismissRecommendation,
   fetchRulesConfig,
   fetchAllDataFlows,
+  fetchRuleStats,
   type AgentConfig,
   type RuleEntry,
   type Recommendation,
   type CompliancePreview,
   type DataFlow,
+  type RuleStatsResult,
 } from '@/lib/api'
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, warning: 3 }
@@ -42,6 +44,7 @@ export function InsightsPage() {
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [recFilter, setRecFilter] = useState<string | null>(null)
   const [dataFlows, setDataFlows] = useState<DataFlow[]>([])
+  const [policyHealth, setPolicyHealth] = useState<RuleStatsResult | null>(null)
   const entries = useFeedStore(s => s.entries)
 
   // PII signals from model calls in the feed
@@ -72,6 +75,7 @@ export function InsightsPage() {
       setDismissedCount(recData.dismissedCount || 0)
       setCompliance(insightData.compliancePreview || null)
       fetchAllDataFlows().then(d => setDataFlows(d.flows ?? [])).catch(() => {})
+      fetchRuleStats('7d').then(setPolicyHealth).catch(() => {})
     } catch (e) {
       console.error('Failed to load understand data:', e)
     }
@@ -236,6 +240,37 @@ export function InsightsPage() {
                 </div>
               )
               })()}
+            </div>
+
+            {/* Policy Health card (E4) */}
+            <div className="mt-5 rounded-lg border border-border p-4">
+              <div className="flex items-center gap-1.5 mb-2">
+                <Scale size={14} className="text-muted-foreground" />
+                <span className="text-xs font-semibold text-foreground">Policy Health</span>
+              </div>
+              {policyHealth && policyHealth.summary.totalRules > 0 ? (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                    <span className="text-muted-foreground">Rules: <span className="font-mono text-foreground">{policyHealth.summary.totalRules}</span></span>
+                    <span className="text-muted-foreground">Active: <span className="font-mono" style={{ color: 'var(--green)' }}>{policyHealth.summary.activeRules}</span></span>
+                    {policyHealth.summary.deadRules > 0 && (
+                      <span className="text-muted-foreground">Dead: <span className="font-mono" style={{ color: 'var(--red)' }}>{policyHealth.summary.deadRules}</span></span>
+                    )}
+                    {policyHealth.summary.highFriction > 0 && (
+                      <span className="text-muted-foreground">High-friction: <span className="font-mono" style={{ color: 'var(--amber)' }}>{policyHealth.summary.highFriction}</span></span>
+                    )}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Governance ROI: <span className="font-mono text-foreground">{(policyHealth.summary.governanceROI * 100).toFixed(0)}%</span> of calls matched a rule
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  {policyHealth?.summary.totalRules === 0
+                    ? 'No governance rules configured. Add rules to see policy health metrics.'
+                    : 'Loading policy health...'}
+                </div>
+              )}
             </div>
 
             {/* PII in Prompts card */}

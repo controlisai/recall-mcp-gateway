@@ -995,3 +995,70 @@ export function fetchSafetyRails(agentId: string) {
 export function fetchAllDataFlows() {
   return apiFetch<{ flows: DataFlow[] }>('/admin/v1/data-flows')
 }
+
+// --- Phase 3: Governance Evals ---
+
+// E3: Tool Reliability
+export interface ToolReliabilityRow {
+  tool: string
+  totalCalls: number
+  globalFailRate: number
+  verdict: string // "healthy" | "tool_issue" | "agent_issue"
+  outlierAgent?: string
+  outlierRate?: number
+}
+export interface ToolReliabilityResult {
+  server: string
+  tools: ToolReliabilityRow[]
+  allHealthy: boolean
+  stage: string
+}
+export function fetchToolReliability(serverName: string) {
+  return apiFetch<ToolReliabilityResult>(`/admin/v1/tool-reliability/${encodeURIComponent(serverName)}`)
+}
+
+// E4: Policy Effectiveness
+export interface RuleStat {
+  index: number
+  tool: string
+  action: string
+  hitCount: number
+  lastMatchedAt: string | null
+  frictionScore: number
+  approvalRate: number
+  status: string // "ACTIVE" | "DEAD" | "HIGH_FRICTION"
+}
+export interface RuleStatsSummary {
+  totalRules: number
+  activeRules: number
+  deadRules: number
+  highFriction: number
+  governanceROI: number
+}
+export interface RuleStatsResult {
+  rules: RuleStat[]
+  summary: RuleStatsSummary
+}
+export function fetchRuleStats(from?: string) {
+  const params = from ? `?from=${from}` : ''
+  return apiFetch<RuleStatsResult>(`/admin/v1/stats/rules${params}`)
+}
+
+// E5: Comparative Agent Eval
+export interface AgentRanking {
+  agentId: string
+  archetype: string
+  governanceScore: number
+  capabilityScore: number
+  driftScore: number
+  overallScore: number
+  rank: number
+  stage: string
+}
+export interface AgentRankingsResult {
+  rankings: AgentRanking[]
+  count: number
+}
+export function fetchAgentRankings() {
+  return apiFetch<AgentRankingsResult>('/admin/v1/agents/rankings')
+}

@@ -35,7 +35,8 @@ import {
 } from '@/lib/api'
 import type { ToolProfile } from '@/lib/types'
 import { AgentOperationsV2, ComplianceBandBadge } from './AgentOpsCards'
-import { fetchAgentCompliance, type AgentCompliance } from '@/lib/api'
+import { TableHeader } from '@/components/ui/data-table'
+import { fetchAgentCompliance, fetchAgentRankings, type AgentCompliance, type AgentRanking } from '@/lib/api'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Fira Code', monospace"
 
@@ -120,6 +121,8 @@ export function AgentsList() {
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [viewMode, setViewMode] = useState<'list' | 'eval'>('list')
+  const [rankings, setRankings] = useState<AgentRanking[] | null>(null)
   const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
   const loadData = useCallback(async () => {
@@ -133,6 +136,13 @@ export function AgentsList() {
   }, [])
 
   useEffect(() => { loadData() }, [loadData])
+
+  // Fetch rankings when eval view is activated
+  useEffect(() => {
+    if (viewMode === 'eval') {
+      fetchAgentRankings().then(r => setRankings(r.rankings ?? [])).catch(() => setRankings([]))
+    }
+  }, [viewMode])
 
   // Auto-select first agent
   useEffect(() => {
@@ -208,7 +218,17 @@ export function AgentsList() {
           description="Manage agent identities, authentication, server access, and tool permissions."
           badge={agents.length}
         >
-          <Button onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
+          <div className="flex items-center gap-2">
+            {agents.length >= 2 && (
+              <div className="flex items-center border border-border rounded-md overflow-hidden text-xs mr-2">
+                <button className={cn("px-3 py-1.5 transition-colors", viewMode === 'list' ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+                  onClick={() => setViewMode('list')}>List</button>
+                <button className={cn("px-3 py-1.5 transition-colors", viewMode === 'eval' ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+                  onClick={() => setViewMode('eval')}>Eval</button>
+              </div>
+            )}
+            <Button onClick={() => { setShowCreate(true); setError(null); setNewToken(null) }}>+ Create Agent</Button>
+          </div>
         </PageHeader>
       </div>
 
@@ -322,8 +342,65 @@ export function AgentsList() {
         </div>
       )}
 
+      {/* E5: Eval View — ranking table */}
+      {viewMode === 'eval' && rankings && (
+        <div className="flex-1 overflow-auto bg-card border-t border-border">
+          <TableHeader
+            columns={['Rank', 'Agent', 'Governance', 'Capability', 'Drift', 'Overall']}
+            template="60px 1fr 120px 120px 100px 100px"
+            borderTop={false}
+          />
+          {rankings.length === 0 ? (
+            <div className="text-center text-sm text-muted-foreground py-10">
+              {agents.length < 2 ? 'Need 2+ agents for comparative rankings.' : 'Rankings building — agents need governance data.'}
+            </div>
+          ) : (
+            rankings.map(r => {
+              const govPct = r.governanceScore / 10 // 0-1000 → 0-100
+              const govColor = govPct >= 80 ? 'var(--green)' : govPct >= 50 ? 'var(--amber)' : 'var(--red)'
+              const capColor = r.capabilityScore >= 80 ? 'var(--green)' : r.capabilityScore >= 50 ? 'var(--amber)' : 'var(--red)'
+              const driftPct = r.driftScore * 100
+              const driftColor = driftPct <= 25 ? 'var(--green)' : driftPct <= 50 ? 'var(--amber)' : 'var(--red)'
+              const overallColor = r.overallScore >= 70 ? 'var(--green)' : r.overallScore >= 40 ? 'var(--amber)' : 'var(--red)'
+              return (
+                <div key={r.agentId}
+                  className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5 cursor-pointer"
+                  style={{ display: 'grid', gridTemplateColumns: '60px 1fr 120px 120px 100px 100px', alignItems: 'center', fontSize: '13px' }}
+                  onClick={() => { setViewMode('list'); setSelectedAgent(r.agentId) }}
+                >
+                  <span className="font-mono font-bold text-muted-foreground">#{r.rank}</span>
+                  <div>
+                    <span className="font-mono text-foreground font-medium">{r.agentId}</span>
+                    {r.stage === 'building' && <span className="text-[10px] text-muted-foreground ml-2">building</span>}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-muted/30 overflow-hidden">
+                      <div className="h-full rounded-full" style={{ width: `${govPct}%`, background: govColor }} />
+                    </div>
+                    <span className="font-mono text-xs w-8 text-right" style={{ color: govColor }}>{r.governanceScore}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-muted/30 overflow-hidden">
+                      <div className="h-full rounded-full" style={{ width: `${r.capabilityScore}%`, background: capColor }} />
+                    </div>
+                    <span className="font-mono text-xs w-6 text-right" style={{ color: capColor }}>{r.capabilityScore}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-muted/30 overflow-hidden">
+                      <div className="h-full rounded-full" style={{ width: `${driftPct}%`, background: driftColor }} />
+                    </div>
+                    <span className="font-mono text-xs w-8 text-right" style={{ color: driftColor }}>{r.driftScore.toFixed(2)}</span>
+                  </div>
+                  <span className="font-mono font-semibold text-right" style={{ color: overallColor }}>{r.overallScore.toFixed(0)}</span>
+                </div>
+              )
+            })
+          )}
+        </div>
+      )}
+
       {/* Master-detail split */}
-      {agents.length > 0 && (
+      {viewMode === 'list' && agents.length > 0 && (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }} className="bg-card border-t border-border">
           {/* Left: Agent list */}
           <div style={{ width: '260px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>

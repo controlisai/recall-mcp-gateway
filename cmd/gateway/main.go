@@ -739,6 +739,8 @@ func main() {
 	serverMgmt.RegisterRoutes(mux)
 	admin.NewBaselineHandlers(tracker).RegisterRoutes(mux)
 	admin.NewSequenceHandlers(auditor).RegisterRoutes(mux)
+	admin.NewToolReliabilityHandlers(auditor).RegisterRoutes(mux)
+	admin.NewRulesStatsHandlers(auditor, ruleEngine).RegisterRoutes(mux)
 	admin.NewExportHandlers(auditor).RegisterRoutes(mux)
 	// Runtime config handler — hot-reload header mode, approval TTL, origins
 	configHandlers := admin.NewConfigHandlers(admin.ConfigHandlersConfig{

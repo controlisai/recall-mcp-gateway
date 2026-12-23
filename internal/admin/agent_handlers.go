@@ -208,6 +208,7 @@ func loadAgentsFromFile(path string) ([]config.AgentConfig, error) {
 
 // RegisterRoutes registers agent endpoints.
 func (h *AgentHandlers) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/admin/v1/agents/rankings", h.handleRankings) // exact path, before prefix
 	mux.HandleFunc("/admin/v1/agents", h.handleList)
 	mux.HandleFunc("/admin/v1/agents/", h.handleByID)
 }
