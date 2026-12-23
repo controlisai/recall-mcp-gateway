@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { Check, ArrowRight, Server, Radio, Zap, Shield, Bot } from 'lucide-react'
+import { Check, ArrowRight, Server, Radio, Zap, Shield, Bot, Rocket } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import { fetchRulesConfig, fetchAgentConfigs } from '@/lib/api'
+import { cn } from '@/lib/utils'
 
 interface Step {
   id: string
@@ -50,9 +51,10 @@ export function OnboardingChecklist() {
     },
     {
       id: 'servers',
-      label: 'MCP servers connected',
+      label: 'Connect MCP servers',
       doneLabel: 'MCP servers connected',
       done: servers.length > 0,
+      action: { label: 'Add server', hash: '#servers' },
       icon: <Server size={14} />,
     },
     {
@@ -65,7 +67,7 @@ export function OnboardingChecklist() {
     },
     {
       id: 'rule',
-      label: 'Add your first rule',
+      label: 'Add a governance rule',
       doneLabel: 'Rules configured',
       done: hasRules,
       action: { label: 'Add rule', hash: '#rules' },
@@ -74,7 +76,7 @@ export function OnboardingChecklist() {
     {
       id: 'agent',
       label: 'Create an agent with token',
-      doneLabel: 'Agent with token created',
+      doneLabel: 'Agent created',
       done: hasAgentToken,
       action: { label: 'Create agent', hash: '#agents' },
       icon: <Bot size={14} />,
@@ -87,75 +89,59 @@ export function OnboardingChecklist() {
   if (allDone) return null
 
   return (
-    <div style={{ padding: '20px' }}>
-      <div style={{
-        border: '1px dashed var(--border)', borderRadius: 'var(--radius)',
-        padding: '24px 20px',
-      }}>
-        <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-          <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)', marginBottom: '4px' }}>
-            Getting Started
+    <div className="p-5">
+      <div className="border border-border rounded-lg p-6 bg-card">
+        {/* Header */}
+        <div className="text-center mb-5">
+          <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary/10 mb-3">
+            <Rocket size={20} className="text-primary" />
           </div>
-          <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
+          <h3 className="text-sm font-semibold text-foreground mb-1">Getting Started</h3>
+          <p className="text-xs text-muted-foreground">
             Complete these steps to start monitoring your AI agents
-          </div>
-          {/* Progress */}
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: '8px',
-            justifyContent: 'center', marginTop: '12px',
-          }}>
-            <div style={{
-              width: '120px', height: '4px', borderRadius: '2px',
-              background: 'var(--border)', overflow: 'hidden',
-            }}>
-              <div style={{
-                width: `${(doneCount / steps.length) * 100}%`,
-                height: '100%', borderRadius: '2px',
-                background: 'var(--green)',
-                transition: 'width 0.3s ease',
-              }} />
+          </p>
+
+          {/* Progress bar */}
+          <div className="flex items-center justify-center gap-2 mt-3">
+            <div className="w-32 h-1.5 rounded-full bg-muted/30 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{ width: `${(doneCount / steps.length) * 100}%`, background: 'var(--green)' }}
+              />
             </div>
-            <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
+            <span className="text-[11px] font-mono text-muted-foreground">
               {doneCount}/{steps.length}
             </span>
           </div>
         </div>
 
-        <div style={{ maxWidth: '340px', margin: '0 auto' }}>
+        {/* Steps */}
+        <div className="max-w-sm mx-auto divide-y divide-border/50">
           {steps.map(step => (
-            <div key={step.id} style={{
-              display: 'flex', alignItems: 'center', gap: '10px',
-              padding: '8px 0', fontSize: '13px',
-            }}>
-              {/* Checkbox circle */}
-              <div style={{
-                width: '22px', height: '22px', borderRadius: '50%', flexShrink: 0,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: step.done ? 'var(--green)' : 'transparent',
-                border: step.done ? '2px solid var(--green)' : '2px solid var(--border)',
-                color: step.done ? '#fff' : 'var(--muted)',
-                transition: 'all 0.2s ease',
-              }}>
+            <div key={step.id} className="flex items-center gap-3 py-2.5 text-[13px]">
+              {/* Circle */}
+              <div className={cn(
+                "w-6 h-6 rounded-full shrink-0 flex items-center justify-center transition-all duration-200",
+                step.done
+                  ? "bg-green-500 text-white border-2 border-green-500"
+                  : "border-2 border-border text-muted-foreground"
+              )}>
                 {step.done ? <Check size={12} strokeWidth={3} /> : step.icon}
               </div>
 
               {/* Label */}
-              <div style={{
-                flex: 1, color: step.done ? 'var(--muted)' : 'var(--text)',
-                textDecoration: step.done ? 'line-through' : 'none',
-              }}>
+              <span className={cn(
+                "flex-1",
+                step.done ? "text-muted-foreground line-through" : "text-foreground"
+              )}>
                 {step.done ? step.doneLabel : step.label}
-              </div>
+              </span>
 
-              {/* Action link */}
+              {/* Action */}
               {!step.done && step.action && (
                 <a
                   href={step.action.hash}
-                  style={{
-                    fontSize: '12px', color: 'var(--accent)', cursor: 'pointer',
-                    textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '2px',
-                    whiteSpace: 'nowrap',
-                  }}
+                  className="text-xs text-primary hover:underline inline-flex items-center gap-0.5 whitespace-nowrap"
                 >
                   {step.action.label} <ArrowRight size={11} />
                 </a>
