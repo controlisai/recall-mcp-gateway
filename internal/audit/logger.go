@@ -209,6 +209,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		if filter.AgentID != "" && e.AgentID != filter.AgentID {
 			continue
 		}
+		if filter.ServerID != "" && e.Server != filter.ServerID {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}
@@ -306,6 +309,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	hourlyMap := make(map[string]*HourlyBucket)
 	for _, e := range l.recent {
 		if filter.AgentID != "" && e.AgentID != filter.AgentID {
+			continue
+		}
+		if filter.ServerID != "" && e.Server != filter.ServerID {
 			continue
 		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {

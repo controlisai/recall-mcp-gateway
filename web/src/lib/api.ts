@@ -453,10 +453,11 @@ export interface AuditStatsResponse {
   byOutcome?: Record<string, number>
 }
 
-export function fetchAuditStats(from: string, agentId?: string) {
+export function fetchAuditStats(from: string, agentId?: string, serverId?: string) {
   const qs = new URLSearchParams()
   qs.set('from', from)
   if (agentId) qs.set('agent', agentId)
+  if (serverId) qs.set('server', serverId)
   return apiFetch<AuditStatsResponse>(`/admin/v1/audit/stats?${qs.toString()}`)
 }
 

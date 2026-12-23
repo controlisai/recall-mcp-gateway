@@ -53,9 +53,10 @@ type SearchFilter struct {
 
 // StatsFilter defines the time range for aggregation queries.
 type StatsFilter struct {
-	From    time.Time
-	To      time.Time
-	AgentID string // optional — scope stats to one agent
+	From     time.Time
+	To       time.Time
+	AgentID  string // optional — scope stats to one agent
+	ServerID string // optional — scope stats to one server
 }
 
 // AuditStats holds aggregated audit statistics.

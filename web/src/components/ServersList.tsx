@@ -1,9 +1,10 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3 } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
+import { DetailTabBar, SubTab } from '@/components/ui/sub-tab'
 import { SectionHeader } from '@/components/ui/section-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,7 +14,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { PopoverAction } from '@/components/ui/action-popover'
-import type { Server, ToolProfile, ToolAnnotation, ConnectionEvent } from '@/lib/types'
+import type { Server, ToolProfile, ToolAnnotation } from '@/lib/types'
 import {
   addServer,
   removeServer,
@@ -29,6 +30,7 @@ import {
   type RuleEntry,
   type BaselineEntry,
 } from '@/lib/api'
+import ServerOperations from './ServerOpsCards'
 
 const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
 
@@ -522,24 +524,19 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
 }) {
   const [popupTool, setPopupTool] = useState<string | null>(null)
   const [popupPos, setPopupPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
   const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
   const sColor = statusColor(server.status)
   const sLabel = statusLabel(server.status)
   const sTooltip = statusTooltip(server.status)
 
-  const learned = baselines.filter(b => b.baseline?.baselineSource === 'learned').length
-  const totalBl = baselines.length
-  const blLabel = totalBl > 0
-    ? (learned === totalBl ? `learned (${totalBl})` : learned > 0 ? `${learned}/${totalBl} learned` : `default (${totalBl})`)
-    : null
-
   return (
     <div className="p-5">
       {/* Server header */}
-      <div className="flex items-start justify-between mb-5">
+      <div className="flex items-start justify-between mb-4">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
+          <div className="flex items-center gap-2 mb-1">
             <span title={sTooltip || undefined} style={{
               fontSize: '11px', padding: '3px 8px', borderRadius: '6px',
               background: `color-mix(in srgb, ${sColor} 10%, transparent)`, color: sColor,
@@ -549,169 +546,158 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
             </span>
             <h3 className="text-base font-semibold text-foreground">{server.name}</h3>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {server.server_era && (
-              <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-[10px] px-1.5 py-0 font-normal">
-                {server.server_era}
-              </Badge>
-            )}
-            {server.auth_type && (
-              <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal">
-                {server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}
-              </Badge>
-            )}
-            {blLabel && (
-              <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal">
-                {blLabel}
-              </Badge>
-            )}
+          <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
+            {server.server_era && <span>{server.server_era}</span>}
+            {server.auth_type && <><span>&middot;</span><span>{server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}</span></>}
             {server.meanLatencyMs != null && server.meanLatencyMs > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {Math.round(server.meanLatencyMs)}ms avg
-                {server.errorRate != null && server.errorRate > 0.01 && ` · ${(server.errorRate * 100).toFixed(0)}% err`}
-              </span>
+              <><span>&middot;</span><span>{Math.round(server.meanLatencyMs)}ms avg</span></>
+            )}
+            {server.errorRate != null && server.errorRate > 0.01 && (
+              <><span>&middot;</span><span style={{ color: 'var(--red)' }}>{(server.errorRate * 100).toFixed(0)}% err</span></>
             )}
             {server.circuit_state && server.circuit_state !== 'closed' && (
-              <Badge variant={server.circuit_state === 'open' ? 'danger' : 'warning'} className="text-[10px] px-1.5 py-0 font-normal">
+              <><span>&middot;</span><Badge variant={server.circuit_state === 'open' ? 'danger' : 'warning'} className="text-xs px-1.5 py-0 font-normal">
                 circuit {server.circuit_state.replace('_', '-')}
-              </Badge>
+              </Badge></>
             )}
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm"
-            onClick={onEdit}>Edit</Button>
-          <Button variant="outline" size="sm"
-            onClick={onBlockAll}>Block All</Button>
-          <Button variant="destructive" size="sm"
-            onClick={onRemove}>Remove</Button>
+          <Button variant="outline" size="sm" onClick={onEdit}>Edit</Button>
+          <Button variant="outline" size="sm" onClick={onBlockAll}>Block All</Button>
+          <Button variant="destructive" size="sm" onClick={onRemove}>Remove</Button>
         </div>
       </div>
 
-      {/* Tools grouped by risk */}
-      <div className="mb-5">
-        <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk classification." />
-        {riskOrder.map(risk => {
-          const riskTools = toolsByRisk[risk]
-          if (!riskTools?.length) return null
-          return (
-            <div key={risk} className="mb-4">
-              <div className="text-xs font-medium mb-2" style={{ color: riskColor(risk) }}>
-                {risk} ({riskTools.length})
+      {/* Config / Operations tabs */}
+      <DetailTabBar>
+        <SubTab active={detailTab === 'config'} onClick={() => setDetailTab('config')}>
+          <Settings2 size={14} /> Configuration
+        </SubTab>
+        <SubTab active={detailTab === 'operations'} onClick={() => setDetailTab('operations')}>
+          <BarChart3 size={14} /> Operations
+        </SubTab>
+      </DetailTabBar>
+
+      {/* Configuration tab */}
+      {detailTab === 'config' && (
+        <>
+          {/* Server Identity */}
+          <div className="mb-7">
+            <SectionHeader title="Server Identity" description="Connection settings for this upstream server." />
+            <div className="divide-y divide-border/50">
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Transport</span>
+                <span className="font-mono text-foreground">{server.status === 'connected' ? 'http' : '—'}</span>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {riskTools.map(tool => {
-                  const ann = annotations[tool.name]
-                  const isHighRisk = risk === 'CRITICAL' || risk === 'HIGH'
-                  const governed = isHighRisk ? toolIsGoverned(tool.name, tool.server, agents, rules) : null
-                  const clsLabel = classLabels[tool.classification] || tool.classification || 'READ'
-                  const clsColor = classificationColor(tool.classification)
-                  return (
-                    <span key={tool.name}
-                      onClick={e => {
-                        e.stopPropagation()
-                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                        setPopupPos({ x: rect.left, y: rect.bottom + 4 })
-                        setPopupTool(popupTool === tool.name ? null : tool.name)
-                      }}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: '5px',
-                        padding: '5px 10px', borderRadius: '6px', fontSize: '12px',
-                        background: popupTool === tool.name ? 'color-mix(in srgb, var(--accent) 10%, var(--bg))' : 'var(--bg)',
-                        border: `1px solid ${popupTool === tool.name ? 'var(--accent)' : 'var(--border)'}`,
-                        fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
-                        transition: 'border-color 0.15s',
-                      }}>
-                      {displayToolName(tool.name, tool.server)}
-                      {ann?.readOnlyHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)' }}>RO</span>}
-                      {ann?.destructiveHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>⚠D</span>}
-                      {ann?.idempotentHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6' }}>IK</span>}
-                      {ann?.openWorldHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)' }}>OW</span>}
-                      {governed !== null && (
-                        governed
-                          ? <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500 }}>✓ governed</span>
-                          : <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500 }}>⚠ ungoverned</span>
-                      )}
-                      <span style={{
-                        fontSize: '9px', fontWeight: 700, padding: '1px 5px',
-                        borderRadius: '2px',
-                        background: `color-mix(in srgb, ${clsColor} 15%, transparent)`,
-                        color: clsColor,
-                      }}>
-                        {clsLabel}
-                      </span>
-                    </span>
-                  )
-                })}
+              {server.server_era && (
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Protocol era</span>
+                  <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-xs px-1.5 py-0 font-normal">{server.server_era}</Badge>
+                </div>
+              )}
+              {server.auth_type && (
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Auth</span>
+                  <span className="font-mono text-foreground">{server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Tools discovered</span>
+                <span className="font-mono text-foreground">{tools.length}</span>
               </div>
             </div>
-          )
-        })}
-        {tools.length === 0 && (
-          <p className="text-xs text-muted-foreground py-2">No tools discovered</p>
-        )}
-      </div>
+          </div>
 
-      {/* Tool popup */}
-      {popupTool && (
-        <ToolPopup
-          toolName={popupTool}
-          tool={tools.find(t => t.name === popupTool)}
-          agents={agents}
-          rules={rules}
-          position={popupPos}
-          onClose={() => setPopupTool(null)}
-          onNavigateRules={(action) => {
-            const t = tools.find(t => t.name === popupTool)
-            sessionStorage.setItem('prefillRule', JSON.stringify({
-              tool: popupTool, server: t?.server || server.name, action,
-            }))
-            setPopupTool(null)
-            window.location.hash = 'rules'
-          }}
-        />
-      )}
-
-      {/* Connection events timeline */}
-      {server.events && server.events.length > 0 && (
-        <div className="pt-4">
-          <SectionHeader title="Connection History">
-            <button
-              onClick={() => { window.location.hash = 'activity' }}
-              className="text-[11px] text-primary hover:underline"
-            >
-              View full history →
-            </button>
-          </SectionHeader>
-          <div className="flex flex-col gap-1.5">
-            {server.events.slice(-5).reverse().map((evt: ConnectionEvent, i: number) => {
-              const dot = eventDot(evt)
+          {/* Tools grouped by risk */}
+          <div className="mb-5">
+            <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk classification. Click a tool to manage governance." />
+            {riskOrder.map(risk => {
+              const riskTools = toolsByRisk[risk]
+              if (!riskTools?.length) return null
               return (
-                <div key={i} className="flex items-center gap-2 text-[11px]">
-                  <span className="w-3.5 text-center font-mono text-xs" style={{ color: dot.color }}>
-                    {dot.symbol}
-                  </span>
-                  <span className="text-muted-foreground font-mono text-[11px] min-w-[50px]">
-                    {timeAgo(evt.timestamp)}
-                  </span>
-                  <span className="text-xs" style={{ color: dot.color }}>
-                    {evt.type.replace(/_/g, ' ')}
-                  </span>
-                  {evt.details && (
-                    <span className="text-[11px] text-muted-foreground truncate">
-                      {evt.details}
-                    </span>
-                  )}
+                <div key={risk} className="mb-4">
+                  <div className="text-xs font-medium mb-2" style={{ color: riskColor(risk) }}>
+                    {risk} ({riskTools.length})
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {riskTools.map(tool => {
+                      const ann = annotations[tool.name]
+                      const isHighRisk = risk === 'CRITICAL' || risk === 'HIGH'
+                      const governed = isHighRisk ? toolIsGoverned(tool.name, tool.server, agents, rules) : null
+                      const clsLabel = classLabels[tool.classification] || tool.classification || 'READ'
+                      const clsColor = classificationColor(tool.classification)
+                      return (
+                        <span key={tool.name}
+                          onClick={e => {
+                            e.stopPropagation()
+                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                            setPopupPos({ x: rect.left, y: rect.bottom + 4 })
+                            setPopupTool(popupTool === tool.name ? null : tool.name)
+                          }}
+                          style={{
+                            display: 'inline-flex', alignItems: 'center', gap: '5px',
+                            padding: '5px 10px', borderRadius: '6px', fontSize: '12px',
+                            background: popupTool === tool.name ? 'color-mix(in srgb, var(--accent) 10%, var(--bg))' : 'var(--bg)',
+                            border: `1px solid ${popupTool === tool.name ? 'var(--accent)' : 'var(--border)'}`,
+                            fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
+                            transition: 'border-color 0.15s',
+                          }}>
+                          {displayToolName(tool.name, tool.server)}
+                          {ann?.readOnlyHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)' }}>RO</span>}
+                          {ann?.destructiveHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>⚠D</span>}
+                          {ann?.idempotentHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6' }}>IK</span>}
+                          {ann?.openWorldHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)' }}>OW</span>}
+                          {governed !== null && (
+                            governed
+                              ? <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500 }}>✓ governed</span>
+                              : <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500 }}>⚠ ungoverned</span>
+                          )}
+                          <span style={{
+                            fontSize: '9px', fontWeight: 700, padding: '1px 5px',
+                            borderRadius: '2px',
+                            background: `color-mix(in srgb, ${clsColor} 15%, transparent)`,
+                            color: clsColor,
+                          }}>
+                            {clsLabel}
+                          </span>
+                        </span>
+                      )
+                    })}
+                  </div>
                 </div>
               )
             })}
+            {tools.length === 0 && (
+              <p className="text-xs text-muted-foreground py-2">No tools discovered</p>
+            )}
           </div>
-          {server.reconnect_count > 0 && (
-            <p className="text-[10px] text-muted-foreground mt-1.5">
-              {server.reconnect_count} reconnect{server.reconnect_count !== 1 ? 's' : ''} total
-            </p>
+
+          {/* Tool popup */}
+          {popupTool && (
+            <ToolPopup
+              toolName={popupTool}
+              tool={tools.find(t => t.name === popupTool)}
+              agents={agents}
+              rules={rules}
+              position={popupPos}
+              onClose={() => setPopupTool(null)}
+              onNavigateRules={(action) => {
+                const t = tools.find(t => t.name === popupTool)
+                sessionStorage.setItem('prefillRule', JSON.stringify({
+                  tool: popupTool, server: t?.server || server.name, action,
+                }))
+                setPopupTool(null)
+                window.location.hash = 'rules'
+              }}
+            />
           )}
-        </div>
+        </>
+      )}
+
+      {/* Operations tab */}
+      {detailTab === 'operations' && (
+        <ServerOperations server={server} tools={tools} baselines={baselines} rules={rules} />
       )}
     </div>
   )
@@ -969,29 +955,6 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
 /* ═══════════════════════════════════════════════════════════════
    Helper functions
    ═══════════════════════════════════════════════════════════════ */
-
-function eventDot(evt: ConnectionEvent): { symbol: string; color: string } {
-  switch (evt.type) {
-    case 'connected': case 'reconnected': return { symbol: '●', color: 'var(--green)' }
-    case 'disconnected': case 'auth_failed': return { symbol: '○', color: 'var(--red)' }
-    case 'reconnecting': return { symbol: '◌', color: 'var(--amber)' }
-    case 'circuit_opened': return { symbol: '◉', color: 'var(--red)' }
-    case 'circuit_closed': return { symbol: '●', color: 'var(--green)' }
-    case 'idle_closed': return { symbol: '·', color: 'var(--muted)' }
-    default: return { symbol: '·', color: 'var(--muted)' }
-  }
-}
-
-function timeAgo(ts: string): string {
-  const diff = Date.now() - new Date(ts).getTime()
-  const secs = Math.floor(diff / 1000)
-  if (secs < 60) return `${secs}s ago`
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
-}
 
 /* ═══════════════════════════════════════════════════════════════
    Tool Popup
