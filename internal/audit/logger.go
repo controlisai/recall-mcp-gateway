@@ -206,6 +206,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	dashUniqueAgents := make(map[string]bool)
 
 	for _, e := range l.recent {
+		if filter.AgentID != "" && e.AgentID != filter.AgentID {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}
@@ -302,6 +305,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	// Hourly activity buckets
 	hourlyMap := make(map[string]*HourlyBucket)
 	for _, e := range l.recent {
+		if filter.AgentID != "" && e.AgentID != filter.AgentID {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}

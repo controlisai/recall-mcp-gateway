@@ -72,6 +72,9 @@ export interface AgentConfig {
     monthlyUsd: number
     action: string // "defer" or "block"
   }
+  complianceBand?: string
+  complianceScore?: number
+  complianceTrend?: string // improving, stable, declining
 }
 
 export interface ServerConfig {
@@ -450,9 +453,10 @@ export interface AuditStatsResponse {
   byOutcome?: Record<string, number>
 }
 
-export function fetchAuditStats(from: string) {
+export function fetchAuditStats(from: string, agentId?: string) {
   const qs = new URLSearchParams()
   qs.set('from', from)
+  if (agentId) qs.set('agent', agentId)
   return apiFetch<AuditStatsResponse>(`/admin/v1/audit/stats?${qs.toString()}`)
 }
 
@@ -759,6 +763,8 @@ export interface CoverageDetail {
   name: string
   server: string
   riskLevel: string
+  riskClassification?: string
+  dataSensitivity?: string
   governed: boolean
   route?: string
 }
@@ -769,6 +775,10 @@ export interface AgentCoverage {
   governed_count: number
   ungoverned_count: number
   coverage_pct: number
+  critical_total: number
+  critical_governed: number
+  critical_coverage_pct: number
+  estimated_improvement: number
   high_risk_ungoverned: CoverageDetail[] | null
   called_ungoverned: string[] | null
   governed: CoverageDetail[] | null
@@ -796,6 +806,11 @@ export interface ToolDrift {
   dimensions: DriftDimension[]
 }
 
+export interface TopMover {
+  tool: string
+  delta: number // positive = increased, negative = decreased
+}
+
 export interface AgentDrift {
   agent_id: string
   composite: number
@@ -803,6 +818,7 @@ export interface AgentDrift {
   triggering_type: string
   stage: string
   dimensions: DriftDimension[]
+  top_movers: TopMover[] | null
   per_tool: ToolDrift[] | null
   tool_count: number
   active_count: number

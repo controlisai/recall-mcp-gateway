@@ -521,11 +521,13 @@ func (t *Tracker) AgentDrift(agentID string) AgentDrift {
 
 	// 1. Tool Distribution drift (agent-level)
 	var distScore float64
+	var topMovers []TopMover
 	hist := t.agentHistograms[agentID]
 	dist := t.agentDistributions[agentID]
 	if dist != nil && hist != nil && hist.Total >= 30 {
 		currentDist := normalizeHistogram(hist)
 		distScore = jsd(currentDist, dist.Frequencies)
+		topMovers = computeTopMovers(currentDist, dist.Frequencies, 3)
 	}
 
 	// 2. Per-tool drift (outcome + volume)
@@ -601,6 +603,7 @@ func (t *Tracker) AgentDrift(agentID string) AgentDrift {
 		TriggeringType: triggering,
 		Stage:          agentStage,
 		Dimensions:     agentDims,
+		TopMovers:      topMovers,
 		PerTool:        perTool,
 		ToolCount:      len(baselines),
 		ActiveCount:    active,
@@ -699,6 +702,40 @@ func triggeringDimension(dims []DriftDimension) string {
 		}
 	}
 	return best
+}
+
+// computeTopMovers returns the N tools with the biggest absolute frequency delta.
+func computeTopMovers(current, baseline map[string]float64, n int) []TopMover {
+	allKeys := make(map[string]bool)
+	for k := range current {
+		allKeys[k] = true
+	}
+	for k := range baseline {
+		allKeys[k] = true
+	}
+
+	var movers []TopMover
+	for k := range allKeys {
+		delta := current[k] - baseline[k]
+		if delta == 0 {
+			continue
+		}
+		movers = append(movers, TopMover{Tool: k, Delta: delta})
+	}
+
+	// Sort by absolute delta descending
+	for i := 0; i < len(movers); i++ {
+		for j := i + 1; j < len(movers); j++ {
+			if math.Abs(movers[j].Delta) > math.Abs(movers[i].Delta) {
+				movers[i], movers[j] = movers[j], movers[i]
+			}
+		}
+	}
+
+	if len(movers) > n {
+		movers = movers[:n]
+	}
+	return movers
 }
 
 func countStages(tools []ToolDrift) (building, shadow, active int) {

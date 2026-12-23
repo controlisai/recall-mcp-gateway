@@ -78,6 +78,12 @@ type ToolDrift struct {
 	SampleCount int              `json:"sample_count"`
 }
 
+// TopMover represents a tool whose frequency shifted most in the distribution.
+type TopMover struct {
+	Tool  string  `json:"tool"`
+	Delta float64 `json:"delta"` // positive = increased, negative = decreased
+}
+
 // AgentDrift holds the aggregate drift scores for an agent.
 type AgentDrift struct {
 	AgentID        string           `json:"agent_id"`
@@ -86,6 +92,7 @@ type AgentDrift struct {
 	TriggeringType string           `json:"triggering_type"`
 	Stage          string           `json:"stage"`
 	Dimensions     []DriftDimension `json:"dimensions"`
+	TopMovers      []TopMover       `json:"top_movers,omitempty"` // tools that shifted most in distribution
 	PerTool        []ToolDrift      `json:"per_tool"`
 	ToolCount      int              `json:"tool_count"`
 	ActiveCount    int              `json:"active_count"`

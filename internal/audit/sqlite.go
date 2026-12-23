@@ -550,6 +550,10 @@ func (s *SQLiteStore) Stats(filter StatsFilter) AuditStats {
 func buildDashboardWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 	clause := " WHERE agent_id NOT IN ('system','anonymous','unauthorized') AND tool != '(server-lifecycle)'"
 	var args []any
+	if filter.AgentID != "" {
+		clause += " AND agent_id = ?"
+		args = append(args, filter.AgentID)
+	}
 	if !filter.From.IsZero() {
 		clause += " AND timestamp >= ?"
 		args = append(args, filter.From.Format(time.RFC3339Nano))
@@ -673,6 +677,10 @@ func (s *SQLiteStore) groupBy(column, whereClause string, whereArgs []any) []Cou
 func buildTimeWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 	clause := " WHERE 1=1"
 	var args []any
+	if filter.AgentID != "" {
+		clause += " AND agent_id = ?"
+		args = append(args, filter.AgentID)
+	}
 	if !filter.From.IsZero() {
 		clause += " AND timestamp >= ?"
 		args = append(args, filter.From.Format(time.RFC3339Nano))
@@ -883,6 +891,67 @@ func (s *SQLiteStore) AgentComplianceTrend(agentID string, days int) []DailyScor
 		result = append(result, d)
 	}
 	return result
+}
+
+// AgentComplianceBands returns the latest compliance band for each agent.
+// Used by the agent list endpoint to show band badges without N+1 queries.
+func (s *SQLiteStore) AgentComplianceBands() map[string]AgentBandInfo {
+	result := make(map[string]AgentBandInfo)
+	q := store.RebindQuery(s.db,
+		`SELECT a.agent_id, a.score, a.band FROM agent_compliance_scores a
+		 INNER JOIN (SELECT agent_id, MAX(date) as max_date FROM agent_compliance_scores GROUP BY agent_id) b
+		 ON a.agent_id = b.agent_id AND a.date = b.max_date`)
+	rows, err := s.db.Query(q)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var agentID, band string
+		var score int
+		if err := rows.Scan(&agentID, &score, &band); err == nil {
+			result[agentID] = AgentBandInfo{Band: band, Score: score}
+		}
+	}
+
+	// Compute trend direction from last 3 days per agent
+	cutoff := time.Now().AddDate(0, 0, -3).Format("2006-01-02")
+	q2 := store.RebindQuery(s.db,
+		`SELECT agent_id, score, date FROM agent_compliance_scores WHERE date >= ? ORDER BY agent_id, date ASC`)
+	rows2, err := s.db.Query(q2, cutoff)
+	if err != nil {
+		return result
+	}
+	defer rows2.Close()
+	agentScores := make(map[string][]int)
+	for rows2.Next() {
+		var agentID, date string
+		var score int
+		if rows2.Scan(&agentID, &score, &date) == nil {
+			agentScores[agentID] = append(agentScores[agentID], score)
+		}
+	}
+	for agentID, scores := range agentScores {
+		if info, ok := result[agentID]; ok && len(scores) >= 2 {
+			first, last := scores[0], scores[len(scores)-1]
+			if last > first+20 {
+				info.TrendDirection = "improving"
+			} else if last < first-20 {
+				info.TrendDirection = "declining"
+			} else {
+				info.TrendDirection = "stable"
+			}
+			result[agentID] = info
+		}
+	}
+	return result
+}
+
+// AgentBandInfo holds compliance band info for the agent list.
+type AgentBandInfo struct {
+	Band           string `json:"band"`
+	Score          int    `json:"score"`
+	TrendDirection string `json:"trendDirection,omitempty"` // improving, stable, declining
 }
 
 // Close stops the purge goroutine and closes the database. Safe to call multiple times.

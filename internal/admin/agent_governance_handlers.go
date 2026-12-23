@@ -306,17 +306,25 @@ func computeAuthorityRequirement(toolName string, ruleList []config.RuleConfig) 
 // --- Governance Coverage (Item 4) ---
 
 type coverageDetail struct {
-	Name      string `json:"name"`
-	Server    string `json:"server"`
-	RiskLevel string `json:"riskLevel"`
-	Governed  bool   `json:"governed"`
-	Route     string `json:"route,omitempty"`
+	Name               string `json:"name"`
+	Server             string `json:"server"`
+	RiskLevel          string `json:"riskLevel"`
+	RiskClassification string `json:"riskClassification,omitempty"`
+	DataSensitivity    string `json:"dataSensitivity,omitempty"`
+	Governed           bool   `json:"governed"`
+	Route              string `json:"route,omitempty"`
 }
 
 func (h *AgentHandlers) handleCoverage(w http.ResponseWriter, _ *http.Request, agent *config.AgentConfig) {
 	deps := h.govDeps
 
 	var accessible, governed, ungoverned []coverageDetail
+	// Track critical/high tools for risk-weighted coverage
+	totalCritical := 0
+	governedCritical := 0
+	// Track weights for improvement estimate
+	totalWeight := 0.0
+	governedWeight := 0.0
 
 	if deps.Profiler != nil {
 		for _, p := range deps.Profiler.AllProfiles() {
@@ -325,27 +333,60 @@ func (h *AgentHandlers) handleCoverage(w http.ResponseWriter, _ *http.Request, a
 			}
 			covered, route := agentHasCoverageShared(deps.RuleEngine, *agent, p.Name)
 			detail := coverageDetail{
-				Name:      p.Name,
-				Server:    p.Server,
-				RiskLevel: p.RiskLevel,
-				Governed:  covered,
-				Route:     route,
+				Name:               p.Name,
+				Server:             p.Server,
+				RiskLevel:          p.RiskLevel,
+				RiskClassification: p.RiskClassification,
+				DataSensitivity:    p.DataSensitivity,
+				Governed:           covered,
+				Route:              route,
 			}
 			accessible = append(accessible, detail)
+
+			w := governanceWeight(p)
+			totalWeight += w
 			if covered {
 				governed = append(governed, detail)
+				governedWeight += w
 			} else {
 				ungoverned = append(ungoverned, detail)
+			}
+
+			if p.RiskClassification == "DESTRUCTIVE" || p.RiskClassification == "SENSITIVE" {
+				totalCritical++
+				if covered {
+					governedCritical++
+				}
 			}
 		}
 	}
 
-	// High-risk ungoverned
+	// High-risk ungoverned — filtered by governance classification (DESTRUCTIVE + SENSITIVE)
 	var highRiskUngoverned []coverageDetail
+	ungovernedWeight := 0.0
 	for _, u := range ungoverned {
-		if u.RiskLevel == "HIGH" || u.RiskLevel == "CRITICAL" {
+		if u.RiskClassification == "DESTRUCTIVE" || u.RiskClassification == "SENSITIVE" {
 			highRiskUngoverned = append(highRiskUngoverned, u)
 		}
+		// Sum ungoverned weight for improvement estimate
+		for _, p := range deps.Profiler.AllProfiles() {
+			if p.Name == u.Name && p.Server == u.Server {
+				ungovernedWeight += governanceWeight(p)
+				break
+			}
+		}
+	}
+
+	// Compliance improvement estimate: if all ungoverned tools got rules
+	estimatedImprovement := 0
+	if totalWeight > 0 {
+		estimatedImprovement = int(ungovernedWeight / totalWeight * 400)
+	}
+
+	// Risk-weighted coverage
+	criticalCoveragePct := 0.0
+	if totalCritical > 0 {
+		criticalCoveragePct = float64(governedCritical) / float64(totalCritical) * 100
 	}
 
 	// Called but ungoverned tools from this agent's audit entries
@@ -372,15 +413,19 @@ func (h *AgentHandlers) handleCoverage(w http.ResponseWriter, _ *http.Request, a
 	}
 
 	json.NewEncoder(w).Encode(map[string]any{
-		"agent_id":             agent.ID,
-		"total_accessible":     totalAccessible,
-		"governed_count":       len(governed),
-		"ungoverned_count":     len(ungoverned),
-		"coverage_pct":         coveragePct,
-		"high_risk_ungoverned": highRiskUngoverned,
-		"called_ungoverned":    calledUngoverned,
-		"governed":             governed,
-		"ungoverned":           ungoverned,
+		"agent_id":               agent.ID,
+		"total_accessible":       totalAccessible,
+		"governed_count":         len(governed),
+		"ungoverned_count":       len(ungoverned),
+		"coverage_pct":           coveragePct,
+		"critical_total":         totalCritical,
+		"critical_governed":      governedCritical,
+		"critical_coverage_pct":  criticalCoveragePct,
+		"estimated_improvement":  estimatedImprovement,
+		"high_risk_ungoverned":   highRiskUngoverned,
+		"called_ungoverned":      calledUngoverned,
+		"governed":               governed,
+		"ungoverned":             ungoverned,
 	})
 }
 
