@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/audit"
+	"github.com/controlisai/recall-mcp-gateway/internal/config"
 )
 
 type agentRanking struct {
@@ -36,11 +37,16 @@ func (h *AgentHandlers) handleRankings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Copy agent list under lock, release, then process (avoid holding lock during I/O)
 	h.mu.RLock()
+	agentsCopy := make([]config.AgentConfig, len(h.agents))
+	copy(agentsCopy, h.agents)
+	h.mu.RUnlock()
+
 	agents := make([]agentRanking, 0)
 	pseudoSet := map[string]bool{"system": true, "unauthorized": true, "anonymous": true}
 
-	for _, a := range h.agents {
+	for _, a := range agentsCopy {
 		if pseudoSet[a.ID] {
 			continue
 		}
@@ -82,10 +88,10 @@ func (h *AgentHandlers) handleRankings(w http.ResponseWriter, r *http.Request) {
 			stage = "building"
 		}
 
-		// Weighted composite: governance 30% + capability 25% + drift-inverted 25% + risk-inverted 20%
-		govNorm := float64(govScore) / 10.0  // 0-1000 → 0-100
-		driftInv := (1.0 - driftComposite) * 100 // lower drift = better
-		overall := govNorm*0.30 + float64(capScore)*0.25 + driftInv*0.25 + driftInv*0.20
+		// Weighted composite: governance 40% + capability 30% + stability 30% (inverse drift)
+		govNorm := float64(govScore) / 10.0        // 0-1000 → 0-100
+		driftInv := (1.0 - driftComposite) * 100   // lower drift = better stability
+		overall := govNorm*0.40 + float64(capScore)*0.30 + driftInv*0.30
 
 		agents = append(agents, agentRanking{
 			AgentID:         a.ID,
@@ -97,7 +103,6 @@ func (h *AgentHandlers) handleRankings(w http.ResponseWriter, r *http.Request) {
 			Stage:           stage,
 		})
 	}
-	h.mu.RUnlock()
 
 	// Sort by overall score descending
 	sort.Slice(agents, func(i, j int) bool {

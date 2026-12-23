@@ -156,7 +156,11 @@ func (h *RulesStatsHandlers) handleRuleStats(w http.ResponseWriter, r *http.Requ
 				rs.LastMatchedAt = rh.lastMatched.UTC().Format(time.RFC3339)
 			}
 			if rh.totalBlocks > 0 {
-				rs.FrictionScore = float64(rh.blockRetries) / float64(rh.totalBlocks)
+				fs := float64(rh.blockRetries) / float64(rh.totalBlocks)
+				if fs > 1.0 {
+					fs = 1.0
+				}
+				rs.FrictionScore = fs
 			}
 			if rh.approvalTotal > 0 {
 				rs.ApprovalRate = float64(rh.approvals) / float64(rh.approvalTotal)
