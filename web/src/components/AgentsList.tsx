@@ -347,7 +347,7 @@ export function AgentsList() {
         <div className="flex-1 overflow-auto bg-card border-t border-border">
           <TableHeader
             columns={['Rank', 'Agent', 'Governance', 'Capability', 'Drift', 'Overall']}
-            template="60px 1fr 120px 120px 100px 100px"
+            template="50px 1fr 140px 140px 110px 80px"
             borderTop={false}
           />
           {rankings.length === 0 ? (
@@ -365,7 +365,7 @@ export function AgentsList() {
               return (
                 <div key={r.agentId}
                   className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5 cursor-pointer"
-                  style={{ display: 'grid', gridTemplateColumns: '60px 1fr 120px 120px 100px 100px', alignItems: 'center', fontSize: '13px' }}
+                  style={{ display: 'grid', gridTemplateColumns: '50px 1fr 140px 140px 110px 80px', alignItems: 'center', fontSize: '13px' }}
                   onClick={() => { setViewMode('list'); setSelectedAgent(r.agentId) }}
                 >
                   <span className="font-mono font-bold text-muted-foreground">#{r.rank}</span>
