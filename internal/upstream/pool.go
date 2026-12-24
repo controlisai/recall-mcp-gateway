@@ -53,6 +53,7 @@ type ServerStatus struct {
 	HeaderAnnotations  int               `json:"header_annotations,omitempty"`   // count of x-mcp-header annotated tools
 	McpHeaderMode      string            `json:"mcp_header_mode,omitempty"`      // effective header mode
 	AuthType           string            `json:"auth_type,omitempty"`            // none, bearer, basic, headers, oauth_client_credentials, mtls
+	Transport          string            `json:"transport,omitempty"`            // http, sse, stdio
 }
 
 // Pool manages connections to multiple upstream MCP servers.
@@ -139,9 +140,18 @@ func (p *Pool) Connect(ctx context.Context) error {
 		go func(cfg config.ServerConfig) {
 			defer wg.Done()
 
+			transport := cfg.Transport
+			if transport == "" {
+				if cfg.Command != "" {
+					transport = "stdio"
+				} else {
+					transport = "http"
+				}
+			}
 			status := &ServerStatus{
-				Name:   cfg.Name,
-				Status: "reconnecting",
+				Name:      cfg.Name,
+				Status:    "reconnecting",
+				Transport: transport,
 			}
 
 			client, err := NewClient(ctx, cfg, p.oauth)
@@ -646,7 +656,11 @@ func (p *Pool) AddServer(ctx context.Context, cfg config.ServerConfig) error {
 		return fmt.Errorf("server %s already exists", cfg.Name)
 	}
 	p.configs = append(p.configs, cfg)
-	p.statuses[cfg.Name] = &ServerStatus{Name: cfg.Name, Status: "reconnecting"}
+	addTransport := cfg.Transport
+	if addTransport == "" {
+		if cfg.Command != "" { addTransport = "stdio" } else { addTransport = "http" }
+	}
+	p.statuses[cfg.Name] = &ServerStatus{Name: cfg.Name, Status: "reconnecting", Transport: addTransport}
 	p.circuits[cfg.Name] = NewCircuitBreaker(cfg.Name)
 	p.mu.Unlock()
 

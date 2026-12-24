@@ -59,6 +59,7 @@ export interface Server {
   healthStatus?: string
   sampleCount?: number
   auth_type?: string
+  transport?: string
   events?: ConnectionEvent[]
 }
 

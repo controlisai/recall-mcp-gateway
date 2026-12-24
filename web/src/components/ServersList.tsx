@@ -588,7 +588,7 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
             <div className="divide-y divide-border/50">
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Transport</span>
-                <span className="font-mono text-foreground">{server.status === 'connected' ? 'http' : '—'}</span>
+                <span className="font-mono text-foreground">{server.transport || (server.status === 'connected' ? 'http' : '—')}</span>
               </div>
               {server.server_era && (
                 <div className="flex items-center justify-between py-2 text-xs">
