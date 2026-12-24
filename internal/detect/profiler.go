@@ -82,31 +82,31 @@ func classifyTool(serverName string, tool mcp.Tool) *ToolProfile {
 
 	text := strings.ToLower(tool.Name + " " + tool.Description)
 
-	// Find the highest-priority classification that matches
-	bestClass := ""
+	// Find the highest-priority category that matches
+	bestCat := ""
 	bestPriority := -1
 
-	for _, class := range ClassificationPriority {
-		keywords := ClassificationKeywords[class]
+	for _, cat := range CategoryPriority {
+		keywords := CategoryKeywords[cat]
 		for _, kw := range keywords {
 			if strings.Contains(text, kw) {
-				priority := classificationIndex(class)
+				priority := categoryIndex(cat)
 				if priority > bestPriority {
-					bestClass = class
+					bestCat = cat
 					bestPriority = priority
 					profile.RiskReasons = append(profile.RiskReasons, "keyword: "+kw)
 				}
-				break // one match per classification is enough
+				break // one match per category is enough
 			}
 		}
 	}
 
-	if bestClass == "" {
-		bestClass = "READ_ONLY" // default to safest
+	if bestCat == "" {
+		bestCat = "READ_ONLY" // default to safest
 		profile.RiskReasons = append(profile.RiskReasons, "no risk keywords detected")
 	}
-	profile.Classification = bestClass
-	profile.RiskLevel = RiskByClassification[bestClass]
+	profile.Category = bestCat
+	profile.RiskLevel = RiskByCategory[bestCat]
 
 	// Analyze input schema for unbounded inputs
 	profile.InputRisk = analyzeInputRisk(tool)
@@ -115,7 +115,7 @@ func classifyTool(serverName string, tool mcp.Tool) *ToolProfile {
 		profile.RiskLevel = elevateRisk(profile.RiskLevel)
 	}
 
-	// Governance classification — 5 independent dimensions
+	// Governance dimensions — 5 independent heuristics, operation-aware
 	classifyGovernanceDimensions(profile, text, tool.InputSchema.Properties)
 
 	return profile
@@ -123,13 +123,13 @@ func classifyTool(serverName string, tool mcp.Tool) *ToolProfile {
 
 // classifyGovernanceDimensions runs independent heuristics for each governance dimension.
 func classifyGovernanceDimensions(p *ToolProfile, toolText string, properties map[string]any) {
-	p.RiskClassification = classifyRisk(toolText)
-	p.BlastRadius = classifyBlastRadius(toolText, properties)
+	p.RiskTier = classifyRiskTier(toolText)
+	p.BlastRadius = classifyBlastRadius(toolText, properties, p.Category)
 	p.Reversible = classifyReversibility(toolText)
 	p.DataSensitivity = classifyDataSensitivity(toolText, properties)
 }
 
-func classifyRisk(text string) string {
+func classifyRiskTier(text string) string {
 	destructiveVerbs := []string{"delete", "drop", "terminate", "kill", "destroy", "purge", "truncate", "wipe", "erase"}
 	for _, v := range destructiveVerbs {
 		if strings.Contains(text, v) {
@@ -145,7 +145,26 @@ func classifyRisk(text string) string {
 	return "LOW"
 }
 
-func classifyBlastRadius(text string, schema map[string]any) string {
+func classifyBlastRadius(text string, schema map[string]any, category string) string {
+	raw := classifyRawBlastRadius(text, schema)
+
+	// Cap blast radius based on operation category:
+	// Read-only operations cannot cause damage regardless of scope.
+	// Data transfers are reversible, cap at HIGH.
+	switch category {
+	case "READ_ONLY":
+		if raw == "CRITICAL" || raw == "HIGH" {
+			return "MEDIUM"
+		}
+	case "DATA_TRANSFER":
+		if raw == "CRITICAL" {
+			return "HIGH"
+		}
+	}
+	return raw
+}
+
+func classifyRawBlastRadius(text string, schema map[string]any) string {
 	criticalScope := []string{"all ", "every ", "entire ", "system-wide", "global", "database", "cluster", "recursive"}
 	for _, s := range criticalScope {
 		if strings.Contains(text, s) {
@@ -238,7 +257,6 @@ func schemaFieldsMatch(schema map[string]any, patterns []string) bool {
 }
 
 func analyzeInputRisk(tool mcp.Tool) string {
-	// Check if any property in the input schema is a freeform string
 	for _, prop := range tool.InputSchema.Properties {
 		propMap, ok := prop.(map[string]any)
 		if !ok {
@@ -246,25 +264,24 @@ func analyzeInputRisk(tool mcp.Tool) string {
 		}
 		propType, _ := propMap["type"].(string)
 		if propType == "string" {
-			// Check if it has enum or pattern constraints
 			if _, hasEnum := propMap["enum"]; hasEnum {
-				continue // bounded
+				continue
 			}
 			if _, hasPattern := propMap["pattern"]; hasPattern {
-				continue // bounded
+				continue
 			}
 			return "UNBOUNDED"
 		}
 		if propType == "array" {
-			return "UNBOUNDED" // bulk potential
+			return "UNBOUNDED"
 		}
 	}
 	return "BOUNDED"
 }
 
-func classificationIndex(class string) int {
-	for i, c := range ClassificationPriority {
-		if c == class {
+func categoryIndex(cat string) int {
+	for i, c := range CategoryPriority {
+		if c == cat {
 			return i
 		}
 	}

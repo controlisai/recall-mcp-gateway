@@ -68,9 +68,7 @@ export function ActivityTimeline() {
 
   if (totalCalls === 0) {
     return (
-      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
-        <div className="text-xs text-muted-foreground">No tool calls yet — system events excluded</div>
-      </div>
+      <div className="text-xs text-muted-foreground py-2">No tool calls yet — system events excluded.</div>
     )
   }
 

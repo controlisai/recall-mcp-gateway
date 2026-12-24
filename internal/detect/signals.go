@@ -13,17 +13,17 @@ type Signal struct {
 
 // ToolProfile holds the auto-classification of a tool from its schema.
 type ToolProfile struct {
-	Name           string   `json:"name"`
-	Server         string   `json:"server"`
-	Classification string   `json:"classification"` // READ_ONLY, WRITE, DESTRUCTIVE, EXTERNAL_COMM, CODE_EXECUTION, DATA_TRANSFER
-	RiskLevel      string   `json:"riskLevel"`      // LOW, MEDIUM, HIGH, CRITICAL
-	RiskReasons    []string `json:"riskReasons"`
-	InputRisk      string   `json:"inputRisk"` // BOUNDED or UNBOUNDED
-	// Governance classification (5 dimensions) — auto-detected, read-only in Phase 3A
-	RiskClassification string `json:"riskClassification"` // LOW, SENSITIVE, DESTRUCTIVE
-	BlastRadius        string `json:"blastRadius"`        // LOW, MEDIUM, HIGH, CRITICAL
-	Reversible         bool   `json:"reversible"`
-	DataSensitivity    string `json:"dataSensitivity"` // MINIMAL, PII, PHI
+	Name        string   `json:"name"`
+	Server      string   `json:"server"`
+	Category    string   `json:"category"`    // READ_ONLY, WRITE, DESTRUCTIVE, EXTERNAL_COMM, CODE_EXECUTION, DATA_TRANSFER
+	RiskLevel   string   `json:"riskLevel"`   // LOW, MEDIUM, HIGH, CRITICAL
+	RiskReasons []string `json:"riskReasons"`
+	InputRisk   string   `json:"inputRisk"` // BOUNDED or UNBOUNDED
+	// Governance dimensions (5) — auto-detected, operation-aware
+	RiskTier        string `json:"riskTier"`        // LOW, SENSITIVE, DESTRUCTIVE
+	BlastRadius     string `json:"blastRadius"`     // LOW, MEDIUM, HIGH, CRITICAL (capped by category)
+	Reversible      bool   `json:"reversible"`
+	DataSensitivity string `json:"dataSensitivity"` // MINIMAL, PII, PHI
 }
 
 // HistoryEntry is a minimal record stored in the per-agent call history buffer.

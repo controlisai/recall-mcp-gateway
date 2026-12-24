@@ -16,8 +16,8 @@ func TestProfiler_DestructiveTool(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.Classification != "DESTRUCTIVE" {
-		t.Errorf("classification = %q, want DESTRUCTIVE", profile.Classification)
+	if profile.Category != "DESTRUCTIVE" {
+		t.Errorf("category = %q, want DESTRUCTIVE", profile.Category)
 	}
 	if profile.RiskLevel != "CRITICAL" {
 		t.Errorf("risk = %q, want CRITICAL", profile.RiskLevel)
@@ -34,8 +34,8 @@ func TestProfiler_ReadOnlyTool(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.Classification != "READ_ONLY" {
-		t.Errorf("classification = %q, want READ_ONLY", profile.Classification)
+	if profile.Category != "READ_ONLY" {
+		t.Errorf("category = %q, want READ_ONLY", profile.Category)
 	}
 	if profile.RiskLevel != "LOW" {
 		t.Errorf("risk = %q, want LOW", profile.RiskLevel)
@@ -52,8 +52,8 @@ func TestProfiler_WriteTool(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.Classification != "WRITE" {
-		t.Errorf("classification = %q, want WRITE", profile.Classification)
+	if profile.Category != "WRITE" {
+		t.Errorf("category = %q, want WRITE", profile.Category)
 	}
 }
 
@@ -67,8 +67,8 @@ func TestProfiler_ExternalComm(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.Classification != "EXTERNAL_COMM" {
-		t.Errorf("classification = %q, want EXTERNAL_COMM", profile.Classification)
+	if profile.Category != "EXTERNAL_COMM" {
+		t.Errorf("category = %q, want EXTERNAL_COMM", profile.Category)
 	}
 	if profile.RiskLevel != "HIGH" {
 		t.Errorf("risk = %q, want HIGH", profile.RiskLevel)
@@ -85,8 +85,8 @@ func TestProfiler_CodeExecution(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.Classification != "CODE_EXECUTION" {
-		t.Errorf("classification = %q, want CODE_EXECUTION", profile.Classification)
+	if profile.Category != "CODE_EXECUTION" {
+		t.Errorf("category = %q, want CODE_EXECUTION", profile.Category)
 	}
 	if profile.RiskLevel != "CRITICAL" {
 		t.Errorf("risk = %q, want CRITICAL", profile.RiskLevel)
@@ -103,8 +103,8 @@ func TestProfiler_UnknownDefaultsToReadOnly(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.Classification != "READ_ONLY" {
-		t.Errorf("classification = %q, want READ_ONLY (default)", profile.Classification)
+	if profile.Category != "READ_ONLY" {
+		t.Errorf("category = %q, want READ_ONLY (default)", profile.Category)
 	}
 }
 
@@ -125,7 +125,7 @@ func TestProfiler_ProfilesByRisk(t *testing.T) {
 	}
 }
 
-// --- Governance Classification Tests ---
+// --- Governance Dimension Tests ---
 
 func TestClassifyRisk(t *testing.T) {
 	tests := []struct {
@@ -145,9 +145,9 @@ func TestClassifyRisk(t *testing.T) {
 		{"fetch status", "LOW"},
 	}
 	for _, tt := range tests {
-		got := classifyRisk(tt.text)
+		got := classifyRiskTier(tt.text)
 		if got != tt.want {
-			t.Errorf("classifyRisk(%q) = %q, want %q", tt.text, got, tt.want)
+			t.Errorf("classifyRiskTier(%q) = %q, want %q", tt.text, got, tt.want)
 		}
 	}
 }
@@ -168,9 +168,34 @@ func TestClassifyBlastRadius(t *testing.T) {
 		{"do something", nil, "LOW"},
 	}
 	for _, tt := range tests {
-		got := classifyBlastRadius(tt.text, tt.schema)
+		got := classifyRawBlastRadius(tt.text, tt.schema)
 		if got != tt.want {
-			t.Errorf("classifyBlastRadius(%q) = %q, want %q", tt.text, got, tt.want)
+			t.Errorf("classifyRawBlastRadius(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+}
+
+func TestBlastRadiusCapping(t *testing.T) {
+	tests := []struct {
+		text     string
+		category string
+		want     string
+	}{
+		// READ_ONLY capped at MEDIUM
+		{"list all users from database", "READ_ONLY", "MEDIUM"},
+		{"search all records", "READ_ONLY", "MEDIUM"},
+		{"get record by_id", "READ_ONLY", "LOW"},
+		// DATA_TRANSFER capped at HIGH
+		{"export all data from database", "DATA_TRANSFER", "HIGH"},
+		// DESTRUCTIVE not capped
+		{"delete all users from database", "DESTRUCTIVE", "CRITICAL"},
+		// WRITE not capped
+		{"update all records in database", "WRITE", "CRITICAL"},
+	}
+	for _, tt := range tests {
+		got := classifyBlastRadius(tt.text, nil, tt.category)
+		if got != tt.want {
+			t.Errorf("classifyBlastRadius(%q, category=%q) = %q, want %q", tt.text, tt.category, got, tt.want)
 		}
 	}
 }
@@ -234,8 +259,8 @@ func TestGovernanceDimensionsIndependent(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.RiskClassification != "DESTRUCTIVE" {
-		t.Errorf("riskClassification = %q, want DESTRUCTIVE", profile.RiskClassification)
+	if profile.RiskTier != "DESTRUCTIVE" {
+		t.Errorf("riskTier = %q, want DESTRUCTIVE", profile.RiskTier)
 	}
 	if profile.BlastRadius != "LOW" {
 		t.Errorf("blastRadius = %q, want LOW", profile.BlastRadius)
@@ -257,8 +282,8 @@ func TestGovernanceDimensions_ReadOnlyTool(t *testing.T) {
 	if profile == nil {
 		t.Fatal("profile not found")
 	}
-	if profile.RiskClassification != "LOW" {
-		t.Errorf("riskClassification = %q, want LOW", profile.RiskClassification)
+	if profile.RiskTier != "LOW" {
+		t.Errorf("riskTier = %q, want LOW", profile.RiskTier)
 	}
 	if profile.BlastRadius != "LOW" {
 		t.Errorf("blastRadius = %q, want LOW", profile.BlastRadius)

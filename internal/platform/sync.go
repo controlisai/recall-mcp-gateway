@@ -69,11 +69,11 @@ func SyncIntents(ctx context.Context, client *Client, productID string, profiles
 			ID:                   sanitizeID(profile.Name),
 			Name:                 profile.Name,
 			RiskClassification:   mapRiskClassification(profile.RiskLevel),
-			DataSensitivity:      mapDataSensitivity(profile.Classification),
+			DataSensitivity:      mapDataSensitivity(profile.Category),
 			AuthorityRequirement: inferAuthorityRequirement(profile.Name, toolActions),
 			BlastRadius:          mapBlastRadius(profile.RiskLevel),
 			Reversible:           true,
-			Category:             mapCategory(profile.Classification),
+			Category:             mapCategory(profile.Category),
 		}
 
 		err := client.RegisterIntent(ctx, productID, reg)
@@ -122,8 +122,8 @@ func SyncPolicy(ctx context.Context, client *Client, productID string, rules []c
 		}
 
 		// Classification-scoped rules
-		if r.Classification != "" {
-			conditions["intent:riskClassification"] = mapRiskClassification(classificationToRiskLevel(r.Classification))
+		if r.Category != "" {
+			conditions["intent:riskClassification"] = mapRiskClassification(categoryToRiskLevel(r.Category))
 		}
 
 		policyRules = append(policyRules, PolicyRuleRegistration{
@@ -260,8 +260,8 @@ func mapRuleAction(action string) string {
 	}
 }
 
-// classificationToRiskLevel converts proxy tool classification to a risk level for conditions.
-func classificationToRiskLevel(classification string) string {
+// categoryToRiskLevel converts proxy tool classification to a risk level for conditions.
+func categoryToRiskLevel(classification string) string {
 	switch classification {
 	case "DESTRUCTIVE":
 		return "CRITICAL"

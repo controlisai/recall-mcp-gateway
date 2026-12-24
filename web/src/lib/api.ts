@@ -75,6 +75,17 @@ export interface AgentConfig {
   complianceBand?: string
   complianceScore?: number
   complianceTrend?: string // improving, stable, declining
+  monitoring?: {
+    toolDistribution?: boolean
+    outcome?: boolean
+    volume?: boolean
+    sequence?: boolean
+    riskProfile?: boolean
+    loopDetection?: { enabled?: boolean; mode?: string; windowMs?: number }
+    repetitionGuard?: { enabled?: boolean; mode?: string; maxRepeats?: number; windowMs?: number }
+    agenticDepth?: { enabled?: boolean; mode?: string; maxPerMinute?: number }
+    fanoutRate?: { enabled?: boolean; mode?: string; softLimit?: number; hardLimit?: number }
+  }
 }
 
 export interface ServerConfig {
@@ -678,7 +689,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string }; monitoring?: AgentConfig['monitoring'] }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },
@@ -734,9 +745,9 @@ export function fetchAgentCompliance(agentId: string) {
 export interface ToolProfileDimensions {
   name: string
   server: string
-  classification: string
+  category: string
   riskLevel: string
-  riskClassification: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
+  riskTier: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
   blastRadius: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   reversible: boolean
   dataSensitivity: 'MINIMAL' | 'PII' | 'PHI'
@@ -764,7 +775,7 @@ export interface CoverageDetail {
   name: string
   server: string
   riskLevel: string
-  riskClassification?: string
+  riskTier?: string
   dataSensitivity?: string
   governed: boolean
   route?: string
@@ -791,7 +802,7 @@ export function fetchAgentCoverage(agentId: string) {
 }
 
 export interface DriftDimension {
-  name: 'tool_distribution' | 'outcome' | 'volume'
+  name: 'tool_distribution' | 'outcome' | 'volume' | 'sequence' | 'risk_profile'
   score: number
   band: 'NOMINAL' | 'ELEVATED' | 'HIGH' | 'CRITICAL'
   current: number
@@ -829,4 +840,282 @@ export interface AgentDrift {
 
 export function fetchAgentDrift(agentId: string) {
   return apiFetch<AgentDrift>(`/admin/v1/agents/${encodeURIComponent(agentId)}/drift`)
+}
+
+// --- Phase 1: Advanced Observability Types ---
+
+export interface ErrorPattern {
+  failingTool: string
+  errorRate: number
+  correlatedWith: string
+  correlation: number
+  suggestion: string
+}
+
+export interface AgentErrorCorrelations {
+  agent_id: string
+  patterns: ErrorPattern[]
+}
+
+export function fetchAgentErrorCorrelations(agentId: string) {
+  return apiFetch<AgentErrorCorrelations>(`/admin/v1/agents/${encodeURIComponent(agentId)}/error-correlations`)
+}
+
+export interface DataFlow {
+  dataType: string
+  entryTool: string
+  exitTools: string[]
+  occurrences: number
+  risk: string
+}
+
+export interface AgentDataFlows {
+  agent_id: string
+  flows: DataFlow[]
+}
+
+export function fetchAgentDataFlows(agentId: string) {
+  return apiFetch<AgentDataFlows>(`/admin/v1/agents/${encodeURIComponent(agentId)}/data-flows`)
+}
+
+export interface WorkflowPattern {
+  steps: string[]
+  count: number
+  frequency: number
+  avgMs: number
+}
+
+export interface AgentWorkflows {
+  agent_id: string
+  observed: WorkflowPattern[]
+  expected: string[][]
+}
+
+export function fetchAgentWorkflows(agentId: string) {
+  return apiFetch<AgentWorkflows>(`/admin/v1/agents/${encodeURIComponent(agentId)}/workflows`)
+}
+
+export interface Alert {
+  id: string
+  type: string // rate_spike, new_tool, new_arg_pattern, off_hours, error_spike, signal_spike
+  severity: string // info, warning, critical
+  agentId: string
+  tool: string
+  message: string
+  current?: number
+  baseline?: number
+  deviation?: number
+  timestamp: string
+}
+
+export interface AlertsResponse {
+  alerts: Alert[]
+}
+
+export function fetchRecentAlerts(agentId?: string) {
+  const params = agentId ? `?agent=${encodeURIComponent(agentId)}` : ''
+  return apiFetch<AlertsResponse>(`/admin/v1/alerts/recent${params}`)
+}
+
+export interface DecisionQuality {
+  agent_id: string
+  stage: string // "building" | "active"
+  total_decisions: number
+  accuracy: number
+  false_positive_rate: number
+  false_negative_rate: number
+  friction_score: number
+  true_positive: number
+  true_negative: number
+  false_positive: number
+  false_negative: number
+  total_blocks: number
+  retried_blocks: number
+}
+
+export function fetchDecisionQuality(agentId: string) {
+  return apiFetch<DecisionQuality>(`/admin/v1/agents/${encodeURIComponent(agentId)}/decision-quality`)
+}
+
+export interface CategoryStats {
+  total: number
+  success: number
+  successRate: number
+  grade: string // "strong" | "moderate" | "weak" | "building" | "untested"
+}
+
+export interface CapabilityProfile {
+  agent_id: string
+  stage: string // "building" | "active"
+  total_calls: number
+  proficiency: number
+  by_category: Record<string, CategoryStats>
+  by_risk_level: Record<string, CategoryStats>
+}
+
+export function fetchCapabilityProfile(agentId: string) {
+  return apiFetch<CapabilityProfile>(`/admin/v1/agents/${encodeURIComponent(agentId)}/capability`)
+}
+
+// --- C5: Argument Diff ---
+
+export interface ArgumentChange {
+  before: unknown
+  after: unknown
+}
+
+export interface CallDiff {
+  tool: string
+  agent: string
+  diff: {
+    added?: Record<string, unknown>
+    removed?: Record<string, unknown>
+    changed?: Record<string, ArgumentChange>
+  } | null
+  note?: string
+}
+
+export function fetchCallDiff(agentId: string, tool: string) {
+  return apiFetch<CallDiff>(`/admin/v1/calls/_/diff?agentId=${encodeURIComponent(agentId)}&tool=${encodeURIComponent(tool)}`)
+}
+
+// --- Phase 2: Safety Rails ---
+
+export interface RailStatusItem {
+  name: string
+  enabled: boolean
+  mode: 'observe' | 'block'
+  current: number
+  limit: number
+  breaches: number
+  lastBreach: string | null
+  status: 'ok' | 'idle' | 'warning' | 'triggered'
+}
+
+export interface SafetyRailsResponse {
+  agent_id: string
+  rails: RailStatusItem[]
+}
+
+export function fetchSafetyRails(agentId: string) {
+  return apiFetch<SafetyRailsResponse>(`/admin/v1/agents/${encodeURIComponent(agentId)}/safety-rails`)
+}
+
+// --- C4: All Data Flows (system-wide for Insights) ---
+
+export function fetchAllDataFlows() {
+  return apiFetch<{ flows: DataFlow[] }>('/admin/v1/data-flows')
+}
+
+// --- Phase 3: Governance Evals ---
+
+// E3: Tool Reliability
+export interface ToolReliabilityRow {
+  tool: string
+  totalCalls: number
+  globalFailRate: number
+  verdict: string // "healthy" | "tool_issue" | "agent_issue"
+  outlierAgent?: string
+  outlierRate?: number
+}
+export interface ToolReliabilityResult {
+  server: string
+  tools: ToolReliabilityRow[]
+  allHealthy: boolean
+  stage: string
+}
+export function fetchToolReliability(serverName: string) {
+  return apiFetch<ToolReliabilityResult>(`/admin/v1/tool-reliability/${encodeURIComponent(serverName)}`)
+}
+
+// E4: Policy Effectiveness
+export interface RuleStat {
+  index: number
+  tool: string
+  action: string
+  hitCount: number
+  lastMatchedAt: string | null
+  frictionScore: number
+  approvalRate: number
+  status: string // "ACTIVE" | "DEAD" | "HIGH_FRICTION"
+}
+export interface RuleStatsSummary {
+  totalRules: number
+  activeRules: number
+  deadRules: number
+  highFriction: number
+  governanceROI: number
+}
+export interface RuleStatsResult {
+  rules: RuleStat[]
+  summary: RuleStatsSummary
+}
+export function fetchRuleStats(from?: string) {
+  const params = from ? `?from=${from}` : ''
+  return apiFetch<RuleStatsResult>(`/admin/v1/stats/rules${params}`)
+}
+
+// E5: Comparative Agent Eval
+export interface AgentRanking {
+  agentId: string
+  archetype: string
+  governanceScore: number
+  capabilityScore: number
+  driftScore: number
+  overallScore: number
+  rank: number
+  stage: string
+}
+export interface AgentRankingsResult {
+  rankings: AgentRanking[]
+  count: number
+}
+export function fetchAgentRankings() {
+  return apiFetch<AgentRankingsResult>('/admin/v1/agents/rankings')
+}
+
+// --- Phase 4: Cross-Entity Features ---
+
+// C6: Schema Change Detection
+export interface SchemaChange {
+  serverName: string
+  toolName: string
+  changeType: 'ADDED' | 'REMOVED' | 'CHANGED'
+  details?: string
+  timestamp: string
+  impact: number // 0=cosmetic, 1=minor, 2=breaking
+}
+
+// D1: Cross-Agent Correlation
+export interface CorrelationEvent {
+  serverName: string
+  triggerAgent: string
+  affectedAgent: string
+  triggerSpike: number
+  affectedError: number
+  timestamp: string
+  confidence: number
+}
+
+export function fetchSchemaChanges(serverName: string) {
+  return apiFetch<{ changes: SchemaChange[] }>(`/admin/v1/servers/schema-changes/${encodeURIComponent(serverName)}`)
+}
+
+// Insights: Decision Quality Summary
+export interface DecisionQualitySummary {
+  total_decisions: number
+  accuracy: number
+  false_positive_rate: number
+  false_negative_rate: number
+  friction_score: number
+  stage: string
+  per_agent: Array<{ agent_id: string; accuracy: number; total: number }>
+}
+
+export function fetchServerCorrelations(serverName: string) {
+  return apiFetch<{ events: CorrelationEvent[] }>(`/admin/v1/servers/correlations/${encodeURIComponent(serverName)}`)
+}
+
+export function fetchDecisionQualitySummary() {
+  return apiFetch<DecisionQualitySummary>('/admin/v1/evals/decision-quality-summary')
 }

@@ -80,7 +80,7 @@ func (dft *DataFlowTracker) recordFlow(dataType, entryTool, exitTool string, pro
 	// Check if exit tool is external comm
 	if profiler != nil {
 		profile := profiler.GetProfile(exitTool)
-		if profile != nil && profile.Classification == "EXTERNAL_COMM" {
+		if profile != nil && profile.Category == "EXTERNAL_COMM" {
 			flow.Risk = "high"
 		}
 	}

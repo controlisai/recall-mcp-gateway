@@ -58,7 +58,7 @@ function dotColor(entry: Entry): string {
   }
 }
 
-// Shorten classification labels to match vanilla dashboard (READ not READ_ONLY)
+// Shorten category labels for compact display (READ not READ_ONLY)
 const classLabels: Record<string, string> = {
   read_only: 'READ', READ_ONLY: 'READ',
   destructive: 'DESTR', DESTRUCTIVE: 'DESTR',
@@ -69,9 +69,9 @@ const classLabels: Record<string, string> = {
   low: 'LOW', LOW: 'LOW',
 }
 
-function classificationBadge(classification: string | undefined) {
-  if (!classification || classification === 'unknown') return null
-  const lc = classification.toLowerCase()
+function categoryBadge(category: string | undefined) {
+  if (!category || category === 'unknown') return null
+  const lc = category.toLowerCase()
   const colors: Record<string, { bg: string; color: string }> = {
     critical: { bg: 'rgba(239,68,68,0.15)', color: 'var(--red)' },
     high: { bg: 'rgba(245,158,11,0.15)', color: 'var(--amber)' },
@@ -82,7 +82,7 @@ function classificationBadge(classification: string | undefined) {
     destructive: { bg: 'rgba(239,68,68,0.15)', color: 'var(--red)' },
   }
   const c = colors[lc] || colors.low
-  const label = classLabels[classification] || classification.toUpperCase()
+  const label = classLabels[category] || category.toUpperCase()
   return (
     <span style={{
       fontSize: '10px', fontWeight: 600, padding: '1px 5px', borderRadius: '3px',
@@ -127,6 +127,32 @@ function decisionBadge(entry: Entry) {
           {entry.consentPhase === 'requested' ? '⟶ consent sent' : entry.consentPhase === 'granted' ? '✓ consented' : '✕ declined'}
         </span>
       )}
+    </>
+  )
+}
+
+const safetyRailIcons: Record<string, string> = {
+  loop_detection: '🔁',
+  repetition_guard: '⟳',
+  agentic_depth: '⚡',
+  fanout_rate: '📈',
+}
+
+function safetyBadges(signals: Entry['signals']) {
+  if (!signals) return null
+  const safety = signals.filter(s => s.category === 'safety')
+  if (safety.length === 0) return null
+  return (
+    <>
+      {safety.map((s, i) => (
+        <span key={i} style={{
+          fontSize: '10px', fontWeight: 600, padding: '1px 5px', borderRadius: '3px',
+          background: 'color-mix(in srgb, var(--amber) 15%, transparent)',
+          color: 'var(--amber)', marginLeft: '4px',
+        }} title={s.message}>
+          {safetyRailIcons[s.name] || '⚠'} {s.name.replace(/_/g, ' ')}
+        </span>
+      ))}
     </>
   )
 }
@@ -201,7 +227,7 @@ function formatTime(ts: string): string {
 
 interface FeedRowProps {
   entry: Entry
-  classification?: string
+  category?: string
   isFlowChild?: boolean
   showSensitive?: boolean
   onAgentClick?: (agentId: string) => void
@@ -215,7 +241,7 @@ function navigateToRule(tool: string, server: string, action: string, agent?: st
   window.location.hash = 'rules'
 }
 
-export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChild, showSensitive, onAgentClick }: FeedRowProps) {
+export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, showSensitive, onAgentClick }: FeedRowProps) {
   const [expanded, setExpanded] = useState(false)
 
   const isSystem = entry.agentId === 'system' || entry.tool === '(server-lifecycle)'
@@ -274,10 +300,11 @@ export const FeedRow = memo(function FeedRow({ entry, classification, isFlowChil
             {entry.tool}
           </span>
           {isModel && <Badge variant="secondary" className="ml-1.5 text-[10px] px-1.5 py-0 h-4 font-mono">LLM</Badge>}
-          {!isModel && classificationBadge(classification)}
+          {!isModel && categoryBadge(category)}
           {eraBadge(entry.protocolEra)}
           {identityBadge(entry.identitySource)}
           {decisionBadge(entry)}
+          {safetyBadges(entry.signals)}
         </div>
 
         {/* Agent / server line */}

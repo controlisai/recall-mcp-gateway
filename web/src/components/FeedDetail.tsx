@@ -1,5 +1,7 @@
+import { useState, useEffect } from 'react'
 import type { Entry } from '@/lib/types'
 import { Button } from '@/components/ui/button'
+import { fetchCallDiff, type CallDiff } from '@/lib/api'
 
 // Client-side PII redaction matching vanilla dashboard behavior
 function redactPII(text: string): string {
@@ -36,6 +38,55 @@ function formatArgs(args: Record<string, unknown>, redact?: boolean): React.Reac
 function navigateToRule(tool: string, server: string, action: string, agent: string) {
   sessionStorage.setItem('prefillRule', JSON.stringify({ tool, server, action, agent }))
   window.location.hash = 'rules'
+}
+
+function ArgDiffSection({ agentId, tool }: { agentId: string; tool: string }) {
+  const [diff, setDiff] = useState<CallDiff | null>(null)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    if (!agentId || !tool) return
+    let stale = false
+    fetchCallDiff(agentId, tool)
+      .then(d => { if (!stale) { setDiff(d); setLoaded(true) } })
+      .catch(() => { if (!stale) setLoaded(true) })
+    return () => { stale = true }
+  }, [agentId, tool])
+
+  if (!loaded || !diff?.diff) return null
+
+  const { added, removed, changed } = diff.diff
+  const hasChanges = (added && Object.keys(added).length > 0) ||
+    (removed && Object.keys(removed).length > 0) ||
+    (changed && Object.keys(changed).length > 0)
+
+  if (!hasChanges) return null
+
+  return (
+    <Section label="Argument Diff (from previous call)">
+      <div className="p-2 rounded bg-muted/30 border border-border text-xs font-mono">
+        {changed && Object.entries(changed).map(([k, v]) => (
+          <div key={k} className="mb-0.5">
+            <span style={{ color: 'var(--accent)' }}>{k}</span>
+            <span className="text-muted-foreground">: </span>
+            <span style={{ color: 'var(--red)', textDecoration: 'line-through' }}>{String(v.before)}</span>
+            <span className="text-muted-foreground"> → </span>
+            <span style={{ color: 'var(--green)' }}>{String(v.after)}</span>
+          </div>
+        ))}
+        {added && Object.entries(added).map(([k, v]) => (
+          <div key={k} className="mb-0.5">
+            <span style={{ color: 'var(--green)' }}>+ {k}: {String(v)}</span>
+          </div>
+        ))}
+        {removed && Object.entries(removed).map(([k, v]) => (
+          <div key={k} className="mb-0.5">
+            <span style={{ color: 'var(--red)' }}>- {k}: {String(v)}</span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
 }
 
 export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensitive?: boolean }) {
@@ -89,6 +140,11 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
           </Section>
         ) : null
       })()}
+
+      {/* Argument diff from previous call (C5) */}
+      {!isModel && entry.tool && entry.agentId && (
+        <ArgDiffSection agentId={entry.agentId} tool={entry.tool} />
+      )}
 
       {/* Result preview */}
       {entry.result_preview && (

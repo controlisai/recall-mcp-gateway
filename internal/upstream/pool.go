@@ -53,6 +53,7 @@ type ServerStatus struct {
 	HeaderAnnotations  int               `json:"header_annotations,omitempty"`   // count of x-mcp-header annotated tools
 	McpHeaderMode      string            `json:"mcp_header_mode,omitempty"`      // effective header mode
 	AuthType           string            `json:"auth_type,omitempty"`            // none, bearer, basic, headers, oauth_client_credentials, mtls
+	Transport          string            `json:"transport,omitempty"`            // http, sse, stdio
 }
 
 // Pool manages connections to multiple upstream MCP servers.
@@ -94,6 +95,10 @@ type Pool struct {
 	// Hash of last registry state to skip redundant onRegistryRebuilt callbacks
 	lastRegistryHash uint64
 
+	// Schema change detection (C6)
+	previousSchemas map[string][]mcp.Tool     // serverName → tools from last rebuild
+	schemaChanges   map[string][]SchemaChange // serverName → ring buffer (max 50)
+
 	// Global MCP header mode default (per-server overrides in ServerConfig)
 	globalHeaderMode string
 }
@@ -112,8 +117,10 @@ func NewPool(servers []config.ServerConfig, oauth *OAuthConnector) *Pool {
 		reconnectSema: make(chan struct{}, maxConcurrentReconnects),
 		healthStop:    make(chan struct{}),
 		idleStop:      make(chan struct{}),
-		alertedDown:   make(map[string]bool),
-		events:        make(map[string][]ConnectionEvent),
+		alertedDown:     make(map[string]bool),
+		events:          make(map[string][]ConnectionEvent),
+		previousSchemas: make(map[string][]mcp.Tool),
+		schemaChanges:   make(map[string][]SchemaChange),
 	}
 }
 
@@ -133,9 +140,18 @@ func (p *Pool) Connect(ctx context.Context) error {
 		go func(cfg config.ServerConfig) {
 			defer wg.Done()
 
+			transport := cfg.Transport
+			if transport == "" {
+				if cfg.Command != "" {
+					transport = "stdio"
+				} else {
+					transport = "http"
+				}
+			}
 			status := &ServerStatus{
-				Name:   cfg.Name,
-				Status: "reconnecting",
+				Name:      cfg.Name,
+				Status:    "reconnecting",
+				Transport: transport,
 			}
 
 			client, err := NewClient(ctx, cfg, p.oauth)
@@ -640,7 +656,11 @@ func (p *Pool) AddServer(ctx context.Context, cfg config.ServerConfig) error {
 		return fmt.Errorf("server %s already exists", cfg.Name)
 	}
 	p.configs = append(p.configs, cfg)
-	p.statuses[cfg.Name] = &ServerStatus{Name: cfg.Name, Status: "reconnecting"}
+	addTransport := cfg.Transport
+	if addTransport == "" {
+		if cfg.Command != "" { addTransport = "stdio" } else { addTransport = "http" }
+	}
+	p.statuses[cfg.Name] = &ServerStatus{Name: cfg.Name, Status: "reconnecting", Transport: addTransport}
 	p.circuits[cfg.Name] = NewCircuitBreaker(cfg.Name)
 	p.mu.Unlock()
 
@@ -888,6 +908,16 @@ func (p *Pool) Configs() []config.ServerConfig {
 	defer p.mu.RUnlock()
 	result := make([]config.ServerConfig, len(p.configs))
 	copy(result, p.configs)
+	return result
+}
+
+// SchemaChanges returns recent schema changes for a server.
+func (p *Pool) SchemaChanges(serverName string) []SchemaChange {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	changes := p.schemaChanges[serverName]
+	result := make([]SchemaChange, len(changes))
+	copy(result, changes)
 	return result
 }
 
@@ -1512,6 +1542,24 @@ func (p *Pool) rebuildRegistry() {
 		return
 	}
 	p.lastRegistryHash = hash
+
+	// C6: Detect schema changes by diffing previous vs current tool lists
+	p.mu.Lock()
+	for name, currentTools := range serverTools {
+		if prev, hasPrev := p.previousSchemas[name]; hasPrev {
+			if diffs := DiffTools(name, prev, currentTools); len(diffs) > 0 {
+				changes := p.schemaChanges[name]
+				changes = append(changes, diffs...)
+				if len(changes) > 50 {
+					changes = changes[len(changes)-50:]
+				}
+				p.schemaChanges[name] = changes
+				slog.Info("schema changes detected", "component", "pool", "server", name, "changes", len(diffs))
+			}
+		}
+		p.previousSchemas[name] = currentTools
+	}
+	p.mu.Unlock()
 
 	slog.Info("registry rebuilt", "component", "pool", "tools", toolCount, "collisions", collisions)
 

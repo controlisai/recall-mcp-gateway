@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Badge } from '@/components/ui/badge'
 import {
   fetchRulesConfig,
   fetchAgentConfigs,
@@ -17,10 +18,13 @@ import {
   fetchProviders,
   createRule,
   deleteRule,
+  fetchRuleStats,
   type RuleEntry,
   type AgentConfig,
   type ModelEntry,
   type ProviderConfig,
+  type RuleStatsResult,
+  type RuleStat,
 } from '@/lib/api'
 
 
@@ -82,15 +86,23 @@ export function RulesEditor() {
   const [form, setForm] = useState<RuleFormState>(emptyRuleForm)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [ruleStats, setRuleStats] = useState<RuleStatsResult | null>(null)
   const { confirm: showConfirm, modal: confirmModal } = useConfirmModal()
 
   const isModelTab = ruleTab === 'model'
+
+  // Build a lookup map for per-rule stats
+  const ruleStatsMap = useMemo(() => {
+    if (!ruleStats) return new Map<number, RuleStat>()
+    return new Map(ruleStats.rules.map(r => [r.index, r]))
+  }, [ruleStats])
 
   const loadData = useCallback(async () => {
     try {
       const [rulesData, agentsData] = await Promise.all([fetchRulesConfig(ruleTab), fetchAgentConfigs()])
       setRules(rulesData.rules || [])
       setAgents(agentsData.agents || [])
+      fetchRuleStats('7d').then(setRuleStats).catch(() => {})
     } catch (e) {
       console.error('Failed to load rules data:', e)
     }
@@ -544,19 +556,41 @@ export function RulesEditor() {
         </SheetContent>
       </Sheet>
 
+      {/* Policy Effectiveness stats bar */}
+      {ruleStats && ruleStats.summary.totalRules > 0 && (
+        <div className="flex items-center gap-6 px-5 py-2.5 bg-card border-t border-border text-xs">
+          <span className="text-muted-foreground">
+            Active: <span className="font-mono text-foreground">{ruleStats.summary.activeRules}</span>/{ruleStats.summary.totalRules}
+          </span>
+          {ruleStats.summary.deadRules > 0 && (
+            <span className="text-muted-foreground">
+              Dead: <span className="font-mono" style={{ color: 'var(--red)' }}>{ruleStats.summary.deadRules}</span>
+            </span>
+          )}
+          {ruleStats.summary.highFriction > 0 && (
+            <span className="text-muted-foreground">
+              High-friction: <span className="font-mono" style={{ color: 'var(--amber)' }}>{ruleStats.summary.highFriction}</span>
+            </span>
+          )}
+          <span className="text-muted-foreground">
+            ROI: <span className="font-mono text-foreground">{(ruleStats.summary.governanceROI * 100).toFixed(0)}%</span>
+          </span>
+        </div>
+      )}
+
       {/* Rules table */}
       {displayRules.length > 0 ? (
         <div className="flex-1 overflow-auto bg-card">
           {/* Table header */}
           <TableHeader
-            columns={[isModelTab ? 'Model' : 'Tool', 'Action', isModelTab ? 'Provider' : 'Server', 'Agent', 'Reason', '']}
-            template="22% 16% 16% 16% 1fr 60px"
+            columns={[isModelTab ? 'Model' : 'Tool', 'Action', isModelTab ? 'Provider' : 'Server', 'Agent', 'Hits', 'Status', '']}
+            template="20% 14% 14% 14% 60px 80px 1fr 50px"
             borderTop={false}
           />
 
           {/* Table rows */}
           {displayRules.map((rule, i) => (
-            <RuleRow key={i} rule={rule} index={rule.originalIndex} onDelete={handleDelete} onEdit={handleEdit} toolNames={discoveredTools} serverNames={serverNames} />
+            <RuleRow key={i} rule={rule} index={rule.originalIndex} onDelete={handleDelete} onEdit={handleEdit} toolNames={discoveredTools} serverNames={serverNames} stats={ruleStatsMap.get(rule.originalIndex)} />
           ))}
         </div>
       ) : (
@@ -571,13 +605,14 @@ export function RulesEditor() {
   )
 }
 
-function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
+function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames, stats }: {
   rule: RuleEntry & { originalIndex: number }
   index: number
   onDelete: (index: number) => void
   onEdit: (rule: RuleEntry & { originalIndex: number }) => void
   toolNames: string[]
   serverNames: Set<string>
+  stats?: RuleStat
 }) {
   const [hovered, setHovered] = useState(false)
   const color = actionColor(rule.action)
@@ -588,7 +623,7 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
       className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5"
       style={{
         display: 'grid',
-        gridTemplateColumns: '22% 16% 16% 16% 1fr 60px',
+        gridTemplateColumns: '20% 14% 14% 14% 60px 80px 1fr 50px',
         alignItems: 'center',
         fontSize: '13px',
       }}
@@ -634,6 +669,26 @@ function RuleRow({ rule, index, onDelete, onEdit, toolNames, serverNames }: {
       <span className="text-xs font-mono truncate"
         style={{ color: rule.agents?.length ? 'var(--text)' : 'var(--muted)' }}>
         {agentDisplay}
+      </span>
+
+      {/* Hits (7d) */}
+      <span className="text-xs font-mono text-muted-foreground">
+        {stats ? stats.hitCount : '—'}
+      </span>
+
+      {/* Status */}
+      <span>
+        {stats ? (
+          <Badge className="text-[10px] px-1.5 py-0" style={{
+            background: stats.status === 'DEAD' ? 'color-mix(in srgb, var(--red) 12%, transparent)'
+              : stats.status === 'HIGH_FRICTION' ? 'color-mix(in srgb, var(--amber) 12%, transparent)'
+              : 'color-mix(in srgb, var(--green) 12%, transparent)',
+            color: stats.status === 'DEAD' ? 'var(--red)' : stats.status === 'HIGH_FRICTION' ? 'var(--amber)' : 'var(--green)',
+            border: 'none',
+          }}>{stats.status.replace('_', ' ')}</Badge>
+        ) : (
+          <span className="text-xs text-muted-foreground">—</span>
+        )}
       </span>
 
       {/* Reason */}

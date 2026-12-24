@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
 )
@@ -22,6 +23,12 @@ type ServerManagementHandlers struct {
 	store          ServerStore            // DB-backed server persistence
 	onChanged      func()                 // callback after servers change (refresh tools)
 	configNotifier serverConfigNotifier   // PG LISTEN/NOTIFY for multi-pod (nil = standalone)
+	correlations   *baseline.CorrelationTracker // D1: cross-agent correlation (optional)
+}
+
+// SetCorrelationTracker wires the cross-agent correlation tracker.
+func (h *ServerManagementHandlers) SetCorrelationTracker(ct *baseline.CorrelationTracker) {
+	h.correlations = ct
 }
 
 // ServerStore is the interface for persisting server configs to gateway.db.
@@ -46,6 +53,45 @@ func (h *ServerManagementHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/servers/remove/", h.handleRemove)
 	mux.HandleFunc("/admin/v1/servers/config/", h.handleConfig)
 	mux.HandleFunc("/admin/v1/servers/update/", h.handleUpdate)
+	mux.HandleFunc("/admin/v1/servers/schema-changes/", h.handleSchemaChanges)
+	mux.HandleFunc("/admin/v1/servers/correlations/", h.handleCorrelations)
+}
+
+func (h *ServerManagementHandlers) handleSchemaChanges(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	serverName := strings.TrimPrefix(r.URL.Path, "/admin/v1/servers/schema-changes/")
+	if serverName == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "server name required"})
+		return
+	}
+	changes := h.pool.SchemaChanges(serverName)
+	if changes == nil {
+		changes = []upstream.SchemaChange{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"changes": changes})
+}
+
+func (h *ServerManagementHandlers) handleCorrelations(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	serverName := strings.TrimPrefix(r.URL.Path, "/admin/v1/servers/correlations/")
+	if serverName == "" || h.correlations == nil {
+		json.NewEncoder(w).Encode(map[string]any{"events": []any{}})
+		return
+	}
+	events := h.correlations.Events(serverName)
+	if events == nil {
+		events = []baseline.CorrelationEvent{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"events": events})
 }
 
 func (h *ServerManagementHandlers) handleAdd(w http.ResponseWriter, r *http.Request) {

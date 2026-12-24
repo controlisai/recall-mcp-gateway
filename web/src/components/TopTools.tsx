@@ -19,9 +19,9 @@ export function TopTools({ onToolClick }: TopToolsProps) {
   const topTools = useStatsStore(s => s.topTools)
   const tools = useGatewayStore(s => s.tools)
 
-  const classMap = new Map<string, string>()
+  const catMap = new Map<string, string>()
   for (const t of tools) {
-    classMap.set(t.name, t.classification)
+    catMap.set(t.name, t.category)
   }
 
   const toolStats = topTools.slice(0, 5)
@@ -29,12 +29,7 @@ export function TopTools({ onToolClick }: TopToolsProps) {
 
   if (toolStats.length === 0) {
     return (
-      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" className="text-muted-foreground opacity-30 mx-auto mb-2">
-          <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
-        </svg>
-        <div className="text-xs text-muted-foreground">No tools called yet — your leaderboard awaits</div>
-      </div>
+      <div className="text-xs text-muted-foreground py-2">No tools called in the last 24 hours.</div>
     )
   }
 
@@ -42,7 +37,7 @@ export function TopTools({ onToolClick }: TopToolsProps) {
     <div className="flex flex-col gap-1.5">
       {toolStats.map(tool => {
         const barWidth = (tool.count / maxCount) * 100
-        const classification = classMap.get(tool.name) || 'unknown'
+        const category = catMap.get(tool.name) || 'unknown'
         const classColors: Record<string, { bg: string; color: string }> = {
           critical: { bg: 'rgba(239,68,68,0.15)', color: 'var(--red)' },
           high: { bg: 'rgba(245,158,11,0.15)', color: 'var(--amber)' },
@@ -52,9 +47,9 @@ export function TopTools({ onToolClick }: TopToolsProps) {
           read_write: { bg: 'rgba(245,158,11,0.15)', color: 'var(--amber)' },
           destructive: { bg: 'rgba(239,68,68,0.15)', color: 'var(--red)' },
         }
-        const lc = classification.toLowerCase()
+        const lc = category.toLowerCase()
         const cls = classColors[lc] || classColors.low
-        const clsLabel = classLabels[classification] || classification.toUpperCase()
+        const clsLabel = classLabels[category] || category.toUpperCase()
 
         return (
           <div key={tool.name} onClick={() => onToolClick?.(tool.name)}
@@ -65,7 +60,7 @@ export function TopTools({ onToolClick }: TopToolsProps) {
                 <span className="text-xs text-foreground font-mono truncate">
                   {tool.name}
                 </span>
-                {classification !== 'unknown' && (
+                {category !== 'unknown' && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-sm font-mono tracking-wide"
                     style={{ background: cls.bg, color: cls.color }}>
                     {clsLabel}

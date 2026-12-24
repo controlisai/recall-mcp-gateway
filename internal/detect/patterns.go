@@ -32,8 +32,8 @@ var BuiltInContentPatterns = []ContentPattern{
 	{Name: "system_file", Pattern: regexp.MustCompile(`/etc/(passwd|shadow|hosts)|\.ssh/`), Category: "sensitive_path", Severity: "critical"},
 }
 
-// ClassificationKeywords maps tool name/description keywords to classifications.
-var ClassificationKeywords = map[string][]string{
+// CategoryKeywords maps tool name/description keywords to operation categories.
+var CategoryKeywords = map[string][]string{
 	"DESTRUCTIVE":    {"delete", "remove", "drop", "truncate", "destroy", "purge", "wipe"},
 	"WRITE":          {"create", "update", "write", "insert", "set", "modify", "put", "patch", "add"},
 	"READ_ONLY":      {"list", "get", "read", "fetch", "search", "find", "count", "describe", "show", "select"},
@@ -42,9 +42,9 @@ var ClassificationKeywords = map[string][]string{
 	"DATA_TRANSFER":  {"upload", "transfer", "export", "download", "import", "sync"},
 }
 
-// ClassificationPriority determines which classification wins when multiple match.
+// CategoryPriority determines which category wins when multiple match.
 // Higher index = higher priority.
-var ClassificationPriority = []string{
+var CategoryPriority = []string{
 	"READ_ONLY",
 	"WRITE",
 	"DATA_TRANSFER",
@@ -53,8 +53,8 @@ var ClassificationPriority = []string{
 	"DESTRUCTIVE",
 }
 
-// RiskByClassification maps classification to base risk level.
-var RiskByClassification = map[string]string{
+// RiskByCategory maps operation category to base risk level.
+var RiskByCategory = map[string]string{
 	"READ_ONLY":      "LOW",
 	"WRITE":          "MEDIUM",
 	"DATA_TRANSFER":  "HIGH",

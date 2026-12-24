@@ -84,9 +84,9 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
     }
   }, [searchOverride])
 
-  const toolClassifications = useMemo(() => {
+  const toolCategories = useMemo(() => {
     const m = new Map<string, string>()
-    for (const t of tools) m.set(t.name, t.classification)
+    for (const t of tools) m.set(t.name, t.category)
     return m
   }, [tools])
 
@@ -109,7 +109,7 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
         ) : (
           <VirtualFeedList
             flowGroups={flowGroups}
-            toolClassifications={toolClassifications}
+            toolCategories={toolCategories}
             showSensitive={filters.showSensitive}
             onAgentClick={onAgentClick}
           />
@@ -121,12 +121,12 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
 
 const VirtualFeedList = memo(function VirtualFeedList({
   flowGroups,
-  toolClassifications,
+  toolCategories,
   showSensitive,
   onAgentClick,
 }: {
   flowGroups: FlowGroup[]
-  toolClassifications: Map<string, string>
+  toolCategories: Map<string, string>
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
 }) {
@@ -160,14 +160,14 @@ const VirtualFeedList = memo(function VirtualFeedList({
               {group.entries.length === 1 ? (
                 <FeedRow
                   entry={group.entries[0]}
-                  classification={toolClassifications.get(group.entries[0].tool)}
+                  category={toolCategories.get(group.entries[0].tool)}
                   showSensitive={showSensitive}
                   onAgentClick={onAgentClick}
                 />
               ) : (
                 <FlowGroupRow
                   group={group}
-                  toolClassifications={toolClassifications}
+                  toolCategories={toolCategories}
                   showSensitive={showSensitive}
                   onAgentClick={onAgentClick}
                 />
@@ -182,12 +182,12 @@ const VirtualFeedList = memo(function VirtualFeedList({
 
 function FlowGroupRow({
   group,
-  toolClassifications,
+  toolCategories,
   showSensitive,
   onAgentClick,
 }: {
   group: FlowGroup
-  toolClassifications: Map<string, string>
+  toolCategories: Map<string, string>
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
 }) {
@@ -260,7 +260,7 @@ function FlowGroupRow({
         <FeedRow
           key={entry.requestId}
           entry={entry}
-          classification={toolClassifications.get(entry.tool)}
+          category={toolCategories.get(entry.tool)}
           showSensitive={showSensitive}
           isFlowChild
           onAgentClick={onAgentClick}

@@ -27,12 +27,7 @@ export function TopAgents({ onAgentClick }: TopAgentsProps) {
 
   if (agents.length === 0) {
     return (
-      <div className="text-center py-6 px-4 my-2 border border-dashed border-border rounded-md">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" className="text-muted-foreground opacity-30 mx-auto mb-2">
-          <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 00-3-3.87" /><path d="M16 3.13a4 4 0 010 7.75" />
-        </svg>
-        <div className="text-xs text-muted-foreground">Agents are warming up...</div>
-      </div>
+      <div className="text-xs text-muted-foreground py-2">No agent activity in the last 24 hours.</div>
     )
   }
 

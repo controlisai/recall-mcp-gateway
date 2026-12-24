@@ -10,7 +10,7 @@ import (
 // SequenceStep defines one step in a suspicious sequence pattern.
 type SequenceStep struct {
 	ToolPattern    string        // glob pattern for tool name (e.g., "list_*")
-	Classification string        // classification match (e.g., "DESTRUCTIVE")
+	Category string        // classification match (e.g., "DESTRUCTIVE")
 	Within         time.Duration // max time since previous step
 	CountGt        int           // require more than N occurrences of this step
 }
@@ -29,8 +29,8 @@ var BuiltInSequences = []SequencePatternDef{
 		Name: "data_exfiltration",
 		Desc: "Read sensitive data then transferred externally",
 		Steps: []SequenceStep{
-			{Classification: "READ_ONLY"},
-			{Classification: "EXTERNAL_COMM", Within: 60 * time.Second},
+			{Category: "READ_ONLY"},
+			{Category: "EXTERNAL_COMM", Within: 60 * time.Second},
 		},
 		Severity: "critical",
 	},
@@ -39,7 +39,7 @@ var BuiltInSequences = []SequencePatternDef{
 		Desc: "Enumerated records then deleted multiple",
 		Steps: []SequenceStep{
 			{ToolPattern: "list_*|get_*|search_*"},
-			{Classification: "DESTRUCTIVE", Within: 30 * time.Second, CountGt: 2},
+			{Category: "DESTRUCTIVE", Within: 30 * time.Second, CountGt: 2},
 		},
 		Severity: "critical",
 	},
@@ -149,14 +149,14 @@ func (d *SequenceDetector) matchStep(step SequenceStep, entry HistoryEntry, hist
 	}
 
 	// Check classification
-	if step.Classification != "" {
+	if step.Category != "" {
 		profile := d.profiler.GetProfile(entry.Tool)
 		if profile == nil {
 			return false
 		}
 		classMatch := false
-		for _, class := range strings.Split(step.Classification, "|") {
-			if profile.Classification == class {
+		for _, class := range strings.Split(step.Category, "|") {
+			if profile.Category == class {
 				classMatch = true
 				break
 			}
@@ -186,14 +186,14 @@ func (d *SequenceDetector) entryMatchesStep(step SequenceStep, entry HistoryEntr
 	if step.ToolPattern != "" && !matchToolPattern(step.ToolPattern, entry.Tool) {
 		return false
 	}
-	if step.Classification != "" {
+	if step.Category != "" {
 		profile := d.profiler.GetProfile(entry.Tool)
 		if profile == nil {
 			return false
 		}
 		found := false
-		for _, class := range strings.Split(step.Classification, "|") {
-			if profile.Classification == class {
+		for _, class := range strings.Split(step.Category, "|") {
+			if profile.Category == class {
 				found = true
 				break
 			}

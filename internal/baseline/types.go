@@ -100,6 +100,33 @@ type AgentDrift struct {
 	BuildingCount  int              `json:"building_count"`
 }
 
+// TransitionMatrix tracks tool call ordering (Markov transitions) for sequence drift.
+type TransitionMatrix struct {
+	Counts      map[string]map[string]int `json:"counts"`       // from → to → count
+	TotalFrom   map[string]int            `json:"total_from"`   // from → total outgoing
+	SampleCount int                       `json:"sample_count"` // total transitions
+	LastTool    string                    `json:"last_tool"`    // most recent tool
+}
+
+// TransitionDistribution holds EWMA-smoothed baseline transition probabilities.
+type TransitionDistribution struct {
+	Probabilities map[string]map[string]float64 `json:"probabilities"` // from → to → P(to|from)
+	SampleCount   int                           `json:"sample_count"`
+}
+
+// RiskHistogram tracks call distribution across risk tiers for an agent.
+type RiskHistogram struct {
+	Counts    map[string]int `json:"counts"` // riskTier → count (LOW, SENSITIVE, DESTRUCTIVE)
+	Total     int            `json:"total"`
+	WindowEnd time.Time      `json:"window_end"`
+}
+
+// RiskDistribution holds EWMA-smoothed baseline risk tier distribution.
+type RiskDistribution struct {
+	Frequencies map[string]float64 `json:"frequencies"` // riskTier → proportion
+	SampleCount int                `json:"sample_count"`
+}
+
 // ToolHistogram tracks tool call distribution for an agent in a rolling window.
 type ToolHistogram struct {
 	Counts    map[string]int `json:"counts"`

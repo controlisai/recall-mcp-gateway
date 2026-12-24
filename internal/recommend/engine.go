@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/controlisai/recall-mcp-gateway/internal/audit"
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
@@ -29,11 +30,19 @@ type Engine struct {
 	tracker        *baseline.Tracker
 	ruleEngine     *rules.Engine
 	agentProvider  AgentProvider
+	auditor        audit.AuditStore // for eval-driven recommendations
 	recs           []Recommendation
 	dismissed      map[string]time.Time // type -> dismissed at
 	dismissTTL     time.Duration
 	llm         *LLMRecommender
 	generating  bool // true while Generate is running (blocks Apply/Dismiss)
+}
+
+// SetAuditor sets the audit store for eval-driven recommendations.
+func (e *Engine) SetAuditor(a audit.AuditStore) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.auditor = a
 }
 
 // NewEngine creates a recommendation engine.
@@ -92,9 +101,9 @@ func (e *Engine) ruleMatchesTool(r config.RuleConfig, toolName string) bool {
 		return false
 	}
 	// Check classification scope: if rule has classification, tool must match
-	if r.Classification != "" {
+	if r.Category != "" {
 		profile := e.profiler.GetProfile(toolName)
-		if profile == nil || !strings.EqualFold(profile.Classification, r.Classification) {
+		if profile == nil || !strings.EqualFold(profile.Category, r.Category) {
 			return false
 		}
 	}
@@ -247,10 +256,10 @@ func (e *Engine) Generate(signals []SignalSummary) []Recommendation {
 		var desc string
 		if coverage.totalAgents == 0 || coverage.protectedCount == 0 {
 			desc = fmt.Sprintf("%s is classified as %s. No rules currently protect it.",
-				profile.Name, profile.Classification)
+				profile.Name, profile.Category)
 		} else {
 			desc = fmt.Sprintf("%s is classified as %s. %d of %d agents protected, %d unprotected.",
-				profile.Name, profile.Classification,
+				profile.Name, profile.Category,
 				coverage.protectedCount, coverage.totalAgents, coverage.unprotectedCount)
 		}
 
@@ -258,13 +267,13 @@ func (e *Engine) Generate(signals []SignalSummary) []Recommendation {
 			ID:          generateRecID(),
 			Type:        "unprotected_critical_tool",
 			Severity:    strings.ToLower(profile.RiskLevel),
-			Title:       fmt.Sprintf("Protect %s tool (%s)", profile.Name, profile.Classification),
+			Title:       fmt.Sprintf("Protect %s tool (%s)", profile.Name, profile.Category),
 			Description: desc,
 			Evidence:    fmt.Sprintf("Risk reasons: %s", strings.Join(profile.RiskReasons, ", ")),
 			SuggestedRule: config.RuleConfig{
 				Tool:   profile.Name,
 				Action: action,
-				Reason: fmt.Sprintf("%s tool — %s risk", profile.Classification, profile.RiskLevel),
+				Reason: fmt.Sprintf("%s tool — %s risk", profile.Category, profile.RiskLevel),
 			},
 			ImpactScore: computeRiskScore(profile.RiskLevel),
 			Source:      "deterministic",
@@ -357,6 +366,138 @@ func (e *Engine) Generate(signals []SignalSummary) []Recommendation {
 			Status:      "active",
 			CreatedAt:   time.Now(),
 		})
+	}
+
+	// Phase 1b: Eval-driven recommendations (from E1-E4 eval data)
+	if e.auditor != nil {
+		from7d := time.Now().Add(-7 * 24 * time.Hour)
+		auditEntries := e.auditor.Search(audit.SearchFilter{From: from7d, Limit: 5000})
+
+		// E1: High friction rules — rules with >80% retry rate after blocking
+		ruleBlocks := make(map[int]int)       // ruleIndex → block count
+		ruleRetries := make(map[int]int)       // ruleIndex → retry count
+		ruleTools := make(map[int]string)      // ruleIndex → tool pattern
+		for _, entry := range auditEntries {
+			if entry.MatchedRuleIndex >= 0 && (entry.Decision == "block" || entry.Decision == "rate_limited") {
+				ruleBlocks[entry.MatchedRuleIndex]++
+				ruleTools[entry.MatchedRuleIndex] = entry.MatchedRule
+			}
+		}
+		// Build lookup for retry detection: (agent:tool) → sorted timestamps
+		callTimes := make(map[string][]time.Time) // "agent:tool" → timestamps
+		for _, entry := range auditEntries {
+			if entry.Tool == "" {
+				continue
+			}
+			key := entry.AgentID + ":" + entry.Tool
+			callTimes[key] = append(callTimes[key], entry.Timestamp)
+		}
+		for _, entry := range auditEntries {
+			if (entry.Decision != "block" && entry.Decision != "rate_limited") || entry.MatchedRuleIndex < 0 {
+				continue
+			}
+			key := entry.AgentID + ":" + entry.Tool
+			for _, t := range callTimes[key] {
+				if t.After(entry.Timestamp) && t.Sub(entry.Timestamp) < 60*time.Second {
+					ruleRetries[entry.MatchedRuleIndex]++
+					break
+				}
+			}
+		}
+		for idx, blocks := range ruleBlocks {
+			if blocks < 10 {
+				continue
+			}
+			friction := float64(ruleRetries[idx]) / float64(blocks)
+			if friction > 0.8 {
+				tool := ruleTools[idx]
+				if e.isDismissed("high_friction_rule:" + tool) {
+					continue
+				}
+				recs = append(recs, Recommendation{
+					ID:          generateRecID(),
+					Type:        "high_friction_rule",
+					Severity:    "warning",
+					Title:       fmt.Sprintf("High-friction rule on %s", tool),
+					Description: fmt.Sprintf("Rule #%d blocks %s but %.0f%% of blocks are retried — consider relaxing or converting to rate_limit.", idx, tool, friction*100),
+					ImpactScore: 60,
+					Source:      "deterministic",
+					Status:      "active",
+					ActionMode:  "monitor",
+					CreatedAt:   time.Now(),
+				})
+			}
+		}
+
+		// E3: Unreliable tools — >25% failure rate across all agents
+		toolCalls := make(map[string]int)
+		toolFails := make(map[string]int)
+		for _, entry := range auditEntries {
+			if entry.Tool == "" || entry.Tool == "tools/list" || entry.CallType == "model" {
+				continue
+			}
+			toolCalls[entry.Tool]++
+			if entry.OutcomeStatus == "FAILURE" || entry.OutcomeStatus == "ERROR" {
+				toolFails[entry.Tool]++
+			}
+		}
+		for tool, calls := range toolCalls {
+			if calls < 50 {
+				continue
+			}
+			failRate := float64(toolFails[tool]) / float64(calls)
+			if failRate > 0.25 {
+				if e.isDismissed("unreliable_tool:" + tool) {
+					continue
+				}
+				recs = append(recs, Recommendation{
+					ID:          generateRecID(),
+					Type:        "unreliable_tool",
+					Severity:    "warning",
+					Title:       fmt.Sprintf("Unreliable tool: %s (%.0f%% failure)", tool, failRate*100),
+					Description: fmt.Sprintf("%s fails %.0f%% of calls (%d/%d in 7d) — investigate upstream health or add circuit breaker.", tool, failRate*100, toolFails[tool], calls),
+					ImpactScore: 50,
+					Source:      "deterministic",
+					Status:      "active",
+					ActionMode:  "monitor",
+					CreatedAt:   time.Now(),
+				})
+			}
+		}
+
+		// E4: Dead rules — rules with 0 hits despite traffic
+		if len(auditEntries) > 100 {
+			currentRules := e.ruleEngine.Rules()
+			hitRules := make(map[int]bool)
+			for _, entry := range auditEntries {
+				if entry.MatchedRuleIndex >= 0 {
+					hitRules[entry.MatchedRuleIndex] = true
+				}
+			}
+			deadCount := 0
+			for i, r := range currentRules {
+				if r.Tool == "*" {
+					continue
+				}
+				if !hitRules[i] {
+					deadCount++
+				}
+			}
+			if deadCount > 0 && !e.isDismissed("dead_rules:cleanup") {
+				recs = append(recs, Recommendation{
+					ID:          generateRecID(),
+					Type:        "dead_rules",
+					Severity:    "info",
+					Title:       fmt.Sprintf("%d dead rule%s detected", deadCount, pluralS(deadCount)),
+					Description: fmt.Sprintf("%d rule%s had 0 hits in the last 7 days despite %d total calls — consider removing to reduce governance overhead.", deadCount, pluralS(deadCount), len(auditEntries)),
+					ImpactScore: 30,
+					Source:      "deterministic",
+					Status:      "active",
+					ActionMode:  "monitor",
+					CreatedAt:   time.Now(),
+				})
+			}
+		}
 	}
 
 	// Phase 2: LLM call outside lock (can take 10-30s)
@@ -535,4 +676,11 @@ func generateRecID() string {
 	b := make([]byte, 8)
 	rand.Read(b)
 	return "rec-" + hex.EncodeToString(b)
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

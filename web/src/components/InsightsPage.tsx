@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp } from 'lucide-react'
+import { Download, Lightbulb, ShieldCheck, Cpu, TrendingUp, ArrowRightLeft, Scale } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
 import { Button } from '@/components/ui/button'
@@ -8,10 +8,16 @@ import {
   fetchInsights,
   dismissRecommendation,
   fetchRulesConfig,
+  fetchAllDataFlows,
+  fetchRuleStats,
+  fetchDecisionQualitySummary,
   type AgentConfig,
   type RuleEntry,
   type Recommendation,
   type CompliancePreview,
+  type DataFlow,
+  type RuleStatsResult,
+  type DecisionQualitySummary,
 } from '@/lib/api'
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, warning: 3 }
@@ -25,6 +31,10 @@ const recCategories: Record<string, { label: string; color: string }> = {
   destructive_sql: { label: 'Security', color: 'var(--red)' },
   suspicious_sequence: { label: 'Security', color: 'var(--red)' },
   rate_limit: { label: 'Performance', color: 'var(--amber)' },
+  high_friction_rule: { label: 'Policy', color: 'var(--amber)' },
+  low_capability_agent: { label: 'Security', color: 'var(--red)' },
+  unreliable_tool: { label: 'Reliability', color: 'var(--amber)' },
+  dead_rules: { label: 'Policy', color: 'var(--muted)' },
 }
 
 const bandColor: Record<string, string> = {
@@ -39,6 +49,10 @@ export function InsightsPage() {
   const [agents, setAgents] = useState<AgentConfig[]>([])
   const [rules, setRules] = useState<RuleEntry[]>([])
   const [recFilter, setRecFilter] = useState<string | null>(null)
+  const [dataFlows, setDataFlows] = useState<DataFlow[]>([])
+  const [policyHealth, setPolicyHealth] = useState<RuleStatsResult | null>(null)
+  const [decisionQuality, setDecisionQuality] = useState<DecisionQualitySummary | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const entries = useFeedStore(s => s.entries)
 
   // PII signals from model calls in the feed
@@ -68,6 +82,10 @@ export function InsightsPage() {
       setRecs(recData.recommendations || [])
       setDismissedCount(recData.dismissedCount || 0)
       setCompliance(insightData.compliancePreview || null)
+      setLoaded(true)
+      fetchAllDataFlows().then(d => setDataFlows(d.flows ?? [])).catch(() => {})
+      fetchRuleStats('7d').then(setPolicyHealth).catch(() => setPolicyHealth(null))
+      fetchDecisionQualitySummary().then(setDecisionQuality).catch(() => setDecisionQuality(null))
     } catch (e) {
       console.error('Failed to load understand data:', e)
     }
@@ -175,12 +193,12 @@ export function InsightsPage() {
           </div>
         </div>
 
-        {/* Right column: Compliance Preview */}
+        {/* Right column: Governance Score Preview */}
         <div className="flex-1 flex flex-col overflow-hidden bg-card">
           <div className="flex items-center justify-between px-5 py-3 shrink-0">
             <div className="flex items-center gap-2">
               <ShieldCheck size={16} strokeWidth={1.5} className="text-primary" />
-              <span className="text-sm font-semibold text-foreground">Compliance Preview</span>
+              <span className="text-sm font-semibold text-foreground">Governance Score</span>
             </div>
             <Button variant="outline" size="sm" asChild className="gap-1 text-[11px] h-7">
               <a href="/admin/v1/export/audit" target="_blank">
@@ -190,7 +208,107 @@ export function InsightsPage() {
           </div>
 
           <div className="flex-1 min-h-0 overflow-auto p-5">
-            <ComplianceSection compliance={compliance} />
+            <ComplianceSection compliance={compliance} loaded={loaded} />
+
+            {/* Sensitive Data Flows card (C4) */}
+            <div className="mt-5 rounded-lg border border-border p-4">
+              <div className="flex items-center gap-1.5 mb-2">
+                <ArrowRightLeft size={14} className="text-muted-foreground" />
+                <span className="text-xs font-semibold text-foreground">Sensitive Data Flows</span>
+              </div>
+              {(() => {
+                const highRiskFlows = dataFlows.filter(f => f.risk === 'high')
+                return dataFlows.length > 0 ? (
+                <div className="space-y-2">
+                  {highRiskFlows.length > 0 && (
+                    <div className="flex items-baseline gap-1.5 mb-1">
+                      <span className="text-xs font-semibold" style={{ color: 'var(--red)' }}>
+                        {highRiskFlows.length} HIGH
+                      </span>
+                      <span className="text-xs text-muted-foreground">risk flow{highRiskFlows.length !== 1 ? 's' : ''}</span>
+                    </div>
+                  )}
+                  {dataFlows.slice(0, 5).map((f) => (
+                    <div key={`${f.dataType}-${f.entryTool}`} className="text-xs">
+                      <span className="font-mono font-semibold" style={{ color: f.risk === 'high' ? 'var(--red)' : 'var(--amber)' }}>
+                        {f.dataType}
+                      </span>
+                      <span className="text-muted-foreground"> flow: </span>
+                      <span className="font-mono text-foreground">{f.entryTool}</span>
+                      <span className="text-muted-foreground"> → </span>
+                      <span className="font-mono text-foreground">{(f.exitTools ?? []).join(', ')}</span>
+                      <span className="text-muted-foreground"> ({f.occurrences} occurrence{f.occurrences !== 1 ? 's' : ''})</span>
+                    </div>
+                  ))}
+                  {dataFlows.length > 5 && (
+                    <div className="text-xs text-muted-foreground">+{dataFlows.length - 5} more flow{dataFlows.length - 5 !== 1 ? 's' : ''}</div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  No PII or credential movement detected across tool call chains. Data flow tracking monitors how sensitive content enters through one tool and exits through another.
+                </div>
+              )
+              })()}
+            </div>
+
+            {/* Policy Health card (E4) */}
+            <div className="mt-5 rounded-lg border border-border p-4">
+              <div className="flex items-center gap-1.5 mb-2">
+                <Scale size={14} className="text-muted-foreground" />
+                <span className="text-xs font-semibold text-foreground">Policy Health</span>
+              </div>
+              {policyHealth && policyHealth.summary.totalRules > 0 ? (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                    <span className="text-muted-foreground">Rules: <span className="font-mono text-foreground">{policyHealth.summary.totalRules}</span></span>
+                    <span className="text-muted-foreground">Active: <span className="font-mono" style={{ color: 'var(--green)' }}>{policyHealth.summary.activeRules}</span></span>
+                    {policyHealth.summary.deadRules > 0 && (
+                      <span className="text-muted-foreground">Dead: <span className="font-mono" style={{ color: 'var(--red)' }}>{policyHealth.summary.deadRules}</span></span>
+                    )}
+                    {policyHealth.summary.highFriction > 0 && (
+                      <span className="text-muted-foreground">High-friction: <span className="font-mono" style={{ color: 'var(--amber)' }}>{policyHealth.summary.highFriction}</span></span>
+                    )}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Governance ROI: <span className="font-mono text-foreground">{(policyHealth.summary.governanceROI * 100).toFixed(0)}%</span> of calls matched a rule
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  {!policyHealth
+                    ? 'Policy health data not available yet. Add governance rules and generate traffic.'
+                    : 'No governance rules configured. Add rules to see policy health metrics.'}
+                </div>
+              )}
+            </div>
+
+            {/* Decision Quality Summary (Phase 4) */}
+            {decisionQuality && (
+              <div className="mt-5 rounded-lg border border-border p-4">
+                <div className="flex items-center gap-1.5 mb-2">
+                  <ShieldCheck size={14} className="text-muted-foreground" />
+                  <span className="text-xs font-semibold text-foreground">Decision Quality</span>
+                </div>
+                {decisionQuality.stage === 'building' ? (
+                  <div className="text-xs text-muted-foreground">
+                    Building — need ~100 governance decisions with outcomes. Progress: {decisionQuality.total_decisions}/100.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="text-xs text-muted-foreground">
+                      Across all agents: <span className="font-mono font-semibold" style={{
+                        color: decisionQuality.accuracy >= 0.9 ? 'var(--green)' : decisionQuality.accuracy >= 0.7 ? 'var(--amber)' : 'var(--red)'
+                      }}>{(decisionQuality.accuracy * 100).toFixed(0)}%</span> accurate ({decisionQuality.total_decisions} decisions)
+                    </div>
+                    <div className="flex gap-4 text-xs text-muted-foreground">
+                      <span>FP: <span className="font-mono">{(decisionQuality.false_positive_rate * 100).toFixed(1)}%</span></span>
+                      <span>FN: <span className="font-mono">{(decisionQuality.false_negative_rate * 100).toFixed(1)}%</span></span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* PII in Prompts card */}
             <div className="mt-5 rounded-lg border border-border p-4">
@@ -395,16 +513,25 @@ function RecommendationCard({ rec, agents, rules, tools, onDismiss, onApply }: {
   )
 }
 
-function ComplianceSection({ compliance }: { compliance: CompliancePreview | null }) {
+function ComplianceSection({ compliance, loaded }: { compliance: CompliancePreview | null; loaded?: boolean }) {
   if (!compliance) {
-    return <div className="text-muted-foreground text-[13px] text-center py-10">Loading compliance data...</div>
+    if (loaded) {
+      return (
+        <div className="border border-dashed border-border rounded-md text-center py-8 px-5">
+          <ShieldCheck size={28} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-2" />
+          <div className="text-[13px] text-muted-foreground">Governance score available after agents make tool calls</div>
+          <div className="text-xs text-muted-foreground opacity-60 mt-1">Connect MCP servers, create agents, and start making tool calls to see governance metrics.</div>
+        </div>
+      )
+    }
+    return <div className="text-muted-foreground text-[13px] text-center py-10">Loading governance data...</div>
   }
 
   if (compliance.note && compliance.score == null) {
     return (
       <div className="border border-dashed border-border rounded-md text-center py-8 px-5">
         <ShieldCheck size={28} strokeWidth={1} className="text-muted-foreground opacity-30 mx-auto mb-2" />
-        <div className="text-[13px] text-muted-foreground">Compliance score available after more data</div>
+        <div className="text-[13px] text-muted-foreground">Governance score available after more data</div>
         <div className="text-xs text-muted-foreground opacity-60 mt-1">{compliance.note}</div>
       </div>
     )

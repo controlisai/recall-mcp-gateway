@@ -21,7 +21,8 @@ internal/
     anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
     ollama/                  Ollama adapter (OpenAI-compat passthrough)
   upstream/                  Upstream MCP server pool: mcp-go client wrapper, circuit breaker,
-                             auto-reconnect, idle cleanup, merged tool registry
+                             auto-reconnect, idle cleanup, merged tool registry,
+                             schema change detection (DiffTools on refresh)
   config/                    YAML config loading, validation, persistence
   audit/                     AuditStore interface + SQLite (default) and JSONL/memory impls.
                              Compliance score persistence (global + per-agent). outcome_status
@@ -29,7 +30,8 @@ internal/
   detect/                    Zero-config auto-detection: tool risk profiling (operational +
                              governance 5-dimension classification), content regex (PII, creds,
                              SQL), suspicious sequences, workflow discovery, argument diffing,
-                             PII data flow tracking, error correlation
+                             PII data flow tracking, error correlation,
+                             structural safety rails (loop, repetition, depth, fan-out)
   governance/                Governance domain group — all policy and rule evaluation
     rules/                   First-match-wins rule engine with glob matching + sliding-window
                              rate limiter per (agent, tool)
@@ -37,16 +39,21 @@ internal/
     policies/                Attribute-based policy evaluation (Phase 3B placeholder)
     governance.go            Protocol-agnostic Evaluator interface, Decision, EvaluationRequest
   baseline/                  EWMA behavioral baselines per (agent, tool) + server latency.
-                             Drift scoring (JSD, outcome, volume). JSON file persistence.
+                             Drift scoring (5 dimensions: JSD, outcome, volume, sequence,
+                             risk distribution). Cross-agent correlation tracker.
+                             JSON file persistence.
   alerts/                    6 anomaly types with cooldown + webhook delivery
   approval/                  In-memory pending approvals with TTL + reviewer webhooks
-  recommend/                 4 deterministic recommendation generators + optional LLM,
-                             apply/dismiss actions
+  recommend/                 8 recommendation generators (4 deterministic + 4 eval-driven:
+                             high_friction_rule, unreliable_tool, dead_rules,
+                             low_capability_agent) + optional LLM, apply/dismiss actions
   review/                    Tool review/acknowledgment tracking
   engine/                    Recall engine /decide bridge (connected mode only)
   platform/                  Console-api client for agent health, drift, orgs (connected mode)
   dashboard/                 go:embed React v2 dashboard + SSE feed
-  admin/                     Admin REST API handlers (health, status, reload, rules, approvals, etc.)
+  admin/                     Admin REST API handlers (health, status, reload, rules, approvals,
+                             alerts, tool reliability, rules stats, agent rankings,
+                             decision quality summary, server schema changes)
   auth/                      5 upstream auth providers: bearer, basic, headers, oauth_client_credentials, mtls
   tracing/                   OpenTelemetry trace setup (OTLP exporter)
   sanitize/                  Credential redaction for audit/logs
@@ -281,56 +288,98 @@ Dynamic server lifecycle management via dashboard and API:
 - **Sequence Alerts** — detected suspicious call sequences (data exfiltration, bulk delete, privilege escalation)
 - **Score Trend** — 7-day sparkline, daily high scores persisted in `compliance_scores` table
 
-## Tool Classification (Two Systems)
+## Tool Classification (Unified)
 
-The gateway produces two independent classification systems from the same heuristic pass on tool discovery:
+The gateway classifies tools using two complementary systems from the same heuristic pass on tool discovery. Field naming was unified for clarity:
 
-### Operational Classification (existing)
+### Operational: Category + RiskLevel
 
 Quick triage for dashboard badges, compliance denominator, recommendations.
-- **Categories:** READ_ONLY, WRITE, DATA_TRANSFER, EXTERNAL_COMM, CODE_EXECUTION, DESTRUCTIVE
-- **Risk levels:** LOW, MEDIUM, HIGH, CRITICAL
+- **`category`** (renamed from `classification`): READ_ONLY, WRITE, DATA_TRANSFER, EXTERNAL_COMM, CODE_EXECUTION, DESTRUCTIVE
+- **`riskLevel`**: LOW, MEDIUM, HIGH, CRITICAL (derived from category, elevated by unbounded inputs)
 - **Heuristics:** Keyword matching on `tool.Name + " " + tool.Description`. Input schema analysis elevates risk for unbounded string/array params.
-- **Storage:** In-memory only (`Profiler.profiles`). Recomputed on tool discovery.
 
-### Governance Classification (5 dimensions)
+### Governance: 5 Dimensions
 
-Policy-evaluable attributes for proportional governance. Each dimension has its own independent heuristic — no dimension derives from another or from operational classification.
+Policy-evaluable attributes for proportional governance. Each dimension has independent heuristics.
 
-| Dimension | Values | Heuristic approach |
-|---|---|---|
-| `riskClassification` | LOW / SENSITIVE / DESTRUCTIVE | Verb analysis: destructive verbs (`delete`, `drop`, `terminate`) → DESTRUCTIVE. Mutation verbs (`write`, `update`, `execute`) → SENSITIVE. Read verbs → LOW. |
-| `blastRadius` | LOW / MEDIUM / HIGH / CRITICAL | Scope indicators: `all`, `bulk`, `database`, `system-wide` → HIGH/CRITICAL. `single`, `by_id` → LOW. Unbounded array inputs → elevate. |
-| `reversible` | boolean | Irreversible patterns (`delete`, `drop`, `truncate`, `purge`) → false. Recoverable overrides (`soft_delete`, `trash`, `archive`) → true. Default: true (conservative). |
-| `dataSensitivity` | MINIMAL / PII / PHI | PII patterns in name/description/schema fields (`email`, `ssn`, `credit_card`). PHI patterns (`patient`, `diagnosis`, `medical`). PHI > PII when both match. |
-| `authorityRequirement` | NONE / CONDITIONAL / ALWAYS | Query-time only (not stored on profile). Derived from rules: `require_approval` → ALWAYS, `require_consent` → CONDITIONAL. |
+| Dimension | JSON field | Values | Heuristic |
+|---|---|---|---|
+| Risk Tier | `riskTier` | LOW / SENSITIVE / DESTRUCTIVE | Verb analysis. Renamed from `riskClassification`. |
+| Blast Radius | `blastRadius` | LOW / MEDIUM / HIGH / CRITICAL | Scope keywords, **operation-aware capping** (READ_ONLY max MEDIUM, DATA_TRANSFER max HIGH) |
+| Reversible | `reversible` | boolean | Irreversible patterns → false. Default: true. |
+| Data Sensitivity | `dataSensitivity` | MINIMAL / PII / PHI | PII/PHI patterns in name/description/schema fields. |
+| Authority | `authorityRequirement` | NONE / CONDITIONAL / ALWAYS | Query-time, derived from rules. |
 
-**Why both systems coexist:** Operational is a quick summary ("is this risky?"). Governance dimensions are the breakdown ("why is it risky, in what way?"). A tool can be `RiskLevel: HIGH` but `riskClassification: SENSITIVE, blastRadius: LOW, reversible: true` — it writes data but scope is narrow.
+**Backward compatibility:** `RuleConfig.UnmarshalJSON` accepts both old `"classification"` and new `"category"` keys in stored rules JSON.
 
-**Lifecycle across phases:**
-- **Phase 3A:** Auto-detected, read-only in dashboard. Feeds per-agent compliance scoring.
-- **Phase 3B:** Becomes registered attributes in attribute registry. Admins can override auto-detected values. Policy rules reference them: `IF intent:riskClassification == DESTRUCTIVE → BLOCK`.
-- **Phase 3C:** Profile defaults: "In this profile, all DESTRUCTIVE tools require approval."
+## Observability & Runtime Evals
+
+The gateway functions as a **runtime evaluation engine** for AI agents. Three pillars of observability, each with distinct visual language in the dashboard:
+
+| Pillar | Nature | Timeframe | Visual | Action |
+|--------|--------|-----------|--------|--------|
+| **Statistical Drift** | "Behavior changed over time" | Hours/days (EWMA) | Trend bars + bands | Observe, alert |
+| **Structural Safety** | "This is dangerous RIGHT NOW" | Per-request | Status dots + limits | Block immediately |
+| **Governance Evals** | "Are decisions and rules working?" | Rolling 1h/24h/7d | Scorecards + grades | Measure, improve |
+
+**Authoritative plan:** `docs/plan-advanced-observability.md`
 
 ## Drift Scoring
 
 Behavioral drift detection per agent. Measures whether an agent's behavior pattern is changing compared to its established baseline.
 
-### Three Dimensions (Phase 3A)
+### Five Dimensions (all shipped)
 
 | Dimension | Level | Algorithm | What it detects |
 |---|---|---|---|
-| **Tool Distribution** | Agent | Jensen-Shannon Divergence over tool frequency histogram | "Agent shifted from 80% reads to 60% deletes" — catches pattern drift without volume change |
+| **Tool Distribution** | Agent | Jensen-Shannon Divergence over tool frequency histogram | "Agent shifted from 80% reads to 60% deletes" |
 | **Outcome** | Per-tool | Success rate deviation from EWMA baseline | "Agent's success rate on execute_sql dropped from 95% to 60%" |
 | **Volume** | Per-tool | Call rate deviation from EWMA mean, normalized to [0,1] | "Agent is calling execute_sql 4x more than usual" |
+| **Sequence** | Agent | Markov transition matrix: P(prevTool → currentTool), JSD over flattened joint distribution | "Agent changed its tool calling order" |
+| **Risk Distribution** | Agent | JSD over {LOW, SENSITIVE, DESTRUCTIVE} risk tier histogram | "Agent shifted from reads to destructive operations" |
 
-### Future Dimensions (Phase 3B/3C)
+**Sequence drift** requires 50 transitions to build baseline. **Risk distribution** requires 30 calls. Both use the same EWMA pattern as tool distribution (hourly window, responsive then stable alpha).
 
-| Dimension | Algorithm | Prerequisite |
-|---|---|---|
-| **Sequence** | Markov transition matrix: P(prevTool → currentTool) | Needs tool call sequence tracking in `governance/` |
-| **Risk Distribution** | JSD over governance risk classification distribution | Needs stable tool governance classifications |
-| **Reasoning** | Embedding cosine distance | Deferred indefinitely — requires embedding model |
+## Structural Safety Rails (shipped)
+
+Real-time structural limits in `internal/detect/safety.go`. All observe-only by default (observe-first philosophy). Block mode configurable per-agent via `MonitoringConfig`.
+
+| Rail | Mechanism | Default | Complexity |
+|------|-----------|---------|------------|
+| **Loop detection** | Circular pattern detector (A→B→A within window) | 60s window, observe | O(W), W=20 |
+| **Repetition guard** | SHA-256 hash of tool+args, counts in sliding window | 5 repeats/30s, observe | O(W) |
+| **Agentic depth** | Per-minute tool call counter, reset each minute | 20/min, observe | O(1) |
+| **Fan-out rate** | Per-second call counter with soft/hard limits | soft 10/s, hard 25/s, observe | O(1) |
+
+**Security:** Agent state map capped at 10,000 with LRU eviction (prevents memory DoS). Safety checks run BEFORE rule engine in hot path. Violations logged as audit signals with `category: "safety"`.
+
+**MonitoringConfig** (`internal/config/config.go`): Per-agent toggles for 5 drift dimensions + 4 safety rail configs (enabled, mode, thresholds). Stored in AgentConfig JSON `data` column. Defaults via `EffectiveMonitoring()`.
+
+## Governance Evals (shipped)
+
+| Eval | What it measures | Surface in | Endpoint |
+|------|-----------------|------------|----------|
+| **E1: Decision Quality** | ALLOW/BLOCK accuracy, FP/FN rates, friction score | Agent Ops, Insights | `/agents/{id}/decision-quality`, `/evals/decision-quality-summary` |
+| **E2: Agent Capability** | Success rates by tool category + risk level, proficiency score | Agent Ops | `/agents/{id}/capability` |
+| **E3: Tool Reliability** | Cross-agent failure rates — verdict: healthy/tool_issue/agent_issue | Server Ops | `/tool-reliability/{server}` |
+| **E4: Policy Effectiveness** | Rule hit rates, dead rules, friction, governance ROI | Rules page, Insights | `/stats/rules?from=7d` |
+| **E5: Comparative Ranking** | Multi-dimensional ranking (governance 40%, capability 30%, stability 30%) | Agents list (Eval View toggle) | `/agents/rankings` |
+
+**Eval-driven recommendations** (4 new types in `recommend/engine.go`): `high_friction_rule`, `unreliable_tool`, `dead_rules`, `low_capability_agent` — generated from audit data, surfaced in Insights.
+
+## Detection Features (all surfaced in dashboard)
+
+| Feature | Backend | Dashboard Surface |
+|---------|---------|-------------------|
+| 6 alert types | `internal/alerts/detector.go` | AlertsCard in Agent Ops + `/alerts/recent` API |
+| Workflow n-gram discovery | `internal/detect/workflow.go` | WorkflowPatternsCard in Agent Ops |
+| Error correlation | `internal/detect/errors.go` | ErrorCorrelationCard in Agent Ops |
+| PII data flow tracking | `internal/detect/dataflow.go` | Data Flows card in Insights + `/data-flows` API |
+| Argument diffs | `internal/detect/argdiff.go` | ArgDiffSection in Activity detail |
+| Schema change detection | `internal/upstream/schema_diff.go` | SchemaChangesCard in Server Ops |
+| Cross-agent correlation | `internal/baseline/correlation.go` | Wired in proxy, events accessible per-server |
+| Safety rail violations | `internal/detect/safety.go` | SafetyBadges in Activity feed entries |
 
 ### Aggregation: Two Levels
 
@@ -340,15 +389,17 @@ Per-tool:
 
 Agent-level:
   tool_distribution (agent-wide JSD)
+  + sequence (agent-wide Markov divergence)
+  + risk_distribution (agent-wide risk histogram JSD)
   + avg(per-tool outcome scores)   ← avg smooths noise within dimension
   + avg(per-tool volume scores)    ← avg smooths noise within dimension
-  → max of three                   ← max preserves signal across dimensions
+  → max of five                    ← max preserves signal across dimensions
   → agent composite + band + triggering_type
 ```
 
 **Why avg for per-tool → agent:** If 1 of 10 tools has a volume spike, the agent's volume dimension shouldn't be CRITICAL. The spike is in per-tool detail.
 
-**Why max for across dimensions:** If tool distribution is CRITICAL but volume and outcome are NOMINAL, the agent IS in trouble — it's doing something very different. Same philosophy as most-restrictive-wins in the three-pillar evaluator.
+**Why max for across dimensions:** If tool distribution is CRITICAL but all others are NOMINAL, the agent IS in trouble — it's doing something very different. Same philosophy as most-restrictive-wins in the three-pillar evaluator.
 
 ### Bands (platform-aligned, 4-band)
 
@@ -387,7 +438,7 @@ All drift is strictly per-agent. Agent A calling `execute_sql` and Agent B calli
 | **Single-pod (PostgreSQL)** | `postgres.url` set, no `redis` | PostgreSQL | none | Single node, PG durability |
 | **Multi-pod** | `postgres.url` + `redis.url` | PostgreSQL (shared) | rate limit + SSE only | Production HA |
 
-### Database Tables (17 tables, identical schema on both backends)
+### Database Tables (20 tables, identical schema on both backends)
 
 | Table | Contents |
 |-------|----------|
@@ -480,7 +531,7 @@ web/
 - Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
 - Light + dark themes via `data-theme` attribute
 
-**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Agents and Servers now have Config/Ops tabs with governance observability (Phase 3A). Agent Ops: compliance strip, drift, coverage, activity, risk profile, compliance trend, model cost. Server Ops: health strip, risk profile, coverage, call activity, top callers, connection history. FeedRow, FeedList, AgentPanel, StatsStrip still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
+**Migration status:** All pages fully redesigned with shadcn/Tailwind. Agent Ops: 5 grouped sections (Behavioral Intelligence with DriftCard + SafetyRailsCard + WorkflowPatternsCard + ErrorCorrelationCard, Evals with DecisionQualityCard + CapabilityProfileCard, Governance with CoverageCard + RiskProfileCard, Activity with ActivityCard + AlertsCard, Trends with GovernanceTrendChart + ModelCostCard). Server Ops: health strip, risk profile, tool reliability (E3), governance coverage, call activity, top callers, connection history, schema changes (C6), agent impact correlation (D1). Rules page: policy effectiveness stats bar (E4) with per-rule hit counts and status. Agents list: Eval View toggle (E5) with multi-dimensional ranking table. Insights: governance score, data flows, policy health, decision quality summary, PII in prompts. Agent Config: MonitoringEditor with per-agent drift dimension toggles + safety rail config (shadcn Switch/Select/Input). Activity feed: safety rail badges on entries. FeedRow, FeedList, AgentPanel, StatsStrip still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files.
 
 **CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors. The `html, body { overflow: hidden }` prevents viewport-level scrollbar shifts.
 
@@ -493,8 +544,8 @@ web/
 - **Server Templates** (`ServersList.tsx`): Quick Add grid with Lucide icons. Template click resets entire form via `...emptyForm` spread.
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
 - **ModelsPage** (`web/src/components/ModelsPage.tsx`): Full Models page with 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers with Config/Ops sub-tabs.
-- **AgentOpsCards** (`web/src/components/AgentOpsCards.tsx`): Agent Operations tab components — compliance strip (OpsStatChip with { + } pillar grouping), DriftCard (progressive BUILDING/SHADOW/ACTIVE), CoverageCard (risk-weighted %, ungoverned Sheet), ActivityCard (stacked bars + hourly chart), RiskProfileCard (distribution bars + all-tools Sheet), ComplianceTrendChart (inline SVG with thresholds), ModelCostCard (budget progress). Exports `ComplianceBandBadge`, `OpsHeader`, `AgentOperationsV2`.
-- **ServerOpsCards** (`web/src/components/ServerOpsCards.tsx`): Server Operations tab — health strip, risk profile (DistributionBar), governance coverage, call activity (ActivityBar + HourlyChart), top callers, connection history. Exports reusable `DistributionBar`, `ActivityBar`, `HourlyChart`.
+- **AgentOpsCards** (`web/src/components/AgentOpsCards.tsx`): Agent Operations tab with 5 grouped sections — BEHAVIORAL INTELLIGENCE (DriftCard with 5 dimensions, SafetyRailsCard, WorkflowPatternsCard, ErrorCorrelationCard), EVALS (DecisionQualityCard, CapabilityProfileCard), GOVERNANCE (CoverageCard, RiskProfileCard), ACTIVITY (ActivityCard, AlertsCard), TRENDS (ComplianceTrendChart, ModelCostCard). Compliance strip at top (OpsStatChip with pillar grouping). Three visual languages: trend bars (drift), status dots (safety), scorecards (evals). Progressive disclosure — workflow/error/eval cards hidden until data exists. Empty states on every card with contextual messaging. Exports `ComplianceBandBadge`, `OpsHeader`, `AgentOperationsV2`.
+- **ServerOpsCards** (`web/src/components/ServerOpsCards.tsx`): Server Operations tab — health strip, risk profile (DistributionBar), governance coverage, tool reliability (E3 — cross-agent failure analysis with verdict), call activity (ActivityBar + HourlyChart), top callers, connection history, schema changes (C6 — ADDED/REMOVED/CHANGED), agent impact correlation (D1 — progressive disclosure). Exports reusable `DistributionBar`, `ActivityBar`, `HourlyChart`.
 
 ### Standardized UI Primitives
 
@@ -570,7 +621,7 @@ Detail panels and content areas follow these layout rules:
 | Provider Config | Left: Connection + Limits + Edit/Test. Right: Allowed Models (Sheet) + API Keys | 2-col |
 | Provider Ops | Left: Usage + Circuit + Metrics. Right: Top Agents + Top Models | 2-col |
 | Agent Config | Row 1 (2-col): Identity + Auth. Row 2 (2-col): Server Access (Sheet) + Model Access (Sheet). Row 3+: Budget, Permissions, Rules (1-col) | Mixed |
-| Agent Ops | Left: Tool Calls + Signals. Right: Model Usage + Top Models | 2-col |
+| Agent Ops | 5 sections: Behavioral Intelligence (drift+safety+workflow+errors), Evals (decision quality+capability), Governance (coverage+risk), Activity (activity+alerts), Trends (compliance+model cost). See `docs/plan-advanced-observability.md` | Grouped 2-col rows |
 | Server Detail | Tools (1-col, full width for chip wrapping). Connection History (1-col) | 1-col |
 | Aliases/Pricing/Routing | Section header + DataTable (full width) | 1-col |
 | Settings | Left: Gateway Mode, Auth, Audit Storage. Right: Connect Agent, Approvals, Notifications, Observability. Bottom collapsed: Platform Connection | 2-col + collapsed |

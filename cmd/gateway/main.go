@@ -555,6 +555,12 @@ func main() {
 	}
 	alertWebhook := alerts.NewWebhookSender(alertWebhookURL, baseURL+"/dashboard")
 
+	// Safety monitor (structural safety rails)
+	safetyMonitor := detect.NewSafetyMonitor()
+
+	// Cross-agent correlation tracker (D1)
+	correlationTracker := baseline.NewCorrelationTracker()
+
 	// Engine bridge (connected mode)
 	var bridge *engine.Bridge
 	if cfg.IsConnectedMode() {
@@ -592,7 +598,9 @@ func main() {
 		Latency:       latencyTracker,
 		AlertDetector: alertDetector,
 		AlertWebhook:  alertWebhook,
-		SkipLocalRules: cfg.ShouldSkipLocalRules(),
+		SafetyMonitor:      safetyMonitor,
+		CorrelationTracker: correlationTracker,
+		SkipLocalRules:     cfg.ShouldSkipLocalRules(),
 		ClientTTLMs:    cfg.Proxy.ClientTTLMs,
 	})
 
@@ -732,10 +740,18 @@ func main() {
 	if pgNotifier != nil {
 		serverMgmt.SetConfigNotifier(pgNotifier.For("servers"))
 	}
+	serverMgmt.SetCorrelationTracker(correlationTracker)
 	serverMgmt.RegisterRoutes(mux)
 	admin.NewBaselineHandlers(tracker).RegisterRoutes(mux)
 	admin.NewSequenceHandlers(auditor).RegisterRoutes(mux)
+	admin.NewToolReliabilityHandlers(auditor).RegisterRoutes(mux)
+	admin.NewRulesStatsHandlers(auditor, ruleEngine).RegisterRoutes(mux)
 	admin.NewExportHandlers(auditor).RegisterRoutes(mux)
+	// Phase 4: aggregate evals
+	var evalsAgentProvider admin.AgentProvider
+	// Set after agentHandlers creation below
+	evalsHandlers := admin.NewEvalsHandlers(auditor, func() []config.AgentConfig { return evalsAgentProvider() })
+	evalsHandlers.RegisterRoutes(mux)
 	// Runtime config handler — hot-reload header mode, approval TTL, origins
 	configHandlers := admin.NewConfigHandlers(admin.ConfigHandlersConfig{
 		ProxyServer:   proxyServer,
@@ -762,16 +778,25 @@ func main() {
 	auth.Swap(agentHandlers.Agents())
 	// Wire agent provider so recommendation engine and insights consider blockedTools
 	recEngine.SetAgentProvider(agentHandlers.Agents)
+	recEngine.SetAuditor(auditor)
+	evalsAgentProvider = agentHandlers.Agents
 	insightsAgentProvider = agentHandlers.Agents
-	// Wire Phase 3A governance observability dependencies
+	// Wire Phase 3A governance observability dependencies + Phase 1 detection features
 	agentHandlers.SetGovernanceDeps(admin.GovernanceDeps{
-		Profiler:      proxyServer.Profiler(),
-		RuleEngine:    ruleEngine,
-		Tracker:       tracker,
-		Auditor:       auditor,
-		AgentProvider: agentHandlers.Agents,
+		Profiler:         proxyServer.Profiler(),
+		RuleEngine:       ruleEngine,
+		Tracker:          tracker,
+		Auditor:          auditor,
+		AgentProvider:    agentHandlers.Agents,
+		ErrorAnalyzer:    proxyServer.ErrorAnalyzer(),
+		DataFlowTracker:  proxyServer.DataFlow(),
+		AlertDetector:    alertDetector,
+		History:          proxyServer.History(),
+		WorkflowDetector: proxyServer.WorkflowDetector(),
+		SafetyMonitor:    safetyMonitor,
 	})
 	agentHandlers.RegisterRoutes(mux)
+	admin.NewAlertHandlers(alertDetector, proxyServer.DataFlow()).RegisterRoutes(mux)
 
 	// Subscribe to config changes from other pods.
 	// PG mode: LISTEN/NOTIFY — reload from shared DB on each notification.

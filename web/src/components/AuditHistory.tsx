@@ -71,7 +71,8 @@ export function AuditHistory() {
 
       setResults(entries)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Search failed')
+      const msg = err instanceof Error ? err.message : 'Search failed'
+      setError(msg === 'Failed to fetch' ? 'Unable to reach gateway — check connection' : msg)
     } finally {
       setLoading(false)
     }

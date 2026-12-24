@@ -71,7 +71,7 @@ const classLabels: Record<string, string> = {
   EXTERNAL_COMM: 'EXTERNAL', CODE_EXECUTION: 'EXEC', DATA_TRANSFER: 'TRANSFER',
 }
 
-function classificationColor(cls: string): string {
+function categoryColor(cls: string): string {
   switch (cls) {
     case 'DESTRUCTIVE': case 'CODE_EXECUTION': return 'var(--red)'
     case 'WRITE': case 'DATA_TRANSFER': return 'var(--amber)'
@@ -412,7 +412,7 @@ export function ServersList() {
       {servers.length > 0 && (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }} className="bg-card border-t border-border">
           {/* Left: Server list */}
-          <div style={{ width: '280px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
+          <div style={{ width: '240px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
             {servers.map(server => {
               const sColor = statusColor(server.status)
               const isSelected = server.name === selectedServer
@@ -588,7 +588,7 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
             <div className="divide-y divide-border/50">
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Transport</span>
-                <span className="font-mono text-foreground">{server.status === 'connected' ? 'http' : '—'}</span>
+                <span className="font-mono text-foreground">{server.transport || (server.status === 'connected' ? 'http' : '—')}</span>
               </div>
               {server.server_era && (
                 <div className="flex items-center justify-between py-2 text-xs">
@@ -611,7 +611,7 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
 
           {/* Tools grouped by risk */}
           <div className="mb-5">
-            <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk classification. Click a tool to manage governance." />
+            <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk tier. Click a tool to manage governance." />
             {riskOrder.map(risk => {
               const riskTools = toolsByRisk[risk]
               if (!riskTools?.length) return null
@@ -625,8 +625,8 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
                       const ann = annotations[tool.name]
                       const isHighRisk = risk === 'CRITICAL' || risk === 'HIGH'
                       const governed = isHighRisk ? toolIsGoverned(tool.name, tool.server, agents, rules) : null
-                      const clsLabel = classLabels[tool.classification] || tool.classification || 'READ'
-                      const clsColor = classificationColor(tool.classification)
+                      const clsLabel = classLabels[tool.category] || tool.category || 'READ'
+                      const clsColor = categoryColor(tool.category)
                       return (
                         <span key={tool.name}
                           onClick={e => {
@@ -971,7 +971,7 @@ function ToolPopup({ toolName, tool, agents, rules, position, onClose, onNavigat
 }) {
   const pseudoSet = new Set(['system', 'unauthorized', 'anonymous'])
   const risk = tool?.riskLevel || 'LOW'
-  const cls = tool?.classification || 'READ_ONLY'
+  const cls = tool?.category || 'READ_ONLY'
   const clsLabel = classLabels[cls] || cls
   const governed = tool ? toolIsGoverned(toolName, tool.server, agents, rules) : false
 
