@@ -347,7 +347,8 @@ export function AgentsList() {
         <div className="flex-1 overflow-auto bg-card border-t border-border">
           <TableHeader
             columns={['Rank', 'Agent', 'Governance', 'Capability', 'Drift', 'Overall']}
-            template="50px 1fr 140px 140px 110px 80px"
+            template="50px 1fr 1fr 1fr 1fr 1fr"
+            align={[undefined, undefined, 'right', 'right', 'right', 'right']}
             borderTop={false}
           />
           {rankings.length === 0 ? (
@@ -365,7 +366,7 @@ export function AgentsList() {
               return (
                 <div key={r.agentId}
                   className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5 cursor-pointer gap-3"
-                  style={{ display: 'grid', gridTemplateColumns: '50px 1fr 140px 140px 110px 80px', alignItems: 'center', fontSize: '13px' }}
+                  style={{ display: 'grid', gridTemplateColumns: '50px 1fr 1fr 1fr 1fr 1fr', alignItems: 'center', fontSize: '13px' }}
                   onClick={() => { setViewMode('list'); setSelectedAgent(r.agentId) }}
                 >
                   <span className="font-mono font-bold text-muted-foreground">#{r.rank}</span>
@@ -373,24 +374,9 @@ export function AgentsList() {
                     <span className="font-mono text-foreground font-medium">{r.agentId}</span>
                     {r.stage === 'building' && <span className="text-[10px] text-muted-foreground ml-2">building</span>}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 h-1.5 rounded-full bg-muted/30 overflow-hidden">
-                      <div className="h-full rounded-full" style={{ width: `${govPct}%`, background: govColor }} />
-                    </div>
-                    <span className="font-mono text-xs w-8 text-right" style={{ color: govColor }}>{r.governanceScore}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 h-1.5 rounded-full bg-muted/30 overflow-hidden">
-                      <div className="h-full rounded-full" style={{ width: `${r.capabilityScore}%`, background: capColor }} />
-                    </div>
-                    <span className="font-mono text-xs w-6 text-right" style={{ color: capColor }}>{r.capabilityScore}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 h-1.5 rounded-full bg-muted/30 overflow-hidden">
-                      <div className="h-full rounded-full" style={{ width: `${driftPct}%`, background: driftColor }} />
-                    </div>
-                    <span className="font-mono text-xs w-8 text-right" style={{ color: driftColor }}>{r.driftScore.toFixed(2)}</span>
-                  </div>
+                  <span className="font-mono text-right" style={{ color: govColor }}>{r.governanceScore}</span>
+                  <span className="font-mono text-right" style={{ color: capColor }}>{r.capabilityScore}</span>
+                  <span className="font-mono text-right" style={{ color: driftColor }}>{r.driftScore.toFixed(2)}</span>
                   <span className="font-mono font-semibold text-right" style={{ color: overallColor }}>{r.overallScore.toFixed(0)}</span>
                 </div>
               )
