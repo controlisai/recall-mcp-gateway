@@ -565,6 +565,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					"allowedModelAccess": a.AllowedModelAccess, // null=unrestricted, []=locked
 					"defaultModel":       a.DefaultModel,
 					"budget":             a.Budget,
+					"monitoring":         a.Monitoring,
 				})
 				return
 			}
@@ -609,7 +610,8 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			AuthMethod           *string   `json:"authMethod,omitempty"`
 			AllowedModelAccess   *[]config.ModelAccessEntry `json:"allowedModelAccess,omitempty"`
 			DefaultModel         *string                    `json:"defaultModel,omitempty"`
-			Budget               *config.ModelBudget `json:"budget,omitempty"`
+			Budget               *config.ModelBudget      `json:"budget,omitempty"`
+			Monitoring           *config.MonitoringConfig `json:"monitoring,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -690,6 +692,9 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					} else {
 						h.agents[i].Budget = body.Budget
 					}
+				}
+				if body.Monitoring != nil {
+					h.agents[i].Monitoring = body.Monitoring
 				}
 				found = true
 				break
