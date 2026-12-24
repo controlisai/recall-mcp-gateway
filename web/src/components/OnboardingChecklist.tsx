@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
-import { Check, ArrowRight, Server, Radio, Zap, Shield, Bot, Rocket } from 'lucide-react'
+import { Check, ArrowRight, Server, Radio, Zap, Shield, Bot, Rocket, Cpu } from 'lucide-react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { useFeedStore } from '@/stores/feed-store'
-import { fetchRulesConfig, fetchAgentConfigs } from '@/lib/api'
+import { fetchRulesConfig, fetchAgentConfigs, fetchProviders } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 interface Step {
@@ -19,24 +19,19 @@ export function OnboardingChecklist() {
   const totalCount = useFeedStore(s => s.totalCount)
   const [hasRules, setHasRules] = useState(false)
   const [hasAgentToken, setHasAgentToken] = useState(false)
+  const [hasProvider, setHasProvider] = useState(false)
 
   useEffect(() => {
-    fetchRulesConfig()
-      .then(d => setHasRules((d.rules || []).length > 0))
-      .catch(() => {})
-    fetchAgentConfigs()
-      .then(d => setHasAgentToken((d.agents || []).some(a => a.hasToken)))
-      .catch(() => {})
+    fetchRulesConfig().then(d => setHasRules((d.rules || []).length > 0)).catch(() => {})
+    fetchAgentConfigs().then(d => setHasAgentToken((d.agents || []).some(a => a.hasToken))).catch(() => {})
+    fetchProviders().then(d => setHasProvider((d.providers || []).length > 0)).catch(() => {})
   }, [])
 
   useEffect(() => {
     if (totalCount > 0) {
-      fetchRulesConfig()
-        .then(d => setHasRules((d.rules || []).length > 0))
-        .catch(() => {})
-      fetchAgentConfigs()
-        .then(d => setHasAgentToken((d.agents || []).some(a => a.hasToken)))
-        .catch(() => {})
+      fetchRulesConfig().then(d => setHasRules((d.rules || []).length > 0)).catch(() => {})
+      fetchAgentConfigs().then(d => setHasAgentToken((d.agents || []).some(a => a.hasToken))).catch(() => {})
+      fetchProviders().then(d => setHasProvider((d.providers || []).length > 0)).catch(() => {})
     }
   }, [totalCount])
 
@@ -46,6 +41,7 @@ export function OnboardingChecklist() {
     { id: 'calls', label: 'Make your first tool call', doneLabel: 'Tool calls received', done: totalCount > 0, action: { label: 'How to connect', hash: '#docs' }, icon: <Zap size={14} /> },
     { id: 'rule', label: 'Add a governance rule', doneLabel: 'Rules configured', done: hasRules, action: { label: 'Add rule', hash: '#rules' }, icon: <Shield size={14} /> },
     { id: 'agent', label: 'Create an agent with token', doneLabel: 'Agent created', done: hasAgentToken, action: { label: 'Create agent', hash: '#agents' }, icon: <Bot size={14} /> },
+    { id: 'provider', label: 'Configure a model provider', doneLabel: 'Model provider configured', done: hasProvider, action: { label: 'Add provider', hash: '#models' }, icon: <Cpu size={14} /> },
   ]
 
   const doneCount = steps.filter(s => s.done).length
