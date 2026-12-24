@@ -476,6 +476,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
     fanoutRate: { enabled: true, mode: 'observe', softLimit: 10, hardLimit: 25 },
   }
   const m = { ...defaults, ...agent.monitoring }
+  const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const save = async (patch: Partial<typeof m>) => {
@@ -500,9 +501,58 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
   const dc = { ...defaults.agenticDepth, ...m.agenticDepth }
   const fc = { ...defaults.fanoutRate, ...m.fanoutRate }
 
+  const rails = [
+    { key: 'loopDetection', label: 'Loop detection', cfg: lc, detail: `${lc.windowMs / 1000}s window` },
+    { key: 'repetitionGuard', label: 'Repetition guard', cfg: rc, detail: `${rc.maxRepeats} in ${rc.windowMs / 1000}s` },
+    { key: 'agenticDepth', label: 'Agentic depth', cfg: dc, detail: `${dc.maxPerMinute}/min` },
+    { key: 'fanoutRate', label: 'Fan-out rate', cfg: fc, detail: `soft ${fc.softLimit}, hard ${fc.hardLimit}/s` },
+  ]
+
+  // Read-only view
+  if (!editing) {
+    return (
+      <div>
+        <SectionHeader title="Monitoring" description="Behavioral dimensions and safety rails tracked for this agent.">
+          <Pencil size={14} className="text-muted-foreground cursor-pointer hover:text-foreground" onClick={() => setEditing(true)} />
+        </SectionHeader>
+        <div className="text-xs text-muted-foreground font-semibold mb-1">Drift Dimensions</div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs mb-2.5">
+          {driftDims.map(([key, label]) => {
+            const on = (m as Record<string, unknown>)[key] !== false
+            return (
+              <span key={key} className="flex items-center gap-1">
+                <span style={{ color: on ? 'var(--green)' : 'var(--red)' }}>{on ? '✓' : '✕'}</span>
+                <span className="text-muted-foreground">{label}</span>
+              </span>
+            )
+          })}
+        </div>
+        <div className="text-xs text-muted-foreground font-semibold mb-1">Safety Rails</div>
+        <div className="divide-y divide-border/50">
+          {rails.map(r => (
+            <div key={r.key} className="flex items-center justify-between py-1.5 text-xs">
+              <div className="flex items-center gap-1">
+                <span style={{ color: r.cfg.enabled ? 'var(--green)' : 'var(--red)' }}>{r.cfg.enabled ? '✓' : '✕'}</span>
+                <span className="text-muted-foreground">{r.label}</span>
+              </div>
+              {r.cfg.enabled && (
+                <span className="font-mono text-muted-foreground">
+                  {r.cfg.mode}{r.cfg.mode === 'block' ? '' : ''} · {r.detail}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // Edit view
   return (
     <div>
-      <SectionHeader title="Monitoring" description="Behavioral dimensions and safety rails tracked for this agent." />
+      <SectionHeader title="Monitoring" description="Behavioral dimensions and safety rails tracked for this agent.">
+        <button className="text-xs text-primary hover:underline" onClick={() => setEditing(false)}>Done</button>
+      </SectionHeader>
 
       <div className="text-xs text-muted-foreground font-semibold mb-1.5">Drift Dimensions</div>
       <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs mb-3">
@@ -530,8 +580,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             <>
               <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={lc.mode}
                 onChange={e => save({ loopDetection: { ...lc, mode: e.target.value } })}>
-                <option value="observe">observe</option>
-                <option value="block">block</option>
+                <option value="observe">observe</option><option value="block">block</option>
               </select>
               <span className="text-muted-foreground">window</span>
               <input type="number" className="w-14 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
@@ -540,7 +589,6 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             </>
           )}
         </div>
-
         {/* Repetition Guard */}
         <div className="flex items-center gap-3 text-xs">
           <input type="checkbox" checked={rc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
@@ -550,8 +598,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             <>
               <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={rc.mode}
                 onChange={e => save({ repetitionGuard: { ...rc, mode: e.target.value } })}>
-                <option value="observe">observe</option>
-                <option value="block">block</option>
+                <option value="observe">observe</option><option value="block">block</option>
               </select>
               <span className="text-muted-foreground">max</span>
               <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
@@ -563,7 +610,6 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             </>
           )}
         </div>
-
         {/* Agentic Depth */}
         <div className="flex items-center gap-3 text-xs">
           <input type="checkbox" checked={dc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
@@ -573,8 +619,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             <>
               <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={dc.mode}
                 onChange={e => save({ agenticDepth: { ...dc, mode: e.target.value } })}>
-                <option value="observe">observe</option>
-                <option value="block">block</option>
+                <option value="observe">observe</option><option value="block">block</option>
               </select>
               <span className="text-muted-foreground">limit</span>
               <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
@@ -583,7 +628,6 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             </>
           )}
         </div>
-
         {/* Fan-out Rate */}
         <div className="flex items-center gap-3 text-xs">
           <input type="checkbox" checked={fc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
@@ -593,8 +637,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
             <>
               <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={fc.mode}
                 onChange={e => save({ fanoutRate: { ...fc, mode: e.target.value } })}>
-                <option value="observe">observe</option>
-                <option value="block">block</option>
+                <option value="observe">observe</option><option value="block">block</option>
               </select>
               <span className="text-muted-foreground">soft</span>
               <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
