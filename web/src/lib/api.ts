@@ -81,10 +81,10 @@ export interface AgentConfig {
     volume?: boolean
     sequence?: boolean
     riskProfile?: boolean
-    loopDetection?: { enabled?: boolean; mode?: string }
-    repetitionGuard?: { enabled?: boolean; mode?: string }
-    agenticDepth?: { enabled?: boolean; mode?: string }
-    fanoutRate?: { enabled?: boolean; mode?: string }
+    loopDetection?: { enabled?: boolean; mode?: string; windowMs?: number }
+    repetitionGuard?: { enabled?: boolean; mode?: string; maxRepeats?: number; windowMs?: number }
+    agenticDepth?: { enabled?: boolean; mode?: string; maxPerMinute?: number }
+    fanoutRate?: { enabled?: boolean; mode?: string; softLimit?: number; hardLimit?: number }
   }
 }
 
@@ -689,7 +689,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string } }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string }; monitoring?: AgentConfig['monitoring'] }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

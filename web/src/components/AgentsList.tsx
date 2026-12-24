@@ -465,6 +465,152 @@ export function AgentsList() {
    Agent Detail Panel (right side)
    ═══════════════════════════════════════════════════════════════ */
 
+// ─── Monitoring Config Editor ────────────────────────
+
+function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: () => void }) {
+  const defaults = {
+    toolDistribution: true, outcome: true, volume: true, sequence: true, riskProfile: true,
+    loopDetection: { enabled: true, mode: 'observe', windowMs: 60000 },
+    repetitionGuard: { enabled: true, mode: 'observe', maxRepeats: 5, windowMs: 30000 },
+    agenticDepth: { enabled: true, mode: 'observe', maxPerMinute: 20 },
+    fanoutRate: { enabled: true, mode: 'observe', softLimit: 10, hardLimit: 25 },
+  }
+  const m = { ...defaults, ...agent.monitoring }
+  const [saving, setSaving] = useState(false)
+
+  const save = async (patch: Partial<typeof m>) => {
+    setSaving(true)
+    try {
+      await updateAgent(agent.id, { monitoring: { ...m, ...patch } } as any)
+      onUpdate()
+    } catch { /* ignore */ }
+    setSaving(false)
+  }
+
+  const driftDims = [
+    ['toolDistribution', 'Tool distribution'] as const,
+    ['outcome', 'Outcome'] as const,
+    ['volume', 'Volume'] as const,
+    ['sequence', 'Sequence'] as const,
+    ['riskProfile', 'Risk profile'] as const,
+  ]
+
+  const lc = { ...defaults.loopDetection, ...m.loopDetection }
+  const rc = { ...defaults.repetitionGuard, ...m.repetitionGuard }
+  const dc = { ...defaults.agenticDepth, ...m.agenticDepth }
+  const fc = { ...defaults.fanoutRate, ...m.fanoutRate }
+
+  return (
+    <div>
+      <SectionHeader title="Monitoring" description="Behavioral dimensions and safety rails tracked for this agent." />
+
+      <div className="text-xs text-muted-foreground font-semibold mb-1.5">Drift Dimensions</div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs mb-3">
+        {driftDims.map(([key, label]) => {
+          const on = (m as Record<string, unknown>)[key] !== false
+          return (
+            <label key={key} className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={on} disabled={saving}
+                className="accent-primary w-3.5 h-3.5"
+                onChange={e => save({ [key]: e.target.checked })} />
+              <span className={on ? 'text-foreground' : 'text-muted-foreground'}>{label}</span>
+            </label>
+          )
+        })}
+      </div>
+
+      <div className="text-xs text-muted-foreground font-semibold mb-1.5">Safety Rails</div>
+      <div className="space-y-2.5">
+        {/* Loop Detection */}
+        <div className="flex items-center gap-3 text-xs">
+          <input type="checkbox" checked={lc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
+            onChange={e => save({ loopDetection: { ...lc, enabled: e.target.checked } })} />
+          <span className={cn("w-28", lc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Loop detection</span>
+          {lc.enabled && (
+            <>
+              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={lc.mode}
+                onChange={e => save({ loopDetection: { ...lc, mode: e.target.value } })}>
+                <option value="observe">observe</option>
+                <option value="block">block</option>
+              </select>
+              <span className="text-muted-foreground">window</span>
+              <input type="number" className="w-14 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+                value={lc.windowMs / 1000} onChange={e => save({ loopDetection: { ...lc, windowMs: Number(e.target.value) * 1000 } })} />
+              <span className="text-muted-foreground">s</span>
+            </>
+          )}
+        </div>
+
+        {/* Repetition Guard */}
+        <div className="flex items-center gap-3 text-xs">
+          <input type="checkbox" checked={rc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
+            onChange={e => save({ repetitionGuard: { ...rc, enabled: e.target.checked } })} />
+          <span className={cn("w-28", rc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Repetition guard</span>
+          {rc.enabled && (
+            <>
+              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={rc.mode}
+                onChange={e => save({ repetitionGuard: { ...rc, mode: e.target.value } })}>
+                <option value="observe">observe</option>
+                <option value="block">block</option>
+              </select>
+              <span className="text-muted-foreground">max</span>
+              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+                value={rc.maxRepeats} onChange={e => save({ repetitionGuard: { ...rc, maxRepeats: Number(e.target.value) } })} />
+              <span className="text-muted-foreground">in</span>
+              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+                value={rc.windowMs / 1000} onChange={e => save({ repetitionGuard: { ...rc, windowMs: Number(e.target.value) * 1000 } })} />
+              <span className="text-muted-foreground">s</span>
+            </>
+          )}
+        </div>
+
+        {/* Agentic Depth */}
+        <div className="flex items-center gap-3 text-xs">
+          <input type="checkbox" checked={dc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
+            onChange={e => save({ agenticDepth: { ...dc, enabled: e.target.checked } })} />
+          <span className={cn("w-28", dc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Agentic depth</span>
+          {dc.enabled && (
+            <>
+              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={dc.mode}
+                onChange={e => save({ agenticDepth: { ...dc, mode: e.target.value } })}>
+                <option value="observe">observe</option>
+                <option value="block">block</option>
+              </select>
+              <span className="text-muted-foreground">limit</span>
+              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+                value={dc.maxPerMinute} onChange={e => save({ agenticDepth: { ...dc, maxPerMinute: Number(e.target.value) } })} />
+              <span className="text-muted-foreground">/min</span>
+            </>
+          )}
+        </div>
+
+        {/* Fan-out Rate */}
+        <div className="flex items-center gap-3 text-xs">
+          <input type="checkbox" checked={fc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
+            onChange={e => save({ fanoutRate: { ...fc, enabled: e.target.checked } })} />
+          <span className={cn("w-28", fc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Fan-out rate</span>
+          {fc.enabled && (
+            <>
+              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={fc.mode}
+                onChange={e => save({ fanoutRate: { ...fc, mode: e.target.value } })}>
+                <option value="observe">observe</option>
+                <option value="block">block</option>
+              </select>
+              <span className="text-muted-foreground">soft</span>
+              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+                value={fc.softLimit} onChange={e => save({ fanoutRate: { ...fc, softLimit: Number(e.target.value) } })} />
+              <span className="text-muted-foreground">hard</span>
+              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+                value={fc.hardLimit} onChange={e => save({ fanoutRate: { ...fc, hardLimit: Number(e.target.value) } })} />
+              <span className="text-muted-foreground">/s</span>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, authIssuer, onDelete, onRotateToken, onUpdate }: {
   agent: AgentConfig
   rules: RuleEntry[]
@@ -1121,58 +1267,8 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
           </div>
         )}
 
-        {/* Monitoring Config */}
-        <div>
-          <SectionHeader title="Monitoring" description="Behavioral dimensions and safety rails tracked for this agent. All enabled by default." />
-          {(() => {
-            const m = agent.monitoring || { toolDistribution: true, outcome: true, volume: true, sequence: true, riskProfile: true }
-            return (
-              <div className="space-y-2">
-                <div className="text-xs text-muted-foreground font-semibold">Drift Dimensions</div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                  {[
-                    ['toolDistribution', 'Tool distribution'],
-                    ['outcome', 'Outcome'],
-                    ['volume', 'Volume'],
-                    ['sequence', 'Sequence'],
-                    ['riskProfile', 'Risk profile'],
-                  ].map(([key, label]) => (
-                    <span key={key} className="flex items-center gap-1">
-                      <span style={{ color: (m as Record<string, boolean>)[key] !== false ? 'var(--green)' : 'var(--red)' }}>
-                        {(m as Record<string, boolean>)[key] !== false ? '✓' : '✕'}
-                      </span>
-                      <span className="text-muted-foreground">{label}</span>
-                    </span>
-                  ))}
-                </div>
-                <div className="text-xs text-muted-foreground font-semibold mt-2">Safety Rails</div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                  {[
-                    ['loopDetection', 'Loop detection'],
-                    ['repetitionGuard', 'Repetition guard'],
-                    ['agenticDepth', 'Agentic depth'],
-                    ['fanoutRate', 'Fan-out rate'],
-                  ].map(([key, label]) => {
-                    const cfg = (m as Record<string, { enabled?: boolean; mode?: string } | undefined>)[key]
-                    const enabled = cfg?.enabled !== false
-                    const mode = cfg?.mode || 'observe'
-                    return (
-                      <span key={key} className="flex items-center gap-1">
-                        <span style={{ color: enabled ? 'var(--green)' : 'var(--red)' }}>
-                          {enabled ? '✓' : '✕'}
-                        </span>
-                        <span className="text-muted-foreground">{label}</span>
-                        {enabled && mode === 'block' && (
-                          <Badge className="text-[9px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', color: 'var(--red)', border: 'none' }}>block</Badge>
-                        )}
-                      </span>
-                    )
-                  })}
-                </div>
-              </div>
-            )
-          })()}
-        </div>
+        {/* Monitoring Config (editable) */}
+        <MonitoringEditor agent={agent} onUpdate={onUpdate} />
 
         </div>{/* end RIGHT COLUMN */}
 
