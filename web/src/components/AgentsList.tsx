@@ -364,7 +364,7 @@ export function AgentsList() {
               const overallColor = r.overallScore >= 70 ? 'var(--green)' : r.overallScore >= 40 ? 'var(--amber)' : 'var(--red)'
               return (
                 <div key={r.agentId}
-                  className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5 cursor-pointer"
+                  className="border-b border-border hover:bg-muted/30 transition-colors px-5 py-2.5 cursor-pointer gap-3"
                   style={{ display: 'grid', gridTemplateColumns: '50px 1fr 140px 140px 110px 80px', alignItems: 'center', fontSize: '13px' }}
                   onClick={() => { setViewMode('list'); setSelectedAgent(r.agentId) }}
                 >
