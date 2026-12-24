@@ -39,7 +39,7 @@ export function ContextDrawer({ collapsed, onToggle, onAgentClick, onToolClick }
         overflow: 'hidden',
       }}
     >
-      <div className="flex flex-col gap-3 p-3 overflow-y-auto flex-1 min-h-0">
+      <div className="flex flex-col gap-6 p-3 overflow-y-auto flex-1 min-h-0">
         {/* Top Agents */}
         <DrawerSection title="Top Agents" timeRange={timeRange}>
           <TopAgents onAgentClick={onAgentClick} />
