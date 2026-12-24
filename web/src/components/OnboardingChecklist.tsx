@@ -90,7 +90,7 @@ export function OnboardingChecklist() {
             </div>
             <span className={cn(
               "flex-1",
-              step.done ? "text-muted-foreground line-through" : "text-foreground"
+              step.done ? "text-muted-foreground/50" : "text-foreground"
             )}>
               {step.done ? step.doneLabel : step.label}
             </span>
