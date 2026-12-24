@@ -502,10 +502,10 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
   const fc = { ...defaults.fanoutRate, ...m.fanoutRate }
 
   const rails = [
-    { key: 'loopDetection', label: 'Loop detection', cfg: lc, detail: `${lc.windowMs / 1000}s window` },
-    { key: 'repetitionGuard', label: 'Repetition guard', cfg: rc, detail: `${rc.maxRepeats} in ${rc.windowMs / 1000}s` },
-    { key: 'agenticDepth', label: 'Agentic depth', cfg: dc, detail: `${dc.maxPerMinute}/min` },
-    { key: 'fanoutRate', label: 'Fan-out rate', cfg: fc, detail: `soft ${fc.softLimit}, hard ${fc.hardLimit}/s` },
+    { key: 'loopDetection', label: 'Loop detection', cfg: lc, detail: `${lc.windowMs / 1000}s window`, desc: 'Circular tool sequences (A→B→A)' },
+    { key: 'repetitionGuard', label: 'Repetition guard', cfg: rc, detail: `${rc.maxRepeats} in ${rc.windowMs / 1000}s`, desc: 'Same tool + args called repeatedly' },
+    { key: 'agenticDepth', label: 'Agentic depth', cfg: dc, detail: `${dc.maxPerMinute}/min`, desc: 'Model→tool cycle count per minute' },
+    { key: 'fanoutRate', label: 'Fan-out rate', cfg: fc, detail: `soft ${fc.softLimit}, hard ${fc.hardLimit}/s`, desc: 'Concurrent tool calls per second' },
   ]
 
   // Read-only view
@@ -530,16 +530,17 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
         <div className="text-xs text-muted-foreground font-semibold mb-1">Safety Rails</div>
         <div className="divide-y divide-border/50">
           {rails.map(r => (
-            <div key={r.key} className="flex items-center justify-between py-1.5 text-xs">
-              <div className="flex items-center gap-1">
-                <span style={{ color: r.cfg.enabled ? 'var(--green)' : 'var(--red)' }}>{r.cfg.enabled ? '✓' : '✕'}</span>
-                <span className="text-muted-foreground">{r.label}</span>
+            <div key={r.key} className="py-2 text-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1">
+                  <span style={{ color: r.cfg.enabled ? 'var(--green)' : 'var(--red)' }}>{r.cfg.enabled ? '✓' : '✕'}</span>
+                  <span className="text-muted-foreground">{r.label}</span>
+                </div>
+                {r.cfg.enabled && (
+                  <span className="font-mono text-muted-foreground">{r.cfg.mode} · {r.detail}</span>
+                )}
               </div>
-              {r.cfg.enabled && (
-                <span className="font-mono text-muted-foreground">
-                  {r.cfg.mode}{r.cfg.mode === 'block' ? '' : ''} · {r.detail}
-                </span>
-              )}
+              <div className="text-[11px] text-muted-foreground/60 ml-4 mt-0.5">{r.desc}</div>
             </div>
           ))}
         </div>
