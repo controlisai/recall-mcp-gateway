@@ -1171,7 +1171,56 @@ POST /admin/v1/approvals/{id}/deny
   metrics_path: /metrics</code></pre>
 <p>The Helm chart includes Prometheus annotations by default (<code>prometheus.io/scrape: "true"</code>).</p>
 
-<h3>Dashboard visibility</h3>
+<h3>Behavioral Intelligence</h3>
+<p>The gateway functions as a <b>runtime evaluation engine</b> for AI agents. Three pillars of observability with distinct visual languages:</p>
+<table>
+<tr><th>Pillar</th><th>What it detects</th><th>Visual</th></tr>
+<tr><td><b>Statistical Drift</b></td><td>Behavior changes over time (5 dimensions)</td><td>Trend bars + bands</td></tr>
+<tr><td><b>Structural Safety</b></td><td>Dangerous patterns RIGHT NOW</td><td>Status dots + limits</td></tr>
+<tr><td><b>Governance Evals</b></td><td>Are decisions and rules working?</td><td>Scorecards + grades</td></tr>
+</table>
+
+<h4>Drift Dimensions (Agent Ops → Behavioral Intelligence)</h4>
+<ul>
+<li><b>Tool distribution:</b> JSD over tool frequency histogram — detects shifts in which tools are called</li>
+<li><b>Outcome:</b> Success/failure rate deviation from EWMA baseline per tool</li>
+<li><b>Volume:</b> Call rate spikes or drops vs baseline</li>
+<li><b>Sequence:</b> Markov transition matrix — detects tool calling order changes</li>
+<li><b>Risk profile:</b> JSD over {LOW, SENSITIVE, DESTRUCTIVE} risk tier distribution</li>
+</ul>
+<p>Cold-start stages: BUILDING (0-30 calls) → SHADOW (30-100) → ACTIVE (100+). Bands: NOMINAL (&lt;0.25) → ELEVATED → HIGH → CRITICAL (≥0.75).</p>
+
+<h4>Safety Rails (Agent Ops → Behavioral Intelligence)</h4>
+<p>Real-time structural limits — observe-only by default, configurable to block per agent.</p>
+<ul>
+<li><b>Loop detection:</b> Circular tool sequences (A→B→A) in configurable window (default 60s)</li>
+<li><b>Repetition guard:</b> Same tool + args called repeatedly (default 5 in 30s)</li>
+<li><b>Agentic depth:</b> Model→tool cycle counter per minute (default 20/min)</li>
+<li><b>Fan-out rate:</b> Concurrent tool calls per second (soft 10, hard 25/s)</li>
+</ul>
+<p>Configure per agent in <b>Agents → Config → Monitoring</b>. Click the pencil icon to toggle dimensions and adjust thresholds.</p>
+
+<h4>Governance Evals</h4>
+<ul>
+<li><b>Decision Quality (E1):</b> ALLOW/BLOCK accuracy, false positive/negative rates, friction score — Agent Ops + Insights</li>
+<li><b>Capability Profile (E2):</b> Success rates by tool category and risk level, proficiency scoring — Agent Ops</li>
+<li><b>Tool Reliability (E3):</b> Cross-agent failure analysis — verdict: tool issue vs agent issue — Server Ops</li>
+<li><b>Policy Effectiveness (E4):</b> Per-rule hit rates, dead rules, friction, governance ROI — Rules page</li>
+<li><b>Comparative Ranking (E5):</b> Multi-dimensional agent ranking — Agents → Eval View toggle</li>
+</ul>
+
+<h4>Detection Features (all surfaced in dashboard)</h4>
+<ul>
+<li><b>6 alert types:</b> rate spikes, new tools, argument changes, off-hours, error spikes, signal spikes — Alerts Card in Agent Ops</li>
+<li><b>Workflow patterns:</b> Discovered n-gram tool sequences — Agent Ops</li>
+<li><b>Error correlation:</b> Tool failures correlated with preceding calls — Agent Ops</li>
+<li><b>PII data flows:</b> Entry→exit tracking across tool chains — Insights</li>
+<li><b>Argument diffs:</b> Before/after comparison on sequential tool calls — Activity detail</li>
+<li><b>Schema changes:</b> Tool additions, removals, breaking changes on refresh — Server Ops</li>
+<li><b>Cross-agent correlation:</b> Volume spike → error impact on shared servers — Server Ops</li>
+</ul>
+
+<h3>Dashboard Visibility</h3>
 <p>Current observability status is shown in <b>Settings → Observability</b>:</p>
 <ul>
 <li><b>OTel Tracing:</b> enabled/disabled with endpoint</li>

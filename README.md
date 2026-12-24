@@ -99,12 +99,27 @@ Open http://localhost:8090/dashboard — no config needed. Add MCP servers, crea
 - **Inference fallback** — togglable type-inference for zero-config onboarding; disable for strict explicit routing
 
 ### Zero-Config Detection
-- **Tool risk profiling** — CRITICAL/HIGH/MEDIUM/LOW from schema analysis
+- **Tool risk profiling** — 5 governance dimensions: risk tier, blast radius (operation-aware), reversibility, data sensitivity, authority requirement
 - **PII detection** — SSN, credit cards, emails, phone numbers in tool arguments
 - **Credential detection** — API keys, tokens, passwords in arguments
 - **Destructive SQL detection** — DELETE, DROP, TRUNCATE patterns
 - **Suspicious sequences** — data exfiltration, bulk delete, privilege escalation patterns
 - **Behavioral baselines** — EWMA-based anomaly detection with alerting
+- **Schema change detection** — detects tool additions, removals, and schema changes on upstream refresh
+
+### Behavioral Intelligence
+- **5-dimension drift scoring** — tool distribution (JSD), outcome, volume, sequence (Markov), risk distribution
+- **Structural safety rails** — loop detection, repetition guard, agentic depth limits, fan-out rate — observe or block mode per agent
+- **Per-agent monitoring config** — toggle individual drift dimensions and safety rail thresholds via dashboard
+- **Cross-agent correlation** — detects when one agent's volume spike causes errors for another on the same server
+
+### Governance Evals
+- **Decision Quality (E1)** — accuracy, false positive/negative rates, friction score per agent
+- **Agent Capability (E2)** — success rates by tool category and risk level, proficiency scoring
+- **Tool Reliability (E3)** — cross-agent failure rates with verdict (tool issue vs agent issue)
+- **Policy Effectiveness (E4)** — per-rule hit rates, dead rule detection, friction scoring, governance ROI
+- **Comparative Ranking (E5)** — multi-dimensional agent ranking with Eval View toggle
+- **Eval-driven recommendations** — high-friction rules, unreliable tools, dead rules, low-capability agents
 
 ### Governance Rules
 
@@ -167,12 +182,12 @@ Rules persist across restarts. Create from dashboard, feed actions, or YAML conf
 
 Live dashboard at `http://localhost:8090/dashboard` with sidebar navigation:
 
-- **Activity** — real-time feed of tool calls and model completions, audit history, suspicious sequences
-- **Insights** — compliance scoring (0-1000), actionable recommendations, governance gap analysis
-- **Servers** — upstream MCP servers, tools grouped by risk classification, connection history
+- **Activity** — real-time feed with safety rail badges, audit history, suspicious sequences
+- **Insights** — governance score (0-1000), recommendations (8 types), data flows, policy health, decision quality summary
+- **Servers** — upstream MCP servers, tool risk profile, tool reliability (E3), schema changes, agent impact correlation, connection history
 - **Models** — LLM providers, aliases, pricing, routing, cost tracking
-- **Agents** — identity, auth, server/model access, budget enforcement, effective permissions
-- **Rules** — MCP tool rules and model governance rules
+- **Agents** — Config tab (identity, auth, budget, monitoring config) + Ops tab (5-section behavioral intelligence: drift, safety rails, evals, governance, activity, trends) + Eval View (comparative ranking)
+- **Rules** — MCP + model rules with policy effectiveness stats bar (hit rates, dead/friction detection, ROI)
 - **Settings** — gateway config, auth, webhooks, observability
 - **Docs** — built-in guides and API reference
 
@@ -317,6 +332,22 @@ auth_server:                   # optional — enables JWT auth
 | `/admin/v1/models/budget/status` | GET | Per-agent budget spend vs. caps |
 | `/admin/v1/models/routing` | GET | Per-agent model routing |
 | `/admin/v1/models/config` | GET/PUT | Global model settings |
+
+**Governance Evals:**
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/admin/v1/agents/:id/drift` | GET | 5-dimension drift scoring |
+| `/admin/v1/agents/:id/decision-quality` | GET | Decision accuracy, FP/FN rates |
+| `/admin/v1/agents/:id/capability` | GET | Proficiency by category + risk |
+| `/admin/v1/agents/:id/safety-rails` | GET | Safety rail status per agent |
+| `/admin/v1/agents/:id/compliance` | GET | Governance score + 3 pillars |
+| `/admin/v1/agents/rankings` | GET | Comparative agent rankings |
+| `/admin/v1/tool-reliability/:server` | GET | Cross-agent tool failure analysis |
+| `/admin/v1/stats/rules` | GET | Per-rule hit rates, friction, ROI |
+| `/admin/v1/alerts/recent` | GET | Recent anomaly alerts |
+| `/admin/v1/data-flows` | GET | PII data flow tracking |
+| `/admin/v1/evals/decision-quality-summary` | GET | System-wide decision accuracy |
 
 The dashboard also exposes `/ws/audit` (SSE live feed) when `dashboard: true` is configured.
 
