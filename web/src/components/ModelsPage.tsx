@@ -278,7 +278,7 @@ function ProvidersTab({ providers, summary, selectedProvider, selected, onSelect
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }} className="bg-card">
       {/* Left: Provider list */}
-      <div style={{ width: '260px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
+      <div style={{ width: '200px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
         {providers.map(p => {
           const isSelected = p.name === selectedProvider
           const cost = providerCost(p.name)
