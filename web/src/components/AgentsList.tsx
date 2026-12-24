@@ -555,14 +555,12 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
       </SectionHeader>
 
       <div className="text-xs text-muted-foreground font-semibold mb-1.5">Drift Dimensions</div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs mb-3">
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs mb-4">
         {driftDims.map(([key, label]) => {
           const on = (m as Record<string, unknown>)[key] !== false
           return (
-            <label key={key} className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={on} disabled={saving}
-                className="accent-primary w-3.5 h-3.5"
-                onChange={e => save({ [key]: e.target.checked })} />
+            <label key={key} className="flex items-center gap-2 cursor-pointer">
+              <Switch checked={on} disabled={saving} onCheckedChange={v => save({ [key]: v })} />
               <span className={on ? 'text-foreground' : 'text-muted-foreground'}>{label}</span>
             </label>
           )
@@ -570,20 +568,19 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
       </div>
 
       <div className="text-xs text-muted-foreground font-semibold mb-1.5">Safety Rails</div>
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         {/* Loop Detection */}
         <div className="flex items-center gap-3 text-xs">
-          <input type="checkbox" checked={lc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
-            onChange={e => save({ loopDetection: { ...lc, enabled: e.target.checked } })} />
+          <Switch checked={lc.enabled} disabled={saving} onCheckedChange={v => save({ loopDetection: { ...lc, enabled: v } })} />
           <span className={cn("w-28", lc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Loop detection</span>
           {lc.enabled && (
             <>
-              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={lc.mode}
-                onChange={e => save({ loopDetection: { ...lc, mode: e.target.value } })}>
-                <option value="observe">observe</option><option value="block">block</option>
-              </select>
+              <Select value={lc.mode} onValueChange={v => save({ loopDetection: { ...lc, mode: v } })}>
+                <SelectTrigger className="h-7 w-24 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
+              </Select>
               <span className="text-muted-foreground">window</span>
-              <input type="number" className="w-14 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+              <Input type="number" className="w-14 h-7 text-xs font-mono text-right"
                 value={lc.windowMs / 1000} onChange={e => save({ loopDetection: { ...lc, windowMs: Number(e.target.value) * 1000 } })} />
               <span className="text-muted-foreground">s</span>
             </>
@@ -591,20 +588,19 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
         </div>
         {/* Repetition Guard */}
         <div className="flex items-center gap-3 text-xs">
-          <input type="checkbox" checked={rc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
-            onChange={e => save({ repetitionGuard: { ...rc, enabled: e.target.checked } })} />
+          <Switch checked={rc.enabled} disabled={saving} onCheckedChange={v => save({ repetitionGuard: { ...rc, enabled: v } })} />
           <span className={cn("w-28", rc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Repetition guard</span>
           {rc.enabled && (
             <>
-              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={rc.mode}
-                onChange={e => save({ repetitionGuard: { ...rc, mode: e.target.value } })}>
-                <option value="observe">observe</option><option value="block">block</option>
-              </select>
+              <Select value={rc.mode} onValueChange={v => save({ repetitionGuard: { ...rc, mode: v } })}>
+                <SelectTrigger className="h-7 w-24 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
+              </Select>
               <span className="text-muted-foreground">max</span>
-              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
                 value={rc.maxRepeats} onChange={e => save({ repetitionGuard: { ...rc, maxRepeats: Number(e.target.value) } })} />
               <span className="text-muted-foreground">in</span>
-              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
                 value={rc.windowMs / 1000} onChange={e => save({ repetitionGuard: { ...rc, windowMs: Number(e.target.value) * 1000 } })} />
               <span className="text-muted-foreground">s</span>
             </>
@@ -612,17 +608,16 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
         </div>
         {/* Agentic Depth */}
         <div className="flex items-center gap-3 text-xs">
-          <input type="checkbox" checked={dc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
-            onChange={e => save({ agenticDepth: { ...dc, enabled: e.target.checked } })} />
+          <Switch checked={dc.enabled} disabled={saving} onCheckedChange={v => save({ agenticDepth: { ...dc, enabled: v } })} />
           <span className={cn("w-28", dc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Agentic depth</span>
           {dc.enabled && (
             <>
-              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={dc.mode}
-                onChange={e => save({ agenticDepth: { ...dc, mode: e.target.value } })}>
-                <option value="observe">observe</option><option value="block">block</option>
-              </select>
+              <Select value={dc.mode} onValueChange={v => save({ agenticDepth: { ...dc, mode: v } })}>
+                <SelectTrigger className="h-7 w-24 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
+              </Select>
               <span className="text-muted-foreground">limit</span>
-              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
                 value={dc.maxPerMinute} onChange={e => save({ agenticDepth: { ...dc, maxPerMinute: Number(e.target.value) } })} />
               <span className="text-muted-foreground">/min</span>
             </>
@@ -630,20 +625,19 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
         </div>
         {/* Fan-out Rate */}
         <div className="flex items-center gap-3 text-xs">
-          <input type="checkbox" checked={fc.enabled} disabled={saving} className="accent-primary w-3.5 h-3.5"
-            onChange={e => save({ fanoutRate: { ...fc, enabled: e.target.checked } })} />
+          <Switch checked={fc.enabled} disabled={saving} onCheckedChange={v => save({ fanoutRate: { ...fc, enabled: v } })} />
           <span className={cn("w-28", fc.enabled ? 'text-foreground' : 'text-muted-foreground')}>Fan-out rate</span>
           {fc.enabled && (
             <>
-              <select className="text-xs bg-background border border-border rounded px-1.5 py-0.5" value={fc.mode}
-                onChange={e => save({ fanoutRate: { ...fc, mode: e.target.value } })}>
-                <option value="observe">observe</option><option value="block">block</option>
-              </select>
+              <Select value={fc.mode} onValueChange={v => save({ fanoutRate: { ...fc, mode: v } })}>
+                <SelectTrigger className="h-7 w-24 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
+              </Select>
               <span className="text-muted-foreground">soft</span>
-              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
                 value={fc.softLimit} onChange={e => save({ fanoutRate: { ...fc, softLimit: Number(e.target.value) } })} />
               <span className="text-muted-foreground">hard</span>
-              <input type="number" className="w-10 text-xs font-mono bg-background border border-border rounded px-1.5 py-0.5 text-right"
+              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
                 value={fc.hardLimit} onChange={e => save({ fanoutRate: { ...fc, hardLimit: Number(e.target.value) } })} />
               <span className="text-muted-foreground">/s</span>
             </>
