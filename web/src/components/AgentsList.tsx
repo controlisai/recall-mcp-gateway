@@ -403,7 +403,7 @@ export function AgentsList() {
       {viewMode === 'list' && agents.length > 0 && (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }} className="bg-card border-t border-border">
           {/* Left: Agent list */}
-          <div style={{ width: '200px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
+          <div style={{ width: '225px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
             {agents.map(agent => {
               const isSelected = agent.id === selectedAgent
               const calls = agentCounts[agent.id] || 0

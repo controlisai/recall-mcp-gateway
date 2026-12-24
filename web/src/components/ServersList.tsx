@@ -412,7 +412,7 @@ export function ServersList() {
       {servers.length > 0 && (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }} className="bg-card border-t border-border">
           {/* Left: Server list */}
-          <div style={{ width: '200px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
+          <div style={{ width: '225px', flexShrink: 0, overflow: 'auto', borderRight: '1px solid var(--border)' }}>
             {servers.map(server => {
               const sColor = statusColor(server.status)
               const isSelected = server.name === selectedServer
