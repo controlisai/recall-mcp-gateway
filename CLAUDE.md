@@ -21,7 +21,8 @@ internal/
     anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
     ollama/                  Ollama adapter (OpenAI-compat passthrough)
   upstream/                  Upstream MCP server pool: mcp-go client wrapper, circuit breaker,
-                             auto-reconnect, idle cleanup, merged tool registry
+                             auto-reconnect, idle cleanup, merged tool registry,
+                             schema change detection (DiffTools on refresh)
   config/                    YAML config loading, validation, persistence
   audit/                     AuditStore interface + SQLite (default) and JSONL/memory impls.
                              Compliance score persistence (global + per-agent). outcome_status
@@ -29,7 +30,8 @@ internal/
   detect/                    Zero-config auto-detection: tool risk profiling (operational +
                              governance 5-dimension classification), content regex (PII, creds,
                              SQL), suspicious sequences, workflow discovery, argument diffing,
-                             PII data flow tracking, error correlation
+                             PII data flow tracking, error correlation,
+                             structural safety rails (loop, repetition, depth, fan-out)
   governance/                Governance domain group — all policy and rule evaluation
     rules/                   First-match-wins rule engine with glob matching + sliding-window
                              rate limiter per (agent, tool)
@@ -37,16 +39,21 @@ internal/
     policies/                Attribute-based policy evaluation (Phase 3B placeholder)
     governance.go            Protocol-agnostic Evaluator interface, Decision, EvaluationRequest
   baseline/                  EWMA behavioral baselines per (agent, tool) + server latency.
-                             Drift scoring (JSD, outcome, volume). JSON file persistence.
+                             Drift scoring (5 dimensions: JSD, outcome, volume, sequence,
+                             risk distribution). Cross-agent correlation tracker.
+                             JSON file persistence.
   alerts/                    6 anomaly types with cooldown + webhook delivery
   approval/                  In-memory pending approvals with TTL + reviewer webhooks
-  recommend/                 4 deterministic recommendation generators + optional LLM,
-                             apply/dismiss actions
+  recommend/                 8 recommendation generators (4 deterministic + 4 eval-driven:
+                             high_friction_rule, unreliable_tool, dead_rules,
+                             low_capability_agent) + optional LLM, apply/dismiss actions
   review/                    Tool review/acknowledgment tracking
   engine/                    Recall engine /decide bridge (connected mode only)
   platform/                  Console-api client for agent health, drift, orgs (connected mode)
   dashboard/                 go:embed React v2 dashboard + SSE feed
-  admin/                     Admin REST API handlers (health, status, reload, rules, approvals, etc.)
+  admin/                     Admin REST API handlers (health, status, reload, rules, approvals,
+                             alerts, tool reliability, rules stats, agent rankings,
+                             decision quality summary, server schema changes)
   auth/                      5 upstream auth providers: bearer, basic, headers, oauth_client_credentials, mtls
   tracing/                   OpenTelemetry trace setup (OTLP exporter)
   sanitize/                  Credential redaction for audit/logs
@@ -431,7 +438,7 @@ All drift is strictly per-agent. Agent A calling `execute_sql` and Agent B calli
 | **Single-pod (PostgreSQL)** | `postgres.url` set, no `redis` | PostgreSQL | none | Single node, PG durability |
 | **Multi-pod** | `postgres.url` + `redis.url` | PostgreSQL (shared) | rate limit + SSE only | Production HA |
 
-### Database Tables (17 tables, identical schema on both backends)
+### Database Tables (20 tables, identical schema on both backends)
 
 | Table | Contents |
 |-------|----------|
@@ -524,7 +531,7 @@ web/
 - Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
 - Light + dark themes via `data-theme` attribute
 
-**Migration status:** Activity (all 3 tabs), Insights, Rules, Settings, Docs, Models pages are fully redesigned with shadcn/Tailwind. Agents and Servers now have Config/Ops tabs with governance observability (Phase 3A). Agent Ops is being restructured into 5 grouped sections (Behavioral Intelligence, Evals, Governance, Activity, Trends) per `docs/plan-advanced-observability.md`. Server Ops: health strip, risk profile, coverage, call activity, top callers, connection history. FeedRow, FeedList, AgentPanel, StatsStrip still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files. SettingsTab has native `<select>`/`<input>` elements in the Platform Connection section that should be converted to shadcn.
+**Migration status:** All pages fully redesigned with shadcn/Tailwind. Agent Ops: 5 grouped sections (Behavioral Intelligence with DriftCard + SafetyRailsCard + WorkflowPatternsCard + ErrorCorrelationCard, Evals with DecisionQualityCard + CapabilityProfileCard, Governance with CoverageCard + RiskProfileCard, Activity with ActivityCard + AlertsCard, Trends with GovernanceTrendChart + ModelCostCard). Server Ops: health strip, risk profile, tool reliability (E3), governance coverage, call activity, top callers, connection history, schema changes (C6), agent impact correlation (D1). Rules page: policy effectiveness stats bar (E4) with per-rule hit counts and status. Agents list: Eval View toggle (E5) with multi-dimensional ranking table. Insights: governance score, data flows, policy health, decision quality summary, PII in prompts. Agent Config: MonitoringEditor with per-agent drift dimension toggles + safety rail config (shadcn Switch/Select/Input). Activity feed: safety rail badges on entries. FeedRow, FeedList, AgentPanel, StatsStrip still use `MONO` constant and inline `fontFamily` — convert to `font-mono` class when touching these files.
 
 **CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors. The `html, body { overflow: hidden }` prevents viewport-level scrollbar shifts.
 
@@ -538,7 +545,7 @@ web/
 - **Tool Name Display**: Use `displayToolName(toolName, serverName)` to strip server prefix when displaying under server groups. Prefix is required in MCP protocol for collision disambiguation.
 - **ModelsPage** (`web/src/components/ModelsPage.tsx`): Full Models page with 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers with Config/Ops sub-tabs.
 - **AgentOpsCards** (`web/src/components/AgentOpsCards.tsx`): Agent Operations tab with 5 grouped sections — BEHAVIORAL INTELLIGENCE (DriftCard with 5 dimensions, SafetyRailsCard, WorkflowPatternsCard, ErrorCorrelationCard), EVALS (DecisionQualityCard, CapabilityProfileCard), GOVERNANCE (CoverageCard, RiskProfileCard), ACTIVITY (ActivityCard, AlertsCard), TRENDS (ComplianceTrendChart, ModelCostCard). Compliance strip at top (OpsStatChip with pillar grouping). Three visual languages: trend bars (drift), status dots (safety), scorecards (evals). Progressive disclosure — workflow/error/eval cards hidden until data exists. Empty states on every card with contextual messaging. Exports `ComplianceBandBadge`, `OpsHeader`, `AgentOperationsV2`.
-- **ServerOpsCards** (`web/src/components/ServerOpsCards.tsx`): Server Operations tab — health strip, risk profile (DistributionBar), governance coverage, call activity (ActivityBar + HourlyChart), top callers, connection history. Exports reusable `DistributionBar`, `ActivityBar`, `HourlyChart`.
+- **ServerOpsCards** (`web/src/components/ServerOpsCards.tsx`): Server Operations tab — health strip, risk profile (DistributionBar), governance coverage, tool reliability (E3 — cross-agent failure analysis with verdict), call activity (ActivityBar + HourlyChart), top callers, connection history, schema changes (C6 — ADDED/REMOVED/CHANGED), agent impact correlation (D1 — progressive disclosure). Exports reusable `DistributionBar`, `ActivityBar`, `HourlyChart`.
 
 ### Standardized UI Primitives
 
