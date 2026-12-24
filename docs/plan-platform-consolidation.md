@@ -479,3 +479,41 @@ Already have approval workflows (elicitation, admin HITL, delegation). This wire
 | Multi-user RBAC | 4 | Enterprise |
 | SSO/OIDC | 4 | Enterprise |
 | Compliance Exports | 4 | Enterprise |
+
+---
+
+## Step 4: Enterprise Features (Future Backlog)
+
+Items identified during Advanced Observability and Claude Code gateway integration work. To be implemented in future sessions.
+
+### Claude Code LLM Gateway Enhancements
+
+| Feature | Priority | Context |
+|---------|----------|---------|
+| **`/login` or `/register` endpoint** | Medium | OAuth-based developer self-registration. Enables subscription passthrough Mode 2 without MCP. Similar to Bifrost's `/login` flow. Currently, subscription passthrough requires MCP to be configured for agent identity. |
+| **SSO self-registration** | Medium | Developer authenticates via corporate SSO/OIDC → gateway auto-creates agent with org-default budget/rules → token returned. Scales to 50+ developers without admin creating tokens manually. |
+| **Agent groups / teams** | High | Group developer agents (e.g., "engineering-team", "data-team") for collective budget caps, shared rules, and dashboard rollup. Currently each developer is a separate agent — at 20+ agents the list becomes hard to manage. Consider: group-level budgets, group-level rules, collapsed view in dashboard. |
+| **Bulk agent provisioning API** | Low | `POST /admin/v1/agents/bulk` accepting array of agent configs. Interim solution before SSO self-registration. |
+
+### Dashboard & UX Enhancements
+
+| Feature | Priority | Context |
+|---------|----------|---------|
+| **Agent deletion with rule check** | Medium | Warn or block when deleting an agent that has active rules referencing it. Currently allows delete with orphaned rules. |
+| **Dashboard RBAC** | High | Currently single `dashboard_auth` credential. Need: admin role (full access), viewer role (read-only), agent role (own agent only). Required for enterprise where developers should see their own stats but not others'. |
+| **Token banner UX** | Low | After creating an agent, the token banner could be presented as a modal or toast instead of a full-width bar. |
+
+### Governance Enhancements
+
+| Feature | Priority | Context |
+|---------|----------|---------|
+| **Phase 3B: Attribute-based policy engine** | High | Policy rules with attribute conditions (IF intent:riskTier == DESTRUCTIVE → BLOCK). Detailed in this plan above. |
+| **Phase 3C: Governance profiles** | Medium | Configuration groups for different governance postures. Bridges to enterprise multi-context. |
+| **PII redaction (not just detection)** | Medium | Currently gateway detects PII but doesn't redact. Enterprise feature: AES tokenization before forwarding to upstream. |
+
+### Infrastructure
+
+| Feature | Priority | Context |
+|---------|----------|---------|
+| **HTTP forward proxy mode** | Low | Gateway acts as HTTP proxy (configure `HTTP_PROXY` in apps) to intercept ALL outbound LLM calls regardless of destination. Alternative to `ANTHROPIC_BASE_URL` for platforms that don't support custom base URLs. |
+| **Admin endpoint auth** | Medium | Per-handler auth checking (AdminAuthChecker) on write endpoints. Currently admin endpoints rely on dashboard session cookie. Pre-existing gap identified during Phase 1 security review. |

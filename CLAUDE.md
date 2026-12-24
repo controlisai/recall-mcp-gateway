@@ -140,6 +140,22 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 
 Connected mode code (`internal/engine/`, `internal/platform/`) is in the repo but inert unless `engine_url` is configured with a Recall Platform subscription.
 
+## Claude Code LLM Gateway (planned)
+
+The gateway will support Anthropic-native `/v1/messages` passthrough, enabling Claude Code to route all LLM calls through the gateway via `ANTHROPIC_BASE_URL`. Two billing modes:
+- **API key mode**: gateway holds Anthropic API keys, pay-per-token, full budget enforcement
+- **Subscription passthrough**: developer's claude.ai login token forwarded unchanged, subscription billing, governance + audit
+
+Agent identity for subscription passthrough established via MCP `tools/list` on session startup (session→agent mapping via `X-Claude-Code-Session-Id`). Session store: in-memory (standalone) or Redis (multi-pod).
+
+**Implementation plan:** `/Users/kiranpichika/.claude/plans/composed-finding-cocoa.md`
+
+**Future enhancements (Step 4 in `docs/plan-platform-consolidation.md`):**
+- `/login` endpoint for subscription passthrough without MCP
+- SSO self-registration for enterprise agent provisioning at scale
+- Agent groups/teams for collective budgets and dashboard rollup
+- Dashboard RBAC (admin/viewer/agent roles)
+
 ## Key Design Decisions
 
 1. **Detect first, block later** — default is observe mode, signals shown, nothing blocked
