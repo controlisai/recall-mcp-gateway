@@ -337,7 +337,8 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			AuthMethod             string   `json:"authMethod,omitempty"`
 			AllowedModelAccess     *[]config.ModelAccessEntry `json:"allowedModelAccess"` // null=unrestricted, []=locked, entries=restricted
 			DefaultModel           string                     `json:"defaultModel,omitempty"`
-			Budget                 *config.ModelBudget `json:"budget,omitempty"`
+			Budget                 *config.ModelBudget      `json:"budget,omitempty"`
+			Monitoring             *config.MonitoringConfig `json:"monitoring,omitempty"`
 			ComplianceBand         string `json:"complianceBand,omitempty"`
 			ComplianceScore        int    `json:"complianceScore,omitempty"`
 			ComplianceTrend        string `json:"complianceTrend,omitempty"` // improving, stable, declining
@@ -392,6 +393,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				AllowedModelAccess:     modelAccessPtr,
 				DefaultModel:           a.DefaultModel,
 				Budget:                 a.Budget,
+				Monitoring:             a.Monitoring,
 			}
 			if info, ok := complianceBands[a.ID]; ok {
 				resp.ComplianceBand = info.Band
