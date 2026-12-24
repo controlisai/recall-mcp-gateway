@@ -581,7 +581,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
                 <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
               </Select>
               <span className="text-muted-foreground">window</span>
-              <Input type="number" className="w-14 h-7 text-xs font-mono text-right"
+              <Input type="number" className="w-16 h-7 text-xs font-mono text-center"
                 value={lc.windowMs / 1000} onChange={e => save({ loopDetection: { ...lc, windowMs: Number(e.target.value) * 1000 } })} />
               <span className="text-muted-foreground">s</span>
             </>
@@ -598,10 +598,10 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
                 <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
               </Select>
               <span className="text-muted-foreground">max</span>
-              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
+              <Input type="number" className="w-16 h-7 text-xs font-mono text-center"
                 value={rc.maxRepeats} onChange={e => save({ repetitionGuard: { ...rc, maxRepeats: Number(e.target.value) } })} />
               <span className="text-muted-foreground">in</span>
-              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
+              <Input type="number" className="w-16 h-7 text-xs font-mono text-center"
                 value={rc.windowMs / 1000} onChange={e => save({ repetitionGuard: { ...rc, windowMs: Number(e.target.value) * 1000 } })} />
               <span className="text-muted-foreground">s</span>
             </>
@@ -618,7 +618,7 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
                 <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
               </Select>
               <span className="text-muted-foreground">limit</span>
-              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
+              <Input type="number" className="w-16 h-7 text-xs font-mono text-center"
                 value={dc.maxPerMinute} onChange={e => save({ agenticDepth: { ...dc, maxPerMinute: Number(e.target.value) } })} />
               <span className="text-muted-foreground">/min</span>
             </>
@@ -635,10 +635,10 @@ function MonitoringEditor({ agent, onUpdate }: { agent: AgentConfig; onUpdate: (
                 <SelectContent><SelectItem value="observe">observe</SelectItem><SelectItem value="block">block</SelectItem></SelectContent>
               </Select>
               <span className="text-muted-foreground">soft</span>
-              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
+              <Input type="number" className="w-16 h-7 text-xs font-mono text-center"
                 value={fc.softLimit} onChange={e => save({ fanoutRate: { ...fc, softLimit: Number(e.target.value) } })} />
               <span className="text-muted-foreground">hard</span>
-              <Input type="number" className="w-12 h-7 text-xs font-mono text-right"
+              <Input type="number" className="w-16 h-7 text-xs font-mono text-center"
                 value={fc.hardLimit} onChange={e => save({ fanoutRate: { ...fc, hardLimit: Number(e.target.value) } })} />
               <span className="text-muted-foreground">/s</span>
             </>
