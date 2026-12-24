@@ -38,10 +38,10 @@ export function OnboardingChecklist() {
   const steps: Step[] = [
     { id: 'proxy', label: 'Proxy running', doneLabel: 'Proxy running', done: true, icon: <Radio size={14} /> },
     { id: 'servers', label: 'Connect MCP servers', doneLabel: 'MCP servers connected', done: servers.length > 0, action: { label: 'Add server', hash: '#servers' }, icon: <Server size={14} /> },
+    { id: 'provider', label: 'Configure a model provider', doneLabel: 'Model provider configured', done: hasProvider, action: { label: 'Add provider', hash: '#models' }, icon: <Cpu size={14} /> },
+    { id: 'agent', label: 'Create an agent with token', doneLabel: 'Agent created', done: hasAgentToken, action: { label: 'Create agent', hash: '#agents' }, icon: <Bot size={14} /> },
     { id: 'calls', label: 'Make your first tool call', doneLabel: 'Tool calls received', done: totalCount > 0, action: { label: 'How to connect', hash: '#docs' }, icon: <Zap size={14} /> },
     { id: 'rule', label: 'Add a governance rule', doneLabel: 'Rules configured', done: hasRules, action: { label: 'Add rule', hash: '#rules' }, icon: <Shield size={14} /> },
-    { id: 'agent', label: 'Create an agent with token', doneLabel: 'Agent created', done: hasAgentToken, action: { label: 'Create agent', hash: '#agents' }, icon: <Bot size={14} /> },
-    { id: 'provider', label: 'Configure a model provider', doneLabel: 'Model provider configured', done: hasProvider, action: { label: 'Add provider', hash: '#models' }, icon: <Cpu size={14} /> },
   ]
 
   const doneCount = steps.filter(s => s.done).length
