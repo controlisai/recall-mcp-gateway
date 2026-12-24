@@ -30,6 +30,12 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
 )
 
+// SessionMapper maps Claude Code session IDs to gateway agent IDs.
+// Used by the Anthropic passthrough handler to correlate MCP and LLM calls.
+type SessionMapper interface {
+	Set(sessionID, agentID string)
+}
+
 // Server is the agent-facing MCP proxy server.
 type Server struct {
 	pool          *upstream.Pool
@@ -66,6 +72,7 @@ type Server struct {
 	alertWebhook  *alerts.WebhookSender
 	safety        *detect.SafetyMonitor
 	correlation   *baseline.CorrelationTracker
+	sessionStore  SessionMapper // maps X-Claude-Code-Session-Id → agentID for Anthropic passthrough
 	skipLocalRules bool   // skip proxy rules when engine bridge is connected
 	clientTTLMs    int64  // TTL in ms for ListTools response to clients
 	sessionClients    sync.Map // sessionID -> client name (from MCP initialize)
@@ -98,6 +105,7 @@ type ServerConfig struct {
 	AlertWebhook   *alerts.WebhookSender
 	SafetyMonitor      *detect.SafetyMonitor
 	CorrelationTracker *baseline.CorrelationTracker
+	SessionStore       SessionMapper // maps session→agent for Anthropic passthrough
 	SkipLocalRules     bool   // skip proxy rules when engine connected (default true)
 	ClientTTLMs    int64  // TTL in ms for ListTools response to clients (default 30000)
 }
@@ -140,6 +148,7 @@ func NewServer(cfg ServerConfig) *Server {
 		alertWebhook:   cfg.AlertWebhook,
 		safety:         cfg.SafetyMonitor,
 		correlation:    cfg.CorrelationTracker,
+		sessionStore:  cfg.SessionStore,
 		skipLocalRules: cfg.SkipLocalRules,
 		clientTTLMs:    cfg.ClientTTLMs,
 	}
@@ -344,6 +353,9 @@ func (s *Server) SafetyMonitor() *detect.SafetyMonitor { return s.safety }
 // CorrelationTracker returns the cross-agent correlation tracker.
 func (s *Server) CorrelationTracker() *baseline.CorrelationTracker { return s.correlation }
 
+// SetSessionStore sets the session mapper for Claude Code session→agent correlation.
+func (s *Server) SetSessionStore(ss SessionMapper) { s.sessionStore = ss }
+
 
 // UnusedTools returns the unused tool tracker.
 func (s *Server) UnusedTools() *detect.UnusedToolTracker { return s.unusedTools }
@@ -467,6 +479,13 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 		// Unified agent resolution: Bearer token → _meta.clientInfo → session → anonymous
 		resolution := resolveAgent(ctx, &s.sessionClients)
 		agentID := resolution.AgentID
+
+		// Capture X-Claude-Code-Session-Id → agentID mapping for Anthropic passthrough
+		if s.sessionStore != nil && agentID != "" && agentID != "anonymous" {
+			if sid, ok := ctx.Value(claudeSessionIDKey).(string); ok && sid != "" {
+				s.sessionStore.Set(sid, agentID)
+			}
+		}
 
 		// Anonymous mode enforcement
 		// Auto-register agent discovered from modern _meta.clientInfo
@@ -1246,8 +1265,15 @@ func (s *Server) httpContextFunc(ctx context.Context, r *http.Request) context.C
 		ctx = ContextWithOrg(ctx, orgID)
 	}
 
+	// Capture X-Claude-Code-Session-Id for Anthropic passthrough session→agent mapping
+	if sid := r.Header.Get("X-Claude-Code-Session-Id"); sid != "" {
+		ctx = context.WithValue(ctx, claudeSessionIDKey, sid)
+	}
+
 	return ctx
 }
+
+const claudeSessionIDKey contextKey = "claude-session-id"
 
 func (s *Server) afterCallTool(ctx context.Context, id any, message *mcp.CallToolRequest, result any) {}
 

@@ -1089,6 +1089,44 @@ func main() {
 			return gwDB.AgentSpend(agentID)
 		})
 
+		// Shared model call callback — audit + latency tracking + baselines
+		modelOnCall := func(event models.ModelCallEvent) {
+			args := map[string]any{
+				"input_tokens":  event.InputTokens,
+				"output_tokens": event.OutputTokens,
+				"cached_tokens": event.CachedTokens,
+			}
+			if event.OutboundModel != "" {
+				args["outbound_model"] = event.OutboundModel
+			}
+			entry := audit.Entry{
+				Timestamp: event.Timestamp, RequestID: event.RequestID,
+				AgentID: event.AgentID, Tool: event.Model, Server: event.Provider,
+				Decision: event.Decision, DecisionReason: event.DecisionReason,
+				LatencyMs: int64(event.LatencyMs), Arguments: args,
+				CostPerCall: event.CostUSD, IsError: event.IsError,
+				ErrorMessage: event.ErrorMessage, IdentitySource: event.IdentitySource,
+				CallType: "model", OutcomeStatus: event.OutcomeStatus,
+			}
+			for _, s := range event.Signals {
+				entry.Signals = append(entry.Signals, audit.SignalEntry{
+					Name: s.Name, Category: s.Category, Severity: s.Severity, Message: s.Message,
+				})
+			}
+			auditor.Log(entry)
+			if !event.IsError && event.Provider != "" {
+				modelRegistry.UpdateProviderLatency(event.Provider, float64(event.LatencyMs))
+			}
+			if tracker != nil && !event.IsError {
+				tracker.RecordModelCall(baseline.ModelObservation{
+					AgentID: event.AgentID, Model: event.Model,
+					Tokens: event.InputTokens + event.OutputTokens,
+					CostUSD: event.CostUSD, SignalCount: len(event.Signals),
+					Timestamp: event.Timestamp,
+				})
+			}
+		}
+
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
 			Registry:       modelRegistry,
 			CostCalculator: costCalc,
@@ -1118,61 +1156,7 @@ func main() {
 				v, _ := gwDB.GetModelConfig("default_model")
 				return v
 			},
-			OnModelCall: func(event models.ModelCallEvent) {
-				// Pack token data into arguments so FeedRow can display it
-				args := map[string]any{
-					"input_tokens":  event.InputTokens,
-					"output_tokens": event.OutputTokens,
-					"cached_tokens": event.CachedTokens,
-				}
-				if event.OutboundModel != "" {
-					args["outbound_model"] = event.OutboundModel
-				}
-				entry := audit.Entry{
-					Timestamp:      event.Timestamp,
-					RequestID:      event.RequestID,
-					AgentID:        event.AgentID,
-					Tool:           event.Model,
-					Server:         event.Provider,
-					Decision:       event.Decision,
-					DecisionReason: event.DecisionReason,
-					LatencyMs:      int64(event.LatencyMs),
-					Arguments:      args,
-					CostPerCall:    event.CostUSD,
-					IsError:        event.IsError,
-					ErrorMessage:   event.ErrorMessage,
-					IdentitySource: event.IdentitySource,
-					CallType:       "model",
-					OutcomeStatus:  event.OutcomeStatus,
-				}
-				// Map PII signals to audit signal entries
-				for _, s := range event.Signals {
-					entry.Signals = append(entry.Signals, audit.SignalEntry{
-						Name:     s.Name,
-						Category: s.Category,
-						Severity: s.Severity,
-						Message:  s.Message,
-					})
-				}
-				auditor.Log(entry)
-
-				// Update provider latency metrics for cost-aware selection
-				if !event.IsError && event.Provider != "" {
-					modelRegistry.UpdateProviderLatency(event.Provider, float64(event.LatencyMs))
-				}
-
-				// Record model baseline observation
-				if tracker != nil && !event.IsError {
-					tracker.RecordModelCall(baseline.ModelObservation{
-						AgentID:     event.AgentID,
-						Model:       event.Model,
-						Tokens:      event.InputTokens + event.OutputTokens,
-						CostUSD:     event.CostUSD,
-						SignalCount: len(event.Signals),
-						Timestamp:   event.Timestamp,
-					})
-				}
-			},
+			OnModelCall: modelOnCall,
 		})
 
 		mux.Handle("/v1/chat/completions", modelHandler)
@@ -1198,7 +1182,51 @@ func main() {
 			},
 		})
 		mux.Handle("/v1/models", modelsListHandler)
-		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models"})
+
+		// Anthropic-native passthrough for Claude Code (POST /v1/messages)
+		sessionStore := models.NewMemorySessionStore(30 * time.Minute)
+		anthropicHandler := models.AnthropicPassthroughHandler(models.AnthropicPassthroughDeps{
+			Registry:       modelRegistry,
+			Sessions:       sessionStore,
+			AgentResolver: func(r *http.Request) (string, string) {
+				res := auth.AuthenticateWithClaims(r)
+				if !res.OK {
+					return "anonymous", "anonymous"
+				}
+				return res.AgentID, res.Source
+			},
+			AgentLookup: func(id string) *config.AgentConfig {
+				for _, a := range agentHandlers.Agents() {
+					if a.ID == id {
+						return &a
+					}
+				}
+				return nil
+			},
+			BudgetChecker:  budgetChecker,
+			CredentialPool: credentialPool,
+			CircuitManager: providerCircuits,
+			CostCalculator: costCalc,
+			UsageStore:     gwDB,
+			Scanner:     promptScanner,
+			Rules:       &modelRuleEval,
+			OnModelCall: modelOnCall,
+			AuthEnforced: func() bool { return len(agentHandlers.Agents()) > 0 },
+		})
+		mux.Handle("/v1/messages", anthropicHandler)
+		mux.HandleFunc("/v1/messages/count_tokens", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotImplemented)
+			w.Write([]byte(`{"type":"error","error":{"type":"not_supported_error","message":"token counting not supported — Claude Code will estimate from character counts"}}`))
+		})
+		mux.HandleFunc("/api/hello", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK) // connection warming probe
+		})
+
+		// Wire session store into proxy for MCP→LLM session correlation
+		proxyServer.SetSessionStore(sessionStore)
+
+		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models", "/v1/messages"})
 
 		// Admin API for providers/usage/pricing
 		admin.NewProviderHandlers(admin.ProviderHandlerDeps{

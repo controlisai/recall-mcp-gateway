@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 )
@@ -113,6 +114,39 @@ func ModelsListHandler(deps ModelsListDeps) http.Handler {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
+
+		// Detect Anthropic-format client (Claude Code with ANTHROPIC_BASE_URL)
+		// Claude Code sends anthropic-version header, x-api-key, or non-rp_ Bearer token
+		isAnthropic := r.Header.Get("Anthropic-Version") != "" || r.Header.Get("X-Api-Key") != ""
+		if !isAnthropic {
+			if auth := r.Header.Get("Authorization"); auth != "" && !strings.HasPrefix(auth, "Bearer rp_") {
+				isAnthropic = true // subscription passthrough — not a gateway token
+			}
+		}
+		if isAnthropic {
+			// Return Anthropic-format model list for Claude Code /model picker
+			type anthropicModel struct {
+				Type        string `json:"type"`
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name,omitempty"`
+				CreatedAt   string `json:"created_at,omitempty"`
+			}
+			anthropicData := make([]anthropicModel, 0, len(data))
+			for _, m := range data {
+				anthropicData = append(anthropicData, anthropicModel{
+					Type:        "model",
+					ID:          m.ID,
+					DisplayName: m.ID,
+				})
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"data":     anthropicData,
+				"has_more": false,
+			})
+			return
+		}
+
+		// Default: OpenAI format
 		json.NewEncoder(w).Encode(openAIModelList{
 			Object: "list",
 			Data:   data,
