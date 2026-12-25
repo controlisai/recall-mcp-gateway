@@ -77,6 +77,7 @@ type Server struct {
 	clientTTLMs    int64  // TTL in ms for ListTools response to clients
 	sessionClients    sync.Map // sessionID -> client name (from MCP initialize)
 	sessionUsers      sync.Map // sessionID -> JWT sub (user identity for legacy clients)
+	clientInfoToAgent sync.Map // clientInfo.name -> token agent (prevents duplicate auto-registration)
 	onAgentDiscovered func(agentID string) // callback when a new agent is auto-detected
 	refreshMu         sync.Mutex
 	refreshTimer      *time.Timer
@@ -191,9 +192,22 @@ func NewServer(cfg ServerConfig) *Server {
 			s.auth.oauthCheck.SetTokenAgent(token, clientName)
 			slog.Debug("oauth token mapped to agent", "component", "proxy", "agent", clientName)
 		}
-		// Auto-register agent if not already configured
+		// Auto-register agent if not already configured.
+		// Skip if the client authenticated via bearer token — they already have
+		// a configured agent (e.g. claude-local), so don't create a duplicate
+		// from clientInfo.name (e.g. claude-code).
 		if s.onAgentDiscovered != nil {
-			s.onAgentDiscovered(clientName)
+			tokenAgent := AgentFromContext(ctx)
+			if tokenAgent != "" && tokenAgent != "anonymous" && tokenAgent != clientName {
+				// Token-authenticated agent (e.g. claude-local) using clientInfo (e.g. claude-code).
+				// Remember this link so unauthenticated requests from the same clientInfo
+				// don't create a duplicate agent.
+				s.clientInfoToAgent.Store(clientName, tokenAgent)
+				slog.Debug("linked clientInfo to token agent",
+					"component", "proxy", "clientInfo", clientName, "tokenAgent", tokenAgent)
+			} else if _, linked := s.clientInfoToAgent.Load(clientName); !linked {
+				s.onAgentDiscovered(clientName)
+			}
 		}
 	})
 	// Phase 1.5: Refresh stale upstream tool caches before building the list.
@@ -488,9 +502,13 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 		}
 
 		// Anonymous mode enforcement
-		// Auto-register agent discovered from modern _meta.clientInfo
+		// Auto-register agent discovered from modern _meta.clientInfo,
+		// but skip if this clientInfo name has been seen authenticating via token
+		// (e.g. claude-code clientInfo with claude-local token = same client).
 		if resolution.IdentitySource == IdentityMetaClientInfo && s.onAgentDiscovered != nil {
-			s.onAgentDiscovered(agentID)
+			if _, linked := s.clientInfoToAgent.Load(agentID); !linked {
+				s.onAgentDiscovered(agentID)
+			}
 		}
 
 		// Enforce per-agent auth method requirement

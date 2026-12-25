@@ -610,8 +610,8 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			Archetype            *string   `json:"archetype,omitempty"`
 			AuthRiskAccepted     *bool     `json:"authRiskAccepted,omitempty"`
 			AuthMethod           *string   `json:"authMethod,omitempty"`
-			AllowedModelAccess   *[]config.ModelAccessEntry `json:"allowedModelAccess,omitempty"`
-			DefaultModel         *string                    `json:"defaultModel,omitempty"`
+			AllowedModelAccess   json.RawMessage `json:"allowedModelAccess,omitempty"` // null=unrestrict, []=lock, [entries]=restrict
+			DefaultModel         *string         `json:"defaultModel,omitempty"`
 			Budget               *config.ModelBudget      `json:"budget,omitempty"`
 			Monitoring           *config.MonitoringConfig `json:"monitoring,omitempty"`
 		}
@@ -683,7 +683,15 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					}
 				}
 				if body.AllowedModelAccess != nil {
-					h.agents[i].AllowedModelAccess = *body.AllowedModelAccess
+					// json.RawMessage distinguishes "not sent" (nil) from "null" vs "[]" vs "[entries]"
+					if string(body.AllowedModelAccess) == "null" {
+						h.agents[i].AllowedModelAccess = nil // unrestricted
+					} else {
+						var entries []config.ModelAccessEntry
+						if json.Unmarshal(body.AllowedModelAccess, &entries) == nil {
+							h.agents[i].AllowedModelAccess = entries // [] = locked, entries = restricted
+						}
+					}
 				}
 				if body.DefaultModel != nil {
 					h.agents[i].DefaultModel = *body.DefaultModel

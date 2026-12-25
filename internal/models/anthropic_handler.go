@@ -73,19 +73,10 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			return
 		}
 
-		// 4. Session tracking
+		// 4. Session tracking — cache session→agent for both modes
 		sessionID := r.Header.Get("X-Claude-Code-Session-Id")
-		if sessionID != "" && deps.Sessions != nil {
-			if !isPassthrough {
-				// Mode 1: we know the agent — cache the mapping
-				deps.Sessions.Set(sessionID, agentID)
-			} else {
-				// Mode 2: look up agent from session
-				if mapped, found := deps.Sessions.Get(sessionID); found {
-					agentID = mapped
-					deps.Sessions.Touch(sessionID)
-				}
-			}
+		if sessionID != "" && deps.Sessions != nil && agentID != "" && agentID != "anonymous" && agentID != "passthrough" {
+			deps.Sessions.Set(sessionID, agentID)
 		}
 
 		// 5. Budget check (Mode 1 only — gateway pays)
@@ -115,7 +106,18 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 6. Governance rules (both modes)
+		// 6. Agent model access check (both modes — admin controls which models agents can use)
+		if deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil {
+				if !ac.HasModelAccess("anthropic", inspect.Model) {
+					emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "blocked", "model not allowed for agent", identitySource, start, nil)
+					anthropicError(w, http.StatusForbidden, "permission_error", "model not allowed for agent")
+					return
+				}
+			}
+		}
+
+		// 7. Governance rules (both modes)
 		if deps.Rules != nil {
 			providerName := "anthropic"
 			decision := deps.Rules.EvaluateModel(agentID, inspect.Model, providerName, "")
@@ -131,7 +133,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 7. PII scan on messages (both modes)
+		// 8. PII scan on messages (both modes)
 		var signals []SignalEntry
 		if deps.Scanner != nil {
 			for _, rawMsg := range inspect.Messages {
@@ -142,7 +144,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 8. Build upstream request
+		// 9. Build upstream request
 		upstreamURL := resolveAnthropicUpstream(deps.Registry)
 		upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL+"/v1/messages", strings.NewReader(string(body)))
 		if err != nil {
@@ -187,7 +189,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			upstreamReq.Header.Set("Anthropic-Version", "2023-06-01")
 		}
 
-		// 9. Execute upstream request
+		// 10. Execute upstream request
 		client := &http.Client{Timeout: 1800 * time.Second} // 30min for extended thinking
 		resp, err := client.Do(upstreamReq)
 		if err != nil {
@@ -197,10 +199,10 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 		defer resp.Body.Close()
 
-		// 10. Forward response headers
+		// 11. Forward response headers
 		forwardResponseHeaders(w, resp)
 
-		// 11. Stream or return response
+		// 12. Stream or return response
 		var usage *Usage
 		if inspect.Stream {
 			usage = streamAnthropicResponse(w, resp)
@@ -208,7 +210,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			usage = forwardAnthropicResponse(w, resp)
 		}
 
-		// 12. Audit + cost tracking
+		// 13. Audit + cost tracking
 		latencyMs := int(time.Since(start).Milliseconds())
 		costUSD := 0.0
 		if usage != nil && deps.CostCalculator != nil {
@@ -252,10 +254,21 @@ func resolveAnthropicAuth(r *http.Request, deps AnthropicPassthroughDeps) (agent
 
 	// Mode 2: subscription passthrough (non-rp_ auth present)
 	if auth != "" || apiKey != "" {
-		// Try to resolve agent from session ID
 		sessionID := r.Header.Get("X-Claude-Code-Session-Id")
+
+		// First: try session store (populated by MCP tools/call path)
+		if sessionID != "" && deps.Sessions != nil {
+			if mapped, found := deps.Sessions.Get(sessionID); found {
+				deps.Sessions.Touch(sessionID)
+				return mapped, "subscription-passthrough", true
+			}
+		}
+
+		// No session mapping — use stable "claude-code" ID when session header
+		// is present (the header itself identifies this as a Claude Code client).
+		// Fall back to "passthrough" for non-Claude Code clients.
 		if sessionID != "" {
-			agentID = "session:" + sessionID[:min(len(sessionID), 12)]
+			agentID = "claude-code"
 		} else {
 			agentID = "passthrough"
 		}
