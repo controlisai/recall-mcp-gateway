@@ -17,6 +17,8 @@ import {
   purgeAudit,
   connectPlatform,
   syncToPlatform,
+  fetchModelConfig,
+  updateModelConfig,
   type AuditInfo,
 } from '@/lib/api'
 
@@ -54,6 +56,10 @@ export function SettingsTab() {
   const [alertWebhookStatus, setAlertWebhookStatus] = useState<string | null>(null)
   const [savedField, setSavedField] = useState<string | null>(null)
 
+  // Agent defaults
+  const [autoRegistration, setAutoRegistration] = useState('true')
+  const [defaultModelAccess, setDefaultModelAccess] = useState('unrestricted')
+
   // Platform connection
   const [platformConnected, setPlatformConnected] = useState(false)
   const [connectUrl, setConnectUrl] = useState('')
@@ -77,7 +83,27 @@ export function SettingsTab() {
     } catch { /* ignore */ }
   }, [])
 
-  useEffect(() => { loadAudit() }, [loadAudit])
+  const loadAgentDefaults = useCallback(async () => {
+    try {
+      const cfg = await fetchModelConfig()
+      if (cfg.auto_registration !== undefined) setAutoRegistration(cfg.auto_registration)
+      if (cfg.default_model_access !== undefined) setDefaultModelAccess(cfg.default_model_access)
+    } catch { /* ignore */ }
+  }, [])
+
+  useEffect(() => { loadAudit(); loadAgentDefaults() }, [loadAudit, loadAgentDefaults])
+
+  const handleAgentDefaultSave = async (key: string, value: string) => {
+    try {
+      await updateModelConfig({ [key]: value })
+      if (key === 'auto_registration') setAutoRegistration(value)
+      if (key === 'default_model_access') setDefaultModelAccess(value)
+      setSavedField(key)
+      setTimeout(() => setSavedField(null), 2000)
+    } catch (e) {
+      console.error(e)
+    }
+  }
 
   const handleRuntimeSave = async (key: string, value: string) => {
     try {
@@ -194,6 +220,40 @@ export function SettingsTab() {
                 <SettingsRow label="MCP Param Headers" description="from x-mcp-header annotations">
                   <span className="text-xs text-foreground">Auto-generated</span>
                 </SettingsRow>
+              </div>
+            </div>
+
+            {/* Agent Defaults */}
+            <div>
+              <SectionHeader title="Agent Defaults" description="Controls how new agents are onboarded and what access they receive." />
+              <div className="divide-y divide-border/50">
+                <SettingsRow label="Auto-Registration" description="Register new agents on first contact">
+                  <div className="flex items-center gap-2">
+                    <Select value={autoRegistration} onValueChange={v => handleAgentDefaultSave('auto_registration', v)}>
+                      <SelectTrigger className="h-8 text-xs w-24"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="true">On</SelectItem>
+                        <SelectItem value="false">Off</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {savedField === 'auto_registration' && <span className="text-[11px]" style={{ color: 'var(--green)' }}>Saved</span>}
+                  </div>
+                </SettingsRow>
+                <SettingsRow label="Default Model Access" description="Model access for auto-registered agents">
+                  <div className="flex items-center gap-2">
+                    <Select value={defaultModelAccess} onValueChange={v => handleAgentDefaultSave('default_model_access', v)}>
+                      <SelectTrigger className="h-8 text-xs w-32"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="unrestricted">Unrestricted</SelectItem>
+                        <SelectItem value="restricted">Restricted</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {savedField === 'default_model_access' && <span className="text-[11px]" style={{ color: 'var(--green)' }}>Saved</span>}
+                  </div>
+                </SettingsRow>
+              </div>
+              <div className="px-3 py-1.5 text-[10px] text-muted-foreground">
+                <strong>Unrestricted:</strong> agents can use any model immediately. <strong>Restricted:</strong> admin must grant model access per agent.
               </div>
             </div>
 

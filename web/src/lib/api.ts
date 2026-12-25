@@ -66,6 +66,8 @@ export interface AgentConfig {
   authMethod?: string // "token", "jwt", "" (unset)
   allowedModelAccess?: ModelAccessEntry[] | null // null=unrestricted, []=locked, entries=explicit
   defaultModel?: string
+  onDeniedModelAction?: string // "block", "use-default", ""
+  billingMode?: string // "api-key", "subscription-passthrough", "mixed"
   budget?: {
     dailyUsd: number
     weeklyUsd: number
@@ -689,7 +691,7 @@ export function updateAgentProduct(id: string, product: string) {
   )
 }
 
-export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string }; monitoring?: AgentConfig['monitoring'] }) {
+export function updateAgent(id: string, fields: { archetype?: string; allowedServers?: string[]; blockedTools?: string[]; hiddenTools?: string[]; allowedModelAccess?: ModelAccessEntry[] | null; defaultModel?: string; onDeniedModelAction?: string; budget?: { dailyUsd: number; weeklyUsd: number; monthlyUsd: number; action: string }; monitoring?: AgentConfig['monitoring'] }) {
   return apiFetch<{ status: string; agentId: string }>(
     `/admin/v1/agents/${encodeURIComponent(id)}`,
     { method: 'PUT', body: JSON.stringify(fields) },

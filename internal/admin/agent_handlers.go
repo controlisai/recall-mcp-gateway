@@ -30,6 +30,10 @@ var agentIDRe = regexp.MustCompile(`^[a-zA-Z0-9@][a-zA-Z0-9._@\-]{0,254}$`)
 
 func isValidAgentID(id string) bool { return agentIDRe.MatchString(id) }
 
+// GatewaySettingGetter retrieves a gateway setting by key.
+// Returns the value and true if found, or empty and false if not set.
+type GatewaySettingGetter func(key string) (string, error)
+
 // AgentHandlers serves agent management endpoints.
 type AgentHandlers struct {
 	mu             sync.RWMutex
@@ -39,6 +43,7 @@ type AgentHandlers struct {
 	lastSeen       map[string]time.Time // agentID -> last seen time (auto-discovered only)
 	configNotifier configNotifier // PG LISTEN/NOTIFY for multi-pod (nil = standalone)
 	govDeps        *GovernanceDeps // Phase 3A governance observability dependencies
+	getSetting     GatewaySettingGetter // reads from model_config table
 	// onUpdate is called when agent configs change (e.g., to refresh tool filter).
 	onUpdate func(agents []config.AgentConfig)
 }
@@ -55,6 +60,43 @@ func (h *AgentHandlers) SetConfigNotifier(cn configNotifier) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.configNotifier = cn
+}
+
+// SetSettingGetter wires the function used to read gateway settings (from model_config table).
+func (h *AgentHandlers) SetSettingGetter(fn GatewaySettingGetter) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.getSetting = fn
+}
+
+// IsAutoRegistrationEnabled returns whether auto-registration is enabled.
+// Default: true (convenience). Admin can disable in Settings.
+func (h *AgentHandlers) IsAutoRegistrationEnabled() bool {
+	h.mu.RLock()
+	getter := h.getSetting
+	h.mu.RUnlock()
+	if getter == nil {
+		return true // default: on
+	}
+	v, _ := getter("auto_registration")
+	return v != "false" // anything except explicit "false" = enabled
+}
+
+// DefaultModelAccess returns the default model access mode for auto-registered agents.
+// "unrestricted" (default) = nil AllowedModelAccess (any model).
+// "restricted" = empty AllowedModelAccess (admin must grant).
+func (h *AgentHandlers) DefaultModelAccess() string {
+	h.mu.RLock()
+	getter := h.getSetting
+	h.mu.RUnlock()
+	if getter == nil {
+		return "unrestricted"
+	}
+	v, _ := getter("default_model_access")
+	if v == "restricted" {
+		return "restricted"
+	}
+	return "unrestricted"
 }
 
 // ReplaceAll atomically replaces all agents (used for PG LISTEN/NOTIFY reload).
@@ -235,6 +277,10 @@ func (h *AgentHandlers) AutoRegister(agentID string) bool {
 	if !isValidAgentID(agentID) {
 		return false // reject invalid IDs silently
 	}
+	// Check setting outside the write lock (read-only)
+	if !h.IsAutoRegistrationEnabled() {
+		return false
+	}
 	h.mu.Lock()
 	for _, a := range h.agents {
 		if a.ID == agentID {
@@ -244,11 +290,21 @@ func (h *AgentHandlers) AutoRegister(agentID string) bool {
 		}
 	}
 	archetype := detectArchetype(agentID)
-	h.agents = append(h.agents, config.AgentConfig{
+	agent := config.AgentConfig{
 		ID:        agentID,
 		Archetype: archetype,
 		Source:    "auto-discovered",
-	})
+	}
+	// Apply default model access setting.
+	// "unrestricted" (default) → nil AllowedModelAccess (any model).
+	// "restricted" → empty slice (admin must explicitly grant model access).
+	defaultAccess := h.DefaultModelAccess()
+	if defaultAccess == "restricted" {
+		agent.AllowedModelAccess = []config.ModelAccessEntry{} // locked until admin grants
+	}
+	// AllowedModelAccess = nil is already the zero value → unrestricted
+
+	h.agents = append(h.agents, agent)
 	h.lastSeen[agentID] = time.Now()
 	h.persist()
 	agentsCopy := make([]config.AgentConfig, len(h.agents))
@@ -258,6 +314,8 @@ func (h *AgentHandlers) AutoRegister(agentID string) bool {
 	if h.onUpdate != nil {
 		h.onUpdate(agentsCopy)
 	}
+	slog.Info("auto-registered agent", "component", "agents", "agentID", agentID,
+		"archetype", archetype, "modelAccess", defaultAccess)
 	return true
 }
 
@@ -313,6 +371,35 @@ func (h *AgentHandlers) UpdateDefaultModel(agentID, defaultModel string) {
 	h.mu.Unlock()
 }
 
+// UpdateBillingMode observes billing mode from model call events.
+// State machine: "" → observed | current ≠ observed → "mixed" | "mixed" → no-op.
+// Auto-sets OnDeniedModelAction to "use-default" on first subscription-passthrough detection.
+func (h *AgentHandlers) UpdateBillingMode(agentID, observed string) {
+	h.mu.Lock()
+	for i := range h.agents {
+		if h.agents[i].ID == agentID {
+			current := h.agents[i].BillingMode
+			if current == observed || current == "mixed" {
+				h.mu.Unlock()
+				return // no change needed
+			}
+			if current == "" {
+				h.agents[i].BillingMode = observed
+			} else {
+				h.agents[i].BillingMode = "mixed"
+			}
+			// Auto-set use-default on first subscription-passthrough detection
+			if observed == "subscription-passthrough" && h.agents[i].OnDeniedModelAction == "" {
+				h.agents[i].OnDeniedModelAction = "use-default"
+			}
+			h.persist()
+			h.mu.Unlock()
+			return
+		}
+	}
+	h.mu.Unlock()
+}
+
 func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -337,6 +424,8 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			AuthMethod             string   `json:"authMethod,omitempty"`
 			AllowedModelAccess     *[]config.ModelAccessEntry `json:"allowedModelAccess"` // null=unrestricted, []=locked, entries=restricted
 			DefaultModel           string                     `json:"defaultModel,omitempty"`
+			OnDeniedModelAction    string                     `json:"onDeniedModelAction,omitempty"`
+			BillingMode            string                     `json:"billingMode,omitempty"`
 			Budget                 *config.ModelBudget      `json:"budget,omitempty"`
 			Monitoring             *config.MonitoringConfig `json:"monitoring,omitempty"`
 			ComplianceBand         string `json:"complianceBand,omitempty"`
@@ -392,6 +481,8 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				AuthMethod:             a.AuthMethod,
 				AllowedModelAccess:     modelAccessPtr,
 				DefaultModel:           a.DefaultModel,
+				OnDeniedModelAction:    a.OnDeniedModelAction,
+				BillingMode:            a.BillingMode,
 				Budget:                 a.Budget,
 				Monitoring:             a.Monitoring,
 			}
@@ -612,6 +703,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			AuthMethod           *string   `json:"authMethod,omitempty"`
 			AllowedModelAccess   json.RawMessage `json:"allowedModelAccess,omitempty"` // null=unrestrict, []=lock, [entries]=restrict
 			DefaultModel         *string         `json:"defaultModel,omitempty"`
+			OnDeniedModelAction  *string         `json:"onDeniedModelAction,omitempty"`
 			Budget               *config.ModelBudget      `json:"budget,omitempty"`
 			Monitoring           *config.MonitoringConfig `json:"monitoring,omitempty"`
 		}
@@ -695,6 +787,16 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				}
 				if body.DefaultModel != nil {
 					h.agents[i].DefaultModel = *body.DefaultModel
+				}
+				if body.OnDeniedModelAction != nil {
+					v := *body.OnDeniedModelAction
+					if v != "" && v != "block" && v != "use-default" {
+						h.mu.Unlock()
+						w.WriteHeader(http.StatusBadRequest)
+						json.NewEncoder(w).Encode(map[string]string{"error": "onDeniedModelAction must be 'block', 'use-default', or empty"})
+						return
+					}
+					h.agents[i].OnDeniedModelAction = v
 				}
 				if body.Budget != nil {
 					if body.Budget.DailyUSD == 0 && body.Budget.WeeklyUSD == 0 && body.Budget.MonthlyUSD == 0 {

@@ -771,6 +771,9 @@ func main() {
 	})
 	// Enable agent persistence using shared DB.
 	agentHandlers.SetPersistDB(gwDB.DB())
+	agentHandlers.SetSettingGetter(func(key string) (string, error) {
+		return gwDB.GetModelConfig(key)
+	})
 	if pgNotifier != nil {
 		agentHandlers.SetConfigNotifier(pgNotifier.For("agents"))
 	}
@@ -914,9 +917,7 @@ func main() {
 		if agentID == "" || agentID == "anonymous" || agentID == "mcp" {
 			return
 		}
-		if agentHandlers.AutoRegister(agentID) {
-			slog.Info("auto-registered agent", "component", "agents", "agentID", agentID)
-		}
+		agentHandlers.AutoRegister(agentID) // respects auto_registration setting internally
 	})
 	mux.Handle("/admin/v1/status", admin.StatusHandler(admin.StatusDeps{
 		Pool: pool, RuleEngine: ruleEngine, Tracker: tracker,
@@ -1125,6 +1126,16 @@ func main() {
 					Timestamp: event.Timestamp,
 				})
 			}
+			// Auto-register agent on model call (same as MCP path)
+			if event.AgentID != "" && event.AgentID != "anonymous" && event.AgentID != "passthrough" {
+				agentHandlers.AutoRegister(event.AgentID)
+			}
+			// Detect billing mode from identity source
+			if event.IdentitySource == "subscription-passthrough" {
+				agentHandlers.UpdateBillingMode(event.AgentID, "subscription-passthrough")
+			} else if event.IdentitySource != "" && event.IdentitySource != "anonymous" {
+				agentHandlers.UpdateBillingMode(event.AgentID, "api-key")
+			}
 		}
 
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
@@ -1212,6 +1223,9 @@ func main() {
 			Rules:       &modelRuleEval,
 			OnModelCall: modelOnCall,
 			AuthEnforced: func() bool { return len(agentHandlers.Agents()) > 0 },
+			OnAgentSeen: func(agentID string) bool {
+				return agentHandlers.AutoRegister(agentID)
+			},
 		})
 		mux.Handle("/v1/messages", anthropicHandler)
 		mux.HandleFunc("/v1/messages/count_tokens", func(w http.ResponseWriter, r *http.Request) {

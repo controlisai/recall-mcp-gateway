@@ -856,6 +856,22 @@ function AgentDetail({ agent, rules, servers, tools, entries, callCount, hasAS, 
               <span className="text-muted-foreground">Product</span>
               <InlineEditProduct agentId={agent.id} value={agent.product || ''} onSaved={onUpdate} />
             </div>
+            {agent.billingMode && (
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Billing Mode</span>
+                <span className="font-mono">{agent.billingMode === 'subscription-passthrough' ? 'Subscription passthrough' : agent.billingMode === 'api-key' ? 'API key' : agent.billingMode === 'mixed' ? 'Mixed' : agent.billingMode}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground">On Denied Model</span>
+              <Select value={agent.onDeniedModelAction || 'block'} onValueChange={async (v) => { await updateAgent(agent.id, { onDeniedModelAction: v }); onUpdate() }}>
+                <SelectTrigger className="h-7 text-xs w-[140px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="block">Block (403)</SelectItem>
+                  <SelectItem value="use-default">Use default model</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </div>
 

@@ -28,6 +28,9 @@ type AnthropicPassthroughDeps struct {
 	Rules          RuleEvaluator
 	OnModelCall    EventCallback
 	AuthEnforced   func() bool
+	// OnAgentSeen is called early in the request to ensure the agent is registered
+	// before model access checks run. Returns true if a new agent was registered.
+	OnAgentSeen    func(agentID string) bool
 }
 
 // AnthropicPassthroughHandler returns an http.Handler for POST /v1/messages.
@@ -106,18 +109,47 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 6. Agent model access check (both modes — admin controls which models agents can use)
+		// 6. Ensure agent is registered before access checks.
+		// This triggers auto-registration (if enabled) so the agent exists in
+		// the lookup for model access, budget, and governance checks below.
+		if deps.OnAgentSeen != nil && agentID != "" && agentID != "anonymous" && agentID != "passthrough" {
+			deps.OnAgentSeen(agentID)
+		}
+
+		// 7. Agent model access check (both modes — admin controls which models agents can use)
+		var outboundModel string
+		var modelDowngraded bool
+		requestedModel := inspect.Model
 		if deps.AgentLookup != nil {
 			if ac := deps.AgentLookup(agentID); ac != nil {
 				if !ac.HasModelAccess("anthropic", inspect.Model) {
-					emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "blocked", "model not allowed for agent", identitySource, start, nil)
-					anthropicError(w, http.StatusForbidden, "permission_error", "model not allowed for agent")
-					return
+					if ac.OnDeniedModelAction == "use-default" && ac.DefaultModel != "" {
+						// Downgrade to default model instead of blocking
+						outboundModel = ac.DefaultModel
+						inspect.Model = outboundModel
+						modelDowngraded = true
+						// Rewrite model field in body, preserving all other fields
+						var raw map[string]json.RawMessage
+						if err := json.Unmarshal(body, &raw); err == nil {
+							if modelBytes, err := json.Marshal(outboundModel); err == nil {
+								raw["model"] = json.RawMessage(modelBytes)
+								if rewritten, err := json.Marshal(raw); err == nil {
+									body = rewritten
+								}
+							}
+						}
+						slog.Info("model downgraded", "component", "anthropic-passthrough",
+							"agent", agentID, "requested", requestedModel, "outbound", outboundModel)
+					} else {
+						emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "blocked", "model not allowed for agent", identitySource, start, nil)
+						anthropicError(w, http.StatusForbidden, "permission_error", "model not allowed for agent")
+						return
+					}
 				}
 			}
 		}
 
-		// 7. Governance rules (both modes)
+		// 8. Governance rules (both modes)
 		if deps.Rules != nil {
 			providerName := "anthropic"
 			decision := deps.Rules.EvaluateModel(agentID, inspect.Model, providerName, "")
@@ -133,7 +165,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 8. PII scan on messages (both modes)
+		// 9. PII scan on messages (both modes)
 		var signals []SignalEntry
 		if deps.Scanner != nil {
 			for _, rawMsg := range inspect.Messages {
@@ -144,7 +176,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 9. Build upstream request
+		// 10. Build upstream request
 		upstreamURL := resolveAnthropicUpstream(deps.Registry)
 		upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL+"/v1/messages", strings.NewReader(string(body)))
 		if err != nil {
@@ -155,14 +187,32 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// Forward content-type
 		upstreamReq.Header.Set("Content-Type", "application/json")
 
-		// Forward anthropic-* headers unchanged
+		// Forward anthropic-* headers, stripping beta headers on model downgrade
+		var strippedBetas string
 		for name, values := range r.Header {
 			lname := strings.ToLower(name)
-			if strings.HasPrefix(lname, "anthropic-") {
-				for _, v := range values {
-					upstreamReq.Header.Add(name, v)
-				}
+			if !strings.HasPrefix(lname, "anthropic-") {
+				continue
 			}
+			// On model downgrade: strip anthropic-beta headers entirely.
+			// The client chose these betas for the original model — after downgrade
+			// they may not be valid for the fallback model or the subscription.
+			if modelDowngraded && lname == "anthropic-beta" {
+				strippedBetas = strings.Join(values, ", ")
+				slog.Info("betas stripped on model downgrade", "component", "anthropic-passthrough",
+					"agent", agentID, "requested", requestedModel, "outbound", outboundModel,
+					"stripped_betas", strippedBetas)
+				continue
+			}
+			for _, v := range values {
+				upstreamReq.Header.Add(name, v)
+			}
+		}
+
+		// Set downgrade response header so the client knows what happened
+		if modelDowngraded {
+			w.Header().Set("X-Recall-Model-Downgrade",
+				fmt.Sprintf("requested=%s, outbound=%s, betas_stripped=%t", requestedModel, outboundModel, strippedBetas != ""))
 		}
 
 		// Auth: Mode 1 → inject gateway API key; Mode 2 → forward developer's auth
@@ -189,7 +239,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			upstreamReq.Header.Set("Anthropic-Version", "2023-06-01")
 		}
 
-		// 10. Execute upstream request
+		// 11. Execute upstream request
 		client := &http.Client{Timeout: 1800 * time.Second} // 30min for extended thinking
 		resp, err := client.Do(upstreamReq)
 		if err != nil {
@@ -199,10 +249,24 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 		defer resp.Body.Close()
 
-		// 11. Forward response headers
+		// 12. Forward response headers
 		forwardResponseHeaders(w, resp)
 
-		// 12. Stream or return response
+		// 13. Beta error enrichment — if Anthropic rejected due to a beta feature,
+		// enrich the error with actionable guidance for the admin.
+		if resp.StatusCode == http.StatusBadRequest && !inspect.Stream {
+			if enriched := enrichBetaError(resp, agentID, requestedModel); enriched != nil {
+				slog.Warn("upstream beta rejection", "component", "anthropic-passthrough",
+					"agent", agentID, "model", requestedModel, "detail", enriched.guidance)
+				emitAnthropicEvent(deps, requestID, agentID, requestedModel, "error", enriched.guidance, identitySource, start, nil)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write(enriched.body)
+				return
+			}
+		}
+
+		// 14. Stream or return response
 		var usage *Usage
 		if inspect.Stream {
 			usage = streamAnthropicResponse(w, resp)
@@ -210,7 +274,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			usage = forwardAnthropicResponse(w, resp)
 		}
 
-		// 13. Audit + cost tracking
+		// 15. Audit + cost tracking
 		latencyMs := int(time.Since(start).Milliseconds())
 		costUSD := 0.0
 		if usage != nil && deps.CostCalculator != nil {
@@ -224,13 +288,19 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			outcomeStatus = "ERROR"
 		}
 
-		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
+		reason := ""
+		if strippedBetas != "" {
+			reason = fmt.Sprintf("model downgraded %s→%s, betas stripped: %s", requestedModel, outboundModel, strippedBetas)
+		}
+
+		emitAnthropicEvent(deps, requestID, agentID, requestedModel, decision, reason, identitySource, start, &anthropicAuditData{
 			latencyMs:     latencyMs,
 			costUSD:       costUSD,
 			usage:         usage,
 			signals:       signals,
 			outcomeStatus: outcomeStatus,
 			isError:       resp.StatusCode >= 400,
+			outboundModel: outboundModel,
 		})
 	})
 }
@@ -460,6 +530,66 @@ func extractAnthropicUsage(data string, usage *Usage) {
 	}
 }
 
+// --- Beta error enrichment ---
+
+type betaEnrichment struct {
+	body     []byte
+	guidance string
+}
+
+// enrichBetaError reads a 400 response body and checks if the error is beta-related.
+// If so, it returns an enriched response body with gateway guidance appended.
+// Returns nil if the error is not beta-related, allowing normal forwarding.
+func enrichBetaError(resp *http.Response, agentID, requestedModel string) *betaEnrichment {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil
+	}
+
+	var apiErr struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) != nil {
+		return nil
+	}
+
+	msg := strings.ToLower(apiErr.Error.Message)
+	if !strings.Contains(msg, "beta") {
+		// Not beta-related — restore body for normal forwarding
+		resp.Body = io.NopCloser(strings.NewReader(string(body)))
+		return nil
+	}
+
+	guidance := fmt.Sprintf("Upstream rejected beta feature for model %q. "+
+		"To resolve: grant agent %q access to the requested model, "+
+		"or upgrade your Anthropic plan to enable this beta.",
+		requestedModel, agentID)
+
+	// Build enriched response — preserve original error, add gateway context
+	enriched := map[string]any{
+		"type": "error",
+		"error": map[string]string{
+			"type":    apiErr.Error.Type,
+			"message": apiErr.Error.Message,
+		},
+		"_recall_gateway": map[string]string{
+			"guidance": guidance,
+			"agent":    agentID,
+			"model":    requestedModel,
+		},
+	}
+	enrichedBody, err := json.Marshal(enriched)
+	if err != nil {
+		return nil
+	}
+
+	return &betaEnrichment{body: enrichedBody, guidance: guidance}
+}
+
 // --- Error response (Anthropic format) ---
 
 func anthropicError(w http.ResponseWriter, status int, errType, message string) {
@@ -483,6 +613,7 @@ type anthropicAuditData struct {
 	signals       []SignalEntry
 	outcomeStatus string
 	isError       bool
+	outboundModel string
 }
 
 func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model, decision, reason, identitySource string, start time.Time, data *anthropicAuditData) {
@@ -504,6 +635,7 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 		event.CostUSD = data.costUSD
 		event.IsError = data.isError
 		event.OutcomeStatus = data.outcomeStatus
+		event.OutboundModel = data.outboundModel
 		event.Signals = data.signals
 		if data.usage != nil {
 			event.InputTokens = data.usage.PromptTokens
