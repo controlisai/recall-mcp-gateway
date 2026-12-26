@@ -85,7 +85,14 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			deps.Sessions.Set(sessionID, agentID)
 		}
 
-		// 5. Budget check (Mode 1 only — gateway pays)
+		// 5. Ensure agent is registered before governance checks.
+		// This triggers auto-registration (if enabled) so the agent exists in
+		// the lookup for budget, model access, and governance checks below.
+		if deps.OnAgentSeen != nil && agentID != "" && agentID != "anonymous" && agentID != "passthrough" {
+			deps.OnAgentSeen(agentID)
+		}
+
+		// 6. Budget check (Mode 1 only — gateway pays)
 		if !isPassthrough && deps.BudgetChecker != nil && deps.AgentLookup != nil {
 			if ac := deps.AgentLookup(agentID); ac != nil && ac.Budget != nil {
 				budget := ac.Budget
@@ -110,13 +117,6 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 					}
 				}
 			}
-		}
-
-		// 6. Ensure agent is registered before access checks.
-		// This triggers auto-registration (if enabled) so the agent exists in
-		// the lookup for model access, budget, and governance checks below.
-		if deps.OnAgentSeen != nil && agentID != "" && agentID != "anonymous" && agentID != "passthrough" {
-			deps.OnAgentSeen(agentID)
 		}
 
 		// 7. Agent model access check (both modes — admin controls which models agents can use)

@@ -161,7 +161,7 @@ Anthropic-native `/v1/messages` passthrough — Claude Code routes all LLM calls
 
 **Session store:** `MemorySessionStore` (in-memory, 30min TTL, touch-on-access). Populated by MCP `tools/list` path — session→agent mapping. Shared between MCP proxy and `/v1/messages` handler.
 
-**Agent auto-registration:** Agents are auto-registered on first `/v1/messages` call (same as MCP path), controlled by `auto_registration` setting. `OnAgentSeen` callback fires before model access check to ensure agent exists for governance evaluation.
+**Agent auto-registration:** Agents are auto-registered on first `/v1/messages` call (same as MCP path), controlled by `auto_registration` setting. `OnAgentSeen` callback fires before budget check and model access check to ensure agent exists for all governance evaluation.
 
 **Model access enforcement:** `HasModelAccess(provider, model)` check applies to both billing modes. Admin controls which models agents can use regardless of who pays. `OnDeniedModelAction: "use-default"` triggers model downgrade with beta header stripping.
 
