@@ -1270,9 +1270,9 @@ func (s *Server) httpContextFunc(ctx context.Context, r *http.Request) context.C
 		ctx = ContextWithJWTClaims(ctx, res.Claims)
 	}
 
-	// Stash the bearer token in context for initialize hook to use
-	if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
-		ctx = contextWithToken(ctx, strings.TrimPrefix(authHeader, "Bearer "))
+	// Stash the gateway token in context for initialize hook to use
+	if recallKey := r.Header.Get(RecallKeyHeader); recallKey != "" {
+		ctx = contextWithToken(ctx, recallKey)
 	}
 
 	ctx = ContextWithAgent(ctx, agentID)

@@ -693,7 +693,9 @@ Detail panels and content areas follow these layout rules:
 
 ## Agent Authentication
 
-**MCP path** — three methods active simultaneously, detected by `Authorization` header format:
+**Gateway auth header:** `X-Recall-Key` — single custom header for all gateway identity, all paths. Value is the raw token (no `Bearer ` prefix). `Authorization` is reserved for upstream/passthrough auth.
+
+**Value detection** (same header, format-based):
 - **Gateway token** (`rp_...`): SHA-256 hash lookup. Generated via dashboard or API.
 - **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS). All validation is local — JWKS public key fetched once, cached 1 hour, kid-miss triggers immediate re-fetch.
 - **Anonymous** (no header): Agent identified by `clientInfo.name` from MCP `initialize` handshake.
@@ -702,11 +704,14 @@ When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `
 
 `tools/list` is never blocked for unauthorized clients — only `tools/call` requires auth.
 
-**Anthropic passthrough** (`/v1/messages`) — two billing modes detected by header format:
-- **API key mode** (`rp_...` in Authorization or X-Api-Key): Gateway token auth → agent resolved → gateway injects Anthropic API key from credential pool.
-- **Subscription passthrough** (non-`rp_` auth): Auth forwarded unchanged to Anthropic. Agent resolved from session store (`X-Claude-Code-Session-Id` → MCP-mapped agent) or defaults to `claude-code`/`passthrough`.
+**Anthropic passthrough** (`/v1/messages`) — billing mode detected by header combination:
+- **API key mode** (`X-Recall-Key` only, no `Authorization`): Gateway resolves agent → injects Anthropic API key from credential pool.
+- **Subscription passthrough** (`X-Recall-Key` + `Authorization: Bearer <upstream-token>`): Gateway resolves agent from `X-Recall-Key`, forwards `Authorization` unchanged to Anthropic.
+- **Session fallback** (no `X-Recall-Key`, has `X-Claude-Code-Session-Id`): Agent resolved from MCP session store.
 
 Both modes subject to model access governance. Billing mode (`api-key`, `subscription-passthrough`, `mixed`) tracked per-agent via `BillingMode` field.
+
+**Admin API auth:** Same `X-Recall-Key: <admin_key>` header OR dashboard session cookie.
 
 **Per-agent auth method enforcement** (`AgentConfig.AuthMethod`): Each agent can be set to `"token"` or `"jwt"`. Enforced in `makeToolHandler` — if an agent requires JWT but authenticates via session/clientInfo (or vice versa), the tool call is blocked with "agent requires {method} authentication". Switching to JWT clears the token hash. Dashboard shows three auth states: Token (with rotate/switch), JWT (with issuer info/switch), No Auth (with generate token/use JWT/accept risk options).
 

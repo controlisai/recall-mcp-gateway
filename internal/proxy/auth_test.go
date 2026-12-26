@@ -39,7 +39,7 @@ func TestAgentAuthenticator_ValidToken(t *testing.T) {
 	}
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer tok-abc")
+	req.Header.Set("X-Recall-Key", "tok-abc")
 
 	id, ok := auth.Authenticate(req)
 	if !ok {
@@ -57,7 +57,7 @@ func TestAgentAuthenticator_InvalidToken(t *testing.T) {
 	auth := NewAgentAuthenticator(agents)
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer wrong-token")
+	req.Header.Set("X-Recall-Key", "wrong-token")
 
 	_, ok := auth.Authenticate(req)
 	if ok {
@@ -79,18 +79,18 @@ func TestAgentAuthenticator_NoHeader(t *testing.T) {
 	}
 }
 
-func TestAgentAuthenticator_NoBearerPrefix(t *testing.T) {
+func TestAgentAuthenticator_EmptyHeader(t *testing.T) {
 	agents := []config.AgentConfig{
 		{ID: "bot-1", TokenHash: HashToken("tok-abc")},
 	}
 	auth := NewAgentAuthenticator(agents)
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "tok-abc") // missing "Bearer "
+	// No X-Recall-Key header set
 
 	_, ok := auth.Authenticate(req)
 	if ok {
-		t.Error("expected auth failure without Bearer prefix")
+		t.Error("expected auth failure with no X-Recall-Key header")
 	}
 }
 
@@ -149,7 +149,7 @@ func TestAgentAuthenticator_JWTPriority(t *testing.T) {
 	})
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer "+jwtToken)
+	req.Header.Set("X-Recall-Key", jwtToken)
 
 	res := a.AuthenticateWithClaims(req)
 	if !res.OK {
@@ -178,7 +178,7 @@ func TestAgentAuthenticator_JWTExclusiveForJWTTokens(t *testing.T) {
 	})
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer "+jwtToken)
+	req.Header.Set("X-Recall-Key", jwtToken)
 
 	res := a.AuthenticateWithClaims(req)
 	if res.OK {
@@ -197,7 +197,7 @@ func TestAgentAuthenticator_StaticTokenWithJWTConfigured(t *testing.T) {
 	})
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer rp_abc123")
+	req.Header.Set("X-Recall-Key", "rp_abc123")
 
 	res := a.AuthenticateWithClaims(req)
 	if !res.OK {
@@ -220,7 +220,7 @@ func TestAgentAuthenticator_JWTClientID(t *testing.T) {
 	})
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer "+jwtToken)
+	req.Header.Set("X-Recall-Key", jwtToken)
 
 	res := a.AuthenticateWithClaims(req)
 	if !res.OK {
@@ -239,7 +239,7 @@ func TestAgentAuthenticator_JWTNoSubNoClientID(t *testing.T) {
 	})
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer eyJ0eXAiOiJKV1QifQ.eyJ9.nosig")
+	req.Header.Set("X-Recall-Key", "eyJ0eXAiOiJKV1QifQ.eyJ9.nosig")
 
 	res := a.AuthenticateWithClaims(req)
 	if res.OK {
@@ -280,7 +280,7 @@ func TestAgentAuthenticator_TokenExpiry(t *testing.T) {
 
 	// Valid token with future expiry → succeeds
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer valid-token")
+	req.Header.Set("X-Recall-Key", "valid-token")
 	res := a.AuthenticateWithClaims(req)
 	if !res.OK || res.AgentID != "valid-agent" {
 		t.Errorf("valid token: OK=%v, agent=%q, want OK=true, agent=valid-agent", res.OK, res.AgentID)
@@ -288,7 +288,7 @@ func TestAgentAuthenticator_TokenExpiry(t *testing.T) {
 
 	// Expired token → fails
 	req2, _ := http.NewRequest("GET", "/", nil)
-	req2.Header.Set("Authorization", "Bearer expired-token")
+	req2.Header.Set("X-Recall-Key", "expired-token")
 	res2 := a.AuthenticateWithClaims(req2)
 	if res2.OK {
 		t.Error("expired token should fail authentication")
@@ -296,7 +296,7 @@ func TestAgentAuthenticator_TokenExpiry(t *testing.T) {
 
 	// Token without expiry → succeeds (never expires)
 	req3, _ := http.NewRequest("GET", "/", nil)
-	req3.Header.Set("Authorization", "Bearer no-expiry-token")
+	req3.Header.Set("X-Recall-Key", "no-expiry-token")
 	res3 := a.AuthenticateWithClaims(req3)
 	if !res3.OK || res3.AgentID != "no-expiry" {
 		t.Errorf("no-expiry token: OK=%v, agent=%q, want OK=true, agent=no-expiry", res3.OK, res3.AgentID)
@@ -310,7 +310,7 @@ func TestAgentAuthenticator_InvalidExpiresAtIgnored(t *testing.T) {
 	a := NewAgentAuthenticator(agents)
 
 	req, _ := http.NewRequest("GET", "/", nil)
-	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("X-Recall-Key", "tok")
 	res := a.AuthenticateWithClaims(req)
 	// Invalid date = treated as no expiry = succeeds
 	if !res.OK {

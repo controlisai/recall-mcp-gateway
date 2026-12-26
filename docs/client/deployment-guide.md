@@ -493,7 +493,7 @@ rules:
 
 ### Agent token setup
 
-Agents authenticate with `Authorization: Bearer <token>`. The config stores the SHA-256 hash, not the raw token.
+Agents authenticate with the `X-Recall-Key` header (e.g., `X-Recall-Key: rp_...`). The config stores the SHA-256 hash, not the raw token.
 
 **Dashboard-created agents:** Token shown once on creation — copy it immediately.
 
@@ -514,7 +514,7 @@ agents:
     token_hash: "the-sha256-hash-here"
 ```
 
-Give the `rp_...` token to your agent. It sends `Authorization: Bearer rp_...` on every request.
+Give the `rp_...` token to your agent. It sends `X-Recall-Key: rp_...` on every request.
 
 ### Agent authentication model
 
@@ -522,16 +522,16 @@ The gateway supports three agent authentication methods simultaneously. It detec
 
 | Method | Header format | How it works | Best for |
 |--------|--------------|-------------|----------|
-| **Gateway token** | `Bearer rp_abc123...` | SHA-256 hash lookup against stored agent tokens | M2M agents, simple setups |
-| **JWT (Authorization Server)** | `Bearer eyJhbG...` (3 dot-separated parts) | Validated against configured AS via JWKS (issuer, audience, expiry, signature) | User-embedded agents, enterprise IdP (Okta, Auth0) |
-| **Anonymous (MCP client info)** | No `Authorization` header | Agent identified by `_meta.clientInfo.name` from MCP handshake | Local development, testing |
+| **Gateway token** | `X-Recall-Key: rp_abc123...` | SHA-256 hash lookup against stored agent tokens | M2M agents, simple setups |
+| **JWT (Authorization Server)** | `Authorization: Bearer eyJhbG...` (3 dot-separated parts) | Validated against configured AS via JWKS (issuer, audience, expiry, signature) | User-embedded agents, enterprise IdP (Okta, Auth0) |
+| **Anonymous (MCP client info)** | No auth header | Agent identified by `_meta.clientInfo.name` from MCP handshake | Local development, testing |
 
 **Key points:**
 - All three methods are active at the same time — no need to choose one globally
 - **Gateway tokens** are managed per-agent via the dashboard or API. Generate from the agent detail view.
 - **JWT auth** requires an Authorization Server configured in Settings (`auth_server` section). Once configured, any agent can authenticate with a valid JWT — no per-agent setup needed.
 - **Anonymous access** works when no agents have tokens configured. Auto-discovered agents (e.g., Claude Code connecting locally) use this by default. The dashboard shows a "No Auth" warning that can be acknowledged or resolved by generating a token.
-- Format detection is unambiguous: `rp_...` → gateway token, 3-part dot-separated → JWT, missing → anonymous.
+- Format detection is unambiguous: `X-Recall-Key` with `rp_...` → gateway token, `Authorization: Bearer` with 3-part dot-separated → JWT, missing → anonymous.
 
 ### Connecting MCP clients
 
@@ -542,12 +542,12 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
 
 # With token auth
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_your_token_here"
+  --header "X-Recall-Key: rp_your_token_here"
 
 # To update (remove + re-add)
 claude mcp remove recall-proxy
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_new_token"
+  --header "X-Recall-Key: rp_new_token"
 ```
 
 **Claude Desktop / Cursor / Windsurf** (`mcp.json` or equivalent):
@@ -558,7 +558,7 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
       "type": "http",
       "url": "http://localhost:8090/mcp",
       "headers": {
-        "Authorization": "Bearer rp_your_token_here"
+        "X-Recall-Key": "rp_your_token_here"
       }
     }
   }
@@ -569,7 +569,7 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
 ```bash
 curl http://localhost:8090/mcp \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer rp_your_token_here" \
+  -H "X-Recall-Key: rp_your_token_here" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 

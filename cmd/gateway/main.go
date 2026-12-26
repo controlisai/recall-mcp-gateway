@@ -1420,12 +1420,12 @@ func main() {
 func authChallengeMiddleware(prmURL string, next http.Handler) http.Handler {
 	challenge := fmt.Sprintf(`Bearer resource_metadata="%s"`, prmURL)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+		recallKey := r.Header.Get(proxy.RecallKeyHeader)
+		if recallKey == "" {
 			w.Header().Set("WWW-Authenticate", challenge)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error":"unauthorized","error_description":"Bearer token required"}`))
+			w.Write([]byte(`{"error":"unauthorized","error_description":"gateway token required via X-Recall-Key header"}`))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -1515,7 +1515,7 @@ func originMiddleware(guard *originGuard, next http.Handler) http.Handler {
 			if origin != "" && guard.isAllowed(origin) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Method, Mcp-Name, MCP-Protocol-Version")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Recall-Key, Mcp-Method, Mcp-Name, MCP-Protocol-Version")
 				w.Header().Set("Access-Control-Max-Age", "86400")
 				w.Header().Set("Vary", "Origin")
 			}

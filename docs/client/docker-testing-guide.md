@@ -293,8 +293,8 @@ The gateway auto-detects which method an agent uses based on the `Authorization`
 
 | Method | Header format | How it works |
 |---|---|---|
-| Gateway token | `Bearer rp_abc123...` | SHA-256 hash lookup against stored hashes |
-| JWT | `Bearer eyJhbG...` (3-part) | Validated against configured auth server (JWKS) |
+| Gateway token | `X-Recall-Key: rp_abc123...` | SHA-256 hash lookup against stored hashes |
+| JWT | `Authorization: Bearer eyJhbG...` (3-part) | Validated against configured auth server (JWKS) |
 | Anonymous | No header | Agent identified by MCP `clientInfo.name` |
 
 When no agents have tokens configured, anonymous mode is enabled — all agents connect without auth.
@@ -364,12 +364,12 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
 
 # With token auth
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_your_token_here"
+  --header "X-Recall-Key: rp_your_token_here"
 
 # Update (remove + re-add)
 claude mcp remove recall-proxy
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_new_token"
+  --header "X-Recall-Key: rp_new_token"
 ```
 
 After adding, Claude Code sees all tools from all upstream servers merged into one `recall-proxy` MCP connection.
@@ -385,7 +385,7 @@ Edit the MCP config file (`mcp.json` or equivalent):
       "type": "http",
       "url": "http://localhost:8090/mcp",
       "headers": {
-        "Authorization": "Bearer rp_your_token_here"
+        "X-Recall-Key": "rp_your_token_here"
       }
     }
   }
@@ -405,13 +405,13 @@ Config file locations:
 # List available tools
 curl http://localhost:8090/mcp \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer rp_your_token_here" \
+  -H "X-Recall-Key: rp_your_token_here" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 
 # Call a tool
 curl http://localhost:8090/mcp \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer rp_your_token_here" \
+  -H "X-Recall-Key: rp_your_token_here" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"filesystem__read_file","arguments":{"path":"/tmp/test.txt"}}}'
 ```
 
@@ -598,7 +598,7 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
 
 # Or connect with the claude-user token
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_claude-code-token"
+  --header "X-Recall-Key: rp_claude-code-token"
 ```
 
 ### What to test

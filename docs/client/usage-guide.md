@@ -370,7 +370,7 @@ from langchain_mcp_adapters import MCPToolkit
 
 toolkit = MCPToolkit(
     server_url="http://localhost:8090/mcp",
-    headers={"Authorization": "Bearer rp_your_token"}
+    headers={"X-Recall-Key": "rp_your_token"}
 )
 tools = toolkit.get_tools()
 ```
@@ -383,7 +383,7 @@ from crewai_tools import MCPTool
 
 mcp_tool = MCPTool(
     server_url="http://localhost:8090/mcp",
-    headers={"Authorization": "Bearer rp_your_token"}
+    headers={"X-Recall-Key": "rp_your_token"}
 )
 
 agent = Agent(role="Researcher", tools=[mcp_tool])
@@ -395,8 +395,8 @@ agent = Agent(role="Researcher", tools=[mcp_tool])
 MCP Server Configuration:
   Server URL: http://recall-mcp-gateway:8090/mcp
   Transport: Streamable HTTP
-  Authentication: Bearer Token
-  Token: rp_your_token
+  Custom Headers:
+    X-Recall-Key: rp_your_token
 ```
 
 ### ServiceNow
@@ -404,8 +404,8 @@ MCP Server Configuration:
 ```
 MCP Server Connection:
   URL: http://recall-mcp-gateway:8090/mcp
-  Authentication Type: Bearer Token
-  Token: rp_your_token
+  Custom Headers:
+    X-Recall-Key: rp_your_token
 ```
 
 ### Custom (any language)
@@ -415,7 +415,7 @@ MCP Server Connection:
 ```http
 POST /mcp HTTP/1.1
 Content-Type: application/json
-Authorization: Bearer rp_your_token
+X-Recall-Key: rp_your_token
 Mcp-Protocol-Version: 2026-07-28
 Mcp-Method: tools/call
 Mcp-Name: read_file

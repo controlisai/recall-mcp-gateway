@@ -17,6 +17,11 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 )
 
+// RecallKeyHeader is the custom header for gateway authentication.
+// Clients send their gateway token (rp_... or JWT) in this header.
+// Authorization header is reserved for upstream/passthrough auth.
+const RecallKeyHeader = "X-Recall-Key"
+
 // Identity source constants for audit logging.
 const (
 	IdentityBearerToken       = "bearer-token"
@@ -169,16 +174,13 @@ func (a *AgentAuthenticator) AuthenticateWithClaims(r *http.Request) AuthResult 
 		return AuthResult{AgentID: "anonymous", OK: true, Source: IdentityAnonymous}
 	}
 
-	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" {
-		slog.Debug("no Authorization header", "component", "auth")
+	recallKey := r.Header.Get(RecallKeyHeader)
+	if recallKey == "" {
+		slog.Debug("no X-Recall-Key header", "component", "auth")
 		return AuthResult{}
 	}
 
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if token == authHeader {
-		return AuthResult{}
-	}
+	token := recallKey // raw value, no Bearer prefix
 
 	// Priority 0: JWT validation (external AS)
 	// JWTs are tried first. If the token looks like a JWT (3 dot-separated parts)

@@ -3,13 +3,15 @@ package admin
 import (
 	"crypto/subtle"
 	"net/http"
-	"strings"
 )
+
+// RecallKeyHeader is the custom header for gateway authentication.
+const RecallKeyHeader = "X-Recall-Key"
 
 // AdminAuthChecker provides shared admin endpoint authentication.
 // When AdminKey is empty, all requests are allowed (dev/standalone mode).
 // When AdminKey is set, requests must provide either:
-//   - Authorization: Bearer <admin_key>
+//   - X-Recall-Key: <admin_key>
 //   - A valid dashboard session cookie (via SessionValidator)
 type AdminAuthChecker struct {
 	AdminKey         string
@@ -26,15 +28,13 @@ func (c *AdminAuthChecker) CheckAuth(w http.ResponseWriter, r *http.Request) boo
 	if c.SessionValidator != nil && c.SessionValidator(r) {
 		return true
 	}
-	// Accept admin_key Bearer token
-	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+	// Accept admin_key via X-Recall-Key header
+	recallKey := r.Header.Get(RecallKeyHeader)
+	if recallKey == "" {
+		http.Error(w, `{"error":"unauthorized","hint":"provide admin key via X-Recall-Key header"}`, http.StatusUnauthorized)
 		return false
 	}
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if subtle.ConstantTimeCompare([]byte(token), []byte(c.AdminKey)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(recallKey), []byte(c.AdminKey)) != 1 {
 		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 		return false
 	}

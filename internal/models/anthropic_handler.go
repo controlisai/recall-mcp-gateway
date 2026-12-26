@@ -13,6 +13,9 @@ import (
 
 const defaultAnthropicUpstream = "https://api.anthropic.com"
 
+// recallKeyHeader mirrors proxy.RecallKeyHeader to avoid import cycle.
+const recallKeyHeader = "X-Recall-Key"
+
 // AnthropicPassthroughDeps holds dependencies for the Anthropic passthrough handler.
 type AnthropicPassthroughDeps struct {
 	Registry       *Registry
@@ -56,8 +59,8 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		agentID, identitySource, isPassthrough := resolveAnthropicAuth(r, deps)
 
 		// If auth enforced and no identity resolved
-		if agentID == "anonymous" && deps.AuthEnforced != nil && deps.AuthEnforced() && !isPassthrough {
-			anthropicError(w, http.StatusUnauthorized, "authentication_error", "authentication required — provide agent token or sign in")
+		if agentID == "anonymous" && deps.AuthEnforced != nil && deps.AuthEnforced() {
+			anthropicError(w, http.StatusUnauthorized, "authentication_error", "authentication required — provide gateway token via X-Recall-Key header")
 			return
 		}
 
@@ -308,43 +311,32 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 // --- Auth resolution ---
 
 func resolveAnthropicAuth(r *http.Request, deps AnthropicPassthroughDeps) (agentID, identitySource string, isPassthrough bool) {
-	auth := r.Header.Get("Authorization")
-	apiKey := r.Header.Get("X-Api-Key")
+	recallKey := r.Header.Get(recallKeyHeader) // gateway identity
+	auth := r.Header.Get("Authorization")             // upstream passthrough
 
-	// Mode 1: gateway agent token (rp_ prefix)
-	if strings.HasPrefix(auth, "Bearer rp_") || strings.HasPrefix(apiKey, "rp_") {
+	// Primary path: X-Recall-Key present — resolve agent from gateway token
+	if recallKey != "" {
 		if deps.AgentResolver != nil {
 			agentID, identitySource = deps.AgentResolver(r)
 		}
 		if agentID == "" {
 			agentID = "anonymous"
 		}
-		return agentID, identitySource, false
+		// Passthrough = Authorization header also present (client's upstream token)
+		isPassthrough = auth != ""
+		return agentID, identitySource, isPassthrough
 	}
 
-	// Mode 2: subscription passthrough (non-rp_ auth present)
-	if auth != "" || apiKey != "" {
-		sessionID := r.Header.Get("X-Claude-Code-Session-Id")
-
-		// First: try session store (populated by MCP tools/call path)
-		if sessionID != "" && deps.Sessions != nil {
-			if mapped, found := deps.Sessions.Get(sessionID); found {
-				deps.Sessions.Touch(sessionID)
-				return mapped, "subscription-passthrough", true
-			}
+	// Fallback: no gateway key — try session store (Claude Code MCP correlation)
+	sessionID := r.Header.Get("X-Claude-Code-Session-Id")
+	if sessionID != "" && deps.Sessions != nil {
+		if mapped, found := deps.Sessions.Get(sessionID); found {
+			deps.Sessions.Touch(sessionID)
+			return mapped, "session-mapped", auth != ""
 		}
-
-		// No session mapping — use stable "claude-code" ID when session header
-		// is present (the header itself identifies this as a Claude Code client).
-		// Fall back to "passthrough" for non-Claude Code clients.
-		if sessionID != "" {
-			agentID = "claude-code"
-		} else {
-			agentID = "passthrough"
-		}
-		return agentID, "subscription-passthrough", true
 	}
 
+	// No identity resolved
 	return "anonymous", "anonymous", false
 }
 

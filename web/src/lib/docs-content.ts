@@ -30,7 +30,7 @@ Reason: File writes need review</code></pre>
 <pre><code>curl -X POST http://localhost:8090/admin/v1/agents \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"id":"my-agent","generateToken":true}'</code></pre>
-<p>Give the returned <code>rp_xxx</code> token to your agent. It sends it as <code>Authorization: Bearer rp_xxx</code> on every MCP request.</p>
+<p>Give the returned <code>rp_xxx</code> token to your agent. It sends it as <code>X-Recall-Key: rp_xxx</code> on every MCP request.</p>
 <p><b>The returned token is shown once — copy it immediately.</b> The gateway stores only the SHA-256 hash; it cannot be retrieved later.</p>
 
 <h3>Configuration</h3>
@@ -657,7 +657,7 @@ POST /admin/v1/approvals/{id}/deny
 <h3>Admin Endpoint Authentication</h3>
 <p>When <code>admin_key</code> is configured, all admin API endpoints (<code>/admin/v1/rules</code>, <code>/admin/v1/approvals</code>, etc.) require authentication:</p>
 <ul>
-<li><b>Bearer token:</b> <code>Authorization: Bearer &lt;admin_key&gt;</code> for scripts/webhooks</li>
+<li><b>Admin key:</b> <code>X-Recall-Key: &lt;admin_key&gt;</code> for scripts/webhooks</li>
 <li><b>Dashboard session:</b> cookie-based auth for browser access</li>
 <li>No <code>admin_key</code> configured = open access (dev/standalone mode)</li>
 </ul>
@@ -1083,7 +1083,7 @@ PUT /admin/v1/agents/{id}
 
   api: `<div class="docs-content">
 <h2>API Reference</h2>
-<p>All admin endpoints are on <code>http://localhost:8090/admin/v1/</code>. No authentication required by default. When <code>admin_key</code> is configured, all admin endpoints require <code>Authorization: Bearer &lt;admin_key&gt;</code>.</p>
+<p>All admin endpoints are on <code>http://localhost:8090/admin/v1/</code>. No authentication required by default. When <code>admin_key</code> is configured, all admin endpoints require <code>X-Recall-Key: &lt;admin_key&gt;</code>.</p>
 
 <h3>Health</h3>
 <table>
@@ -1267,7 +1267,7 @@ PUT /admin/v1/agents/{id}
 
 <h4>Step 2: Add the gateway as an MCP server</h4>
 <pre><code>claude mcp add recall-gateway --transport http \\
-  -H "Authorization: Bearer rp_YOUR_TOKEN" \\
+  -H "X-Recall-Key: rp_YOUR_TOKEN" \\
   http://GATEWAY:8090/mcp</code></pre>
 
 <h4>Step 3: Route LLM calls through the gateway</h4>
@@ -1354,7 +1354,7 @@ done</code></pre>
 
 toolkit = MCPToolkit(
     server_url="http://localhost:8090/mcp",
-    headers={"Authorization": "Bearer rp_your_token"}
+    headers={"X-Recall-Key": "rp_your_token"}
 )
 tools = toolkit.get_tools()</code></pre>
 
@@ -1364,7 +1364,7 @@ from crewai_tools import MCPTool
 
 mcp_tool = MCPTool(
     server_url="http://localhost:8090/mcp",
-    headers={"Authorization": "Bearer rp_your_token"}
+    headers={"X-Recall-Key": "rp_your_token"}
 )
 
 agent = Agent(
@@ -1376,14 +1376,16 @@ agent = Agent(
 <pre><code>MCP Server Configuration:
   Server URL: http://recall-mcp-gateway:8090/mcp
   Transport: Streamable HTTP
-  Authentication: Bearer Token
-  Token: rp_your_token</code></pre>
+  Authentication: Custom Header
+  Header: X-Recall-Key
+  Value: rp_your_token</code></pre>
 
 <h3>ServiceNow</h3>
 <pre><code>MCP Server Connection:
   URL: http://recall-mcp-gateway:8090/mcp
-  Authentication Type: Bearer Token
-  Token: rp_your_token</code></pre>
+  Authentication Type: Custom Header
+  Header: X-Recall-Key
+  Value: rp_your_token</code></pre>
 
 <h3>Model Proxy (OpenAI-compatible)</h3>
 <p>Point any OpenAI SDK or LLM framework at the gateway's <code>/v1</code> endpoint. The same agent token works for both <code>/mcp</code> and <code>/v1</code> — no separate credentials needed.</p>
@@ -1427,7 +1429,7 @@ response = llm.invoke("Summarise the quarterly report.")</code></pre>
 
 <p><b>curl:</b></p>
 <pre><code>curl http://localhost:8090/v1/chat/completions \\
-  -H "Authorization: Bearer rp_your_token" \\
+  -H "X-Recall-Key: rp_your_token" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "fast",
@@ -1443,7 +1445,7 @@ response = llm.invoke("Summarise the quarterly report.")</code></pre>
 <p><b>Modern clients (MCP 2026-07-28, stateless):</b></p>
 <pre><code>POST /mcp HTTP/1.1
 Content-Type: application/json
-Authorization: Bearer rp_your_token
+X-Recall-Key: rp_your_token
 Mcp-Protocol-Version: 2026-07-28
 Mcp-Method: tools/call
 Mcp-Name: read_file
@@ -1465,7 +1467,7 @@ Mcp-Name: read_file
 <p><b>Legacy clients (pre-2026, session-based):</b></p>
 <pre><code>POST /mcp HTTP/1.1
 Content-Type: application/json
-Authorization: Bearer rp_your_token
+X-Recall-Key: rp_your_token
 
 {
   "jsonrpc": "2.0",
