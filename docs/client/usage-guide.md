@@ -442,6 +442,152 @@ Send an `initialize` request first. The response includes an `Mcp-Session-Id` he
 
 ---
 
+## Claude Code LLM Gateway
+
+Route Claude Code's AI calls through the gateway for visibility, governance, cost tracking, and provider routing.
+
+### Configuration
+
+Edit `~/.claude/settings.json` and add `env` section:
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:8090",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Recall-Key: rp_your_gateway_token",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"
+  }
+}
+```
+
+**Fields:**
+- `ANTHROPIC_BASE_URL` — Replace `localhost:8090` with your gateway hostname if running remotely
+- `ANTHROPIC_CUSTOM_HEADERS` — Gateway authentication. Format: `X-Recall-Key: rp_TOKEN`. Get token from dashboard.
+- `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` — `"1"` to auto-discover available models from gateway
+
+### Two Billing Modes
+
+**API Key Mode** — Gateway holds your Anthropic API key:
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:8090",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Recall-Key: rp_token"
+  }
+}
+```
+- Dashboard: Models → Providers → Add `anthropic` with your Anthropic API key
+- Claude Code calls → gateway injects key → Anthropic
+- **Gateway pays** (cost tracked in dashboard)
+- Budget enforcement, model access control, cost per-token tracking
+
+**Subscription Passthrough** — Claude Code's claude.ai session forwarded unchanged:
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:8090",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Recall-Key: rp_token",
+    "ANTHROPIC_API_KEY": "sk-ant-your-claude.ai-token"
+  }
+}
+```
+- Claude Code's session forwarded to Anthropic unchanged
+- **Developer's subscription pays** (not gateway)
+- Governance + audit only (subscription handles budget limits)
+
+### Examples
+
+**Example 1: Local development with API key mode**
+
+1. Generate token: Dashboard → Agents → agent → "Generate token"
+2. Add Anthropic provider: Dashboard → Models → Providers → "Add Provider"
+   - Type: `anthropic`
+   - API Key: Paste your Anthropic key (from console.anthropic.com/keys)
+3. Configure Claude Code:
+   ```json
+   {
+     "env": {
+       "ANTHROPIC_BASE_URL": "http://localhost:8090",
+       "ANTHROPIC_CUSTOM_HEADERS": "X-Recall-Key: rp_abc123...",
+       "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"
+     }
+   }
+   ```
+4. Test: Use Claude Code normally. Verify calls appear in Dashboard → Activity
+
+**Example 2: Per-agent budgets**
+
+```bash
+# Set daily budget on agent (gateway pays)
+curl -X PUT http://localhost:8090/admin/v1/agents/my-agent \
+  -H "Content-Type: application/json" \
+  -H "X-Recall-Key: rp_admin_token" \
+  -d '{
+    "budget": {
+      "dailyUSD": 10.00,
+      "monthlyUSD": 200.00,
+      "action": "block"  # block when exceeded
+    }
+  }'
+```
+
+Dashboard shows real-time spend vs. limits under agent budget tab.
+
+**Example 3: Model access control**
+
+```bash
+# Restrict agent to specific models
+curl -X PUT http://localhost:8090/admin/v1/agents/junior-agent/model-access \
+  -H "Content-Type: application/json" \
+  -H "X-Recall-Key: rp_admin_token" \
+  -d '{
+    "allowedModelAccess": [
+      {"provider": "anthropic", "model": "claude-haiku-*"},
+      {"provider": "openai", "model": "gpt-4o-mini"}
+    ]
+  }'
+```
+
+Agent can only use Haiku or GPT-4o-mini. Attempts to use Opus are blocked (403).
+
+**Example 4: Model governance rules**
+
+Block expensive models during business hours:
+
+```yaml
+rules:
+  - tool: "claude-opus-*"
+    rule_type: model
+    action: block
+    agents: ["junior-agent"]
+    reason: "Expensive models disabled for training agents"
+
+  - tool: "gpt-4"
+    rule_type: model
+    action: rate_limit
+    rate: "5/h"
+    reason: "Expensive model — rate limited"
+
+  - tool: "*"
+    rule_type: model
+    action: require_approval
+    reason: "All model calls require approval"
+```
+
+Approval requests appear in Dashboard → Control tab → Approvals.
+
+### Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| "Authentication required" in Claude Code | Generate new token: Dashboard → Agents → agent → "Generate token". Update `ANTHROPIC_CUSTOM_HEADERS`. |
+| Claude Code slow / hanging | Check gateway is running: `curl http://localhost:8090/healthz`. Check firewall allows port 8090. |
+| "Model not allowed" error | Dashboard → Agents → agent detail → "Model Access" tab. Add the model you're trying to use. |
+| Calls not in Activity feed | Check token is valid (invalid token falls back to anonymous). Enable auto-registration in Settings if needed. |
+| Cost showing $0 | Anthropic provider must be added to dashboard for cost calculation. Dashboard → Models → Providers. |
+
+---
+
 ## Dashboard
 
 The embedded dashboard at `http://localhost:8090/dashboard` has five tabs:
