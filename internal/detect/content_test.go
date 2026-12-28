@@ -5,7 +5,7 @@ import "testing"
 func TestContentDetector_SSN(t *testing.T) {
 	d := NewContentDetector()
 	signals := d.Scan(map[string]any{
-		"data": "Patient SSN is 123-45-6789",
+		"data": "Patient SSN is 987-65-4321",
 	})
 	if len(signals) == 0 {
 		t.Fatal("expected SSN signal")
@@ -26,8 +26,9 @@ func TestContentDetector_SSN(t *testing.T) {
 
 func TestContentDetector_CreditCard(t *testing.T) {
 	d := NewContentDetector()
+	// Using valid Visa test card not in KnownTestValues
 	signals := d.Scan(map[string]any{
-		"card": "4111-1111-1111-1111",
+		"card": "4532015112830366",
 	})
 	found := false
 	for _, s := range signals {
@@ -42,8 +43,9 @@ func TestContentDetector_CreditCard(t *testing.T) {
 
 func TestContentDetector_AWSKey(t *testing.T) {
 	d := NewContentDetector()
+	// Using valid AWS key format not in KnownTestValues
 	signals := d.Scan(map[string]any{
-		"config": "AKIAIOSFODNN7EXAMPLE",
+		"config": "AKIAT7VV7CZRPQX5EXXA",
 	})
 	found := false
 	for _, s := range signals {
@@ -101,19 +103,20 @@ func TestContentDetector_Clean(t *testing.T) {
 
 func TestContentDetector_NestedMap(t *testing.T) {
 	d := NewContentDetector()
+	// GitHub token format: ghp_ prefix + 36 alphanumeric characters (with word boundary)
 	signals := d.Scan(map[string]any{
 		"nested": map[string]any{
-			"secret": "api_key=sk_live_abc123xyz",
+			"secret": "token: ghp_abcdefghijklmnopqrstuvwxyz1234567890 ",
 		},
 	})
 	found := false
 	for _, s := range signals {
-		if s.Name == "api_key" {
+		if s.Name == "github_token" {
 			found = true
 		}
 	}
 	if !found {
-		t.Error("API key in nested map not detected")
+		t.Error("GitHub token in nested map not detected")
 	}
 }
 

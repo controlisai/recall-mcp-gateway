@@ -60,7 +60,7 @@ type Server struct {
 	toolFilter    atomic.Pointer[ToolFilter]
 	history       *HistoryBuffer
 	profiler      *detect.Profiler
-	content       *detect.ContentDetector
+	content       detect.Scanner
 	sequence      *detect.SequenceDetector
 	workflow      *detect.WorkflowDetector
 	dataflow      *detect.DataFlowTracker

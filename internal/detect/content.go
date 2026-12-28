@@ -1,77 +1,37 @@
 package detect
 
-import "fmt"
-
-// ContentDetector scans tool call arguments for risky content.
+// ContentDetector wraps a DetectorChain and provides backward-compatible interface
+// for existing call sites. It maintains the same API as the previous ContentDetector
+// while delegating to the pluggable DetectorChain.
+//
+// ContentDetector can be configured at runtime via UpdateConfig without restarting
+// the gateway.
 type ContentDetector struct {
-	patterns []ContentPattern
+	chain *DetectorChain
 }
 
-// NewContentDetector creates a detector with built-in patterns.
+// NewContentDetector creates a detector with default configuration.
 func NewContentDetector() *ContentDetector {
-	return &ContentDetector{patterns: BuiltInContentPatterns}
+	return &ContentDetector{
+		chain: NewDetectorChain(DefaultDetectionConfig()),
+	}
 }
 
-// Scan checks all argument values against content patterns.
+// Scan checks all argument values against enabled detectors.
 // Returns signals for any matches found, deduplicated by signal name.
+// This method implements the Scanner interface.
 func (d *ContentDetector) Scan(args map[string]any) []Signal {
-	// Map to deduplicate signals by name (keep first occurrence of each type)
-	seenSignals := make(map[string]bool)
-	var signals []Signal
-
-	for key, val := range args {
-		str := stringify(val)
-		if str == "" {
-			continue
-		}
-		for _, p := range d.patterns {
-			if p.Pattern.MatchString(str) {
-				// Skip if we've already detected this signal type (deduplicate)
-				if seenSignals[p.Name] {
-					continue
-				}
-				seenSignals[p.Name] = true
-
-				signals = append(signals, Signal{
-					Name:     p.Name,
-					Category: p.Category,
-					Severity: p.Severity,
-					Message:  fmt.Sprintf("%s detected in argument %q", p.Name, key),
-					Detail:   truncate(p.Pattern.FindString(str), 50),
-				})
-			}
-		}
-	}
-	return signals
+	return d.chain.Scan(args)
 }
 
-func stringify(v any) string {
-	switch val := v.(type) {
-	case string:
-		return val
-	case fmt.Stringer:
-		return val.String()
-	case map[string]any:
-		// Recursively stringify map values
-		var result string
-		for _, mv := range val {
-			result += stringify(mv) + " "
-		}
-		return result
-	case []any:
-		var result string
-		for _, item := range val {
-			result += stringify(item) + " "
-		}
-		return result
-	default:
-		return fmt.Sprintf("%v", v)
-	}
+// UpdateConfig updates the detector configuration and applies it immediately.
+// This can be called at runtime to enable/disable detectors, adjust confidence thresholds,
+// or add custom patterns without restarting the gateway.
+func (d *ContentDetector) UpdateConfig(cfg DetectionConfig) {
+	d.chain.UpdateConfig(cfg)
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "..."
+// GetConfig returns a copy of the current configuration.
+func (d *ContentDetector) GetConfig() DetectionConfig {
+	return d.chain.GetConfig()
 }

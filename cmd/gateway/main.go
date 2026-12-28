@@ -696,6 +696,20 @@ func main() {
 		slog.Info("metrics endpoint enabled", "path", "/metrics")
 	}
 
+	// PII/credential detector (used by admin detection handler + model proxy later)
+	contentDetector := detect.NewContentDetector()
+	// Load detection config from database
+	detectionCfg := detect.DefaultDetectionConfig()
+	if cfgJSON, _ := gwDB.GetModelConfig("detection_config"); cfgJSON != "" {
+		json.Unmarshal([]byte(cfgJSON), &detectionCfg)
+	}
+	if customJSON, _ := gwDB.GetModelConfig("detection_custom_patterns"); customJSON != "" {
+		var custom []detect.PatternDef
+		json.Unmarshal([]byte(customJSON), &custom)
+		detectionCfg.CustomPatterns = custom
+	}
+	contentDetector.UpdateConfig(detectionCfg)
+
 	// Admin APIs
 	admin.NewAuditHandlers(auditor).RegisterRoutes(mux)
 	approvalHandlers := admin.NewApprovalHandlers(approvalStore, cfg.Proxy.Approval.AdminKey)
@@ -747,6 +761,11 @@ func main() {
 	admin.NewToolReliabilityHandlers(auditor).RegisterRoutes(mux)
 	admin.NewRulesStatsHandlers(auditor, ruleEngine).RegisterRoutes(mux)
 	admin.NewExportHandlers(auditor).RegisterRoutes(mux)
+	// PII/PHI detection configuration
+	admin.NewDetectionHandlers(admin.DetectionHandlerDeps{
+		Detector: contentDetector,
+		DB:       gwDB,
+	}).RegisterRoutes(mux)
 	// Phase 4: aggregate evals
 	var evalsAgentProvider admin.AgentProvider
 	// Set after agentHandlers creation below
@@ -1067,8 +1086,7 @@ func main() {
 			modelRegistry.SetInferenceFallback(false)
 		}
 
-		// PII/credential scanner for prompts
-		contentDetector := detect.NewContentDetector()
+		// PII/credential scanner for prompts (contentDetector already created earlier)
 		promptScanner := models.ScannerFunc(func(text string) []models.SignalEntry {
 			args := map[string]any{"content": text}
 			detectSignals := contentDetector.Scan(args)
