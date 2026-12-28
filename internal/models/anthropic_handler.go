@@ -168,10 +168,16 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 9. PII scan on messages (both modes)
+		// 9. PII scan on messages (both modes) — user messages only
 		var signals []SignalEntry
 		if deps.Scanner != nil {
 			for _, rawMsg := range inspect.Messages {
+				// In Anthropic format, system is a top-level field — messages[] only has user/assistant.
+				// Scan user messages only; skip assistant turns (prior context).
+				var rolePeek struct{ Role string `json:"role"` }
+				if json.Unmarshal(rawMsg, &rolePeek) != nil || rolePeek.Role != "user" {
+					continue
+				}
 				text := extractAnthropicMessageText(rawMsg)
 				if text != "" {
 					signals = append(signals, deps.Scanner.ScanText(text)...)

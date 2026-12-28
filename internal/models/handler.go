@@ -296,10 +296,13 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
-		// PII detection on prompt messages
+		// PII detection on prompt messages (user messages only, skip system + assistant)
 		var signals []SignalEntry
 		if deps.Scanner != nil {
 			for _, msg := range req.Messages {
+				if msg.Role != "user" {
+					continue // skip system prompt and assistant turns
+				}
 				text := msg.ContentString()
 				if text != "" {
 					signals = append(signals, deps.Scanner.ScanText(text)...)
