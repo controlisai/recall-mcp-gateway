@@ -128,9 +128,33 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
         </div>
       )}
 
-      {/* Arguments — skip token fields for model calls (shown above) */}
+      {/* Prompt preview — model calls only */}
+      {isModel && args?.prompt_preview && (
+        <Section label="Prompt">
+          <div className="text-xs font-mono bg-muted/30 border border-border rounded px-3 py-2 whitespace-pre-wrap break-words">
+            {showSensitive ? String(args.prompt_preview) : redactPII(String(args.prompt_preview))}
+            {String(args.prompt_preview).endsWith('…') && (
+              <span className="text-muted-foreground"> [truncated]</span>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {/* Response preview — model calls only */}
+      {isModel && args?.response_preview && (
+        <Section label="Response">
+          <div className="text-xs font-mono bg-muted/30 border border-border rounded px-3 py-2 whitespace-pre-wrap break-words">
+            {showSensitive ? String(args.response_preview) : redactPII(String(args.response_preview))}
+            {String(args.response_preview).endsWith('…') && (
+              <span className="text-muted-foreground"> [truncated]</span>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {/* Arguments — skip token fields and preview fields for model calls (shown above) */}
       {entry.arguments && Object.keys(entry.arguments).length > 0 && (() => {
-        const tokenKeys = new Set(['input_tokens', 'output_tokens', 'cached_tokens', 'outbound_model'])
+        const tokenKeys = new Set(['input_tokens', 'output_tokens', 'cached_tokens', 'outbound_model', 'prompt_preview', 'response_preview'])
         const filteredArgs = entry.callType === 'model'
           ? Object.fromEntries(Object.entries(entry.arguments).filter(([k]) => !tokenKeys.has(k)))
           : entry.arguments

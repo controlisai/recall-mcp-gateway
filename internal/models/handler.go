@@ -35,6 +35,8 @@ type ModelCallEvent struct {
 	InputTokens    int
 	OutputTokens   int
 	CachedTokens   int
+	PromptPreview  string // first 200 chars of last user message
+	ResponsePreview string // first 200 chars of response text
 	Signals        []SignalEntry
 	OutcomeStatus  string
 	BillingMode    string // "subscription-passthrough" or "api-key"

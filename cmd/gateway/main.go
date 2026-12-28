@@ -1100,6 +1100,12 @@ func main() {
 			if event.OutboundModel != "" {
 				args["outbound_model"] = event.OutboundModel
 			}
+			if event.PromptPreview != "" {
+				args["prompt_preview"] = event.PromptPreview
+			}
+			if event.ResponsePreview != "" {
+				args["response_preview"] = event.ResponsePreview
+			}
 			entry := audit.Entry{
 				Timestamp: event.Timestamp, RequestID: event.RequestID,
 				AgentID: event.AgentID, Tool: event.Model, Server: event.Provider,

@@ -179,6 +179,9 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
+		// Extract prompt preview (first 200 chars of last user message)
+		promptPreview := extractLastUserMessage(inspect.Messages, 200)
+
 		// 10. Build upstream request
 		upstreamURL := resolveAnthropicUpstream(deps.Registry)
 		upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstreamURL+"/v1/messages", strings.NewReader(string(body)))
@@ -274,10 +277,11 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		slog.Debug("anthropic response handling", "component", "anthropic-passthrough",
 			"status", resp.StatusCode, "streaming", inspect.Stream)
 		var usage *Usage
+		var responsePreview string
 		if inspect.Stream {
-			usage = streamAnthropicResponse(w, resp)
+			usage, responsePreview = streamAnthropicResponse(w, resp)
 		} else {
-			usage = forwardAnthropicResponse(w, resp)
+			usage, responsePreview = forwardAnthropicResponse(w, resp)
 		}
 
 		// 15. Audit + cost tracking
@@ -295,13 +299,15 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 
 		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
-			latencyMs:     latencyMs,
-			costUSD:       costUSD,
-			usage:         usage,
-			signals:       signals,
-			outcomeStatus: outcomeStatus,
-			isError:       resp.StatusCode >= 400,
-			billingMode:   billingMode,
+			latencyMs:       latencyMs,
+			costUSD:         costUSD,
+			usage:           usage,
+			signals:         signals,
+			outcomeStatus:   outcomeStatus,
+			isError:         resp.StatusCode >= 400,
+			billingMode:     billingMode,
+			promptPreview:   promptPreview,
+			responsePreview: responsePreview,
 		})
 	})
 }
@@ -515,6 +521,36 @@ func extractAnthropicMessageText(rawMsg json.RawMessage) string {
 	return ""
 }
 
+// extractLastUserMessage finds the last user-role message and returns first `limit` chars
+func extractLastUserMessage(msgs []json.RawMessage, limit int) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		var msg struct{ Role string `json:"role"` }
+		if json.Unmarshal(msgs[i], &msg) == nil && msg.Role == "user" {
+			text := extractAnthropicMessageText(msgs[i])
+			if len(text) > limit {
+				return text[:limit] + "…"
+			}
+			return text
+		}
+	}
+	return ""
+}
+
+// extractAnthropicDeltaText parses SSE event data and extracts text from content_block_delta events
+func extractAnthropicDeltaText(data string) string {
+	var event struct {
+		Type  string `json:"type"`
+		Delta struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"delta"`
+	}
+	if json.Unmarshal([]byte(data), &event) == nil && event.Type == "content_block_delta" && event.Delta.Type == "text_delta" {
+		return event.Delta.Text
+	}
+	return ""
+}
+
 // --- Response forwarding ---
 
 var anthropicForwardHeaders = []string{
@@ -538,12 +574,12 @@ func forwardResponseHeaders(w http.ResponseWriter, resp *http.Response) {
 	}
 }
 
-func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage {
+func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) (*Usage, string) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		slog.Error("http.Flusher not available for streaming", "component", "anthropic-passthrough")
 		w.WriteHeader(http.StatusInternalServerError)
-		return nil
+		return nil, ""
 	}
 
 	contentEncoding := resp.Header.Get("Content-Encoding")
@@ -583,6 +619,7 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 	}
 
 	var usage Usage
+	var responseText string
 	var lineCount int
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024) // 1MB buffer
@@ -597,10 +634,14 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 			slog.Debug("anthropic stream chunk", "component", "anthropic-passthrough", "lines_sent", lineCount)
 		}
 
-		// Extract usage from message_delta event
+		// Extract usage and response text from SSE events
 		if strings.HasPrefix(line, "data: ") {
 			eventData := line[6:]
 			extractAnthropicUsage(eventData, &usage)
+			// Accumulate response text from content_block_delta events (up to 200 chars)
+			if len(responseText) < 200 {
+				responseText += extractAnthropicDeltaText(eventData)
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -609,20 +650,25 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 
 	slog.Info("anthropic stream completed", "component", "anthropic-passthrough", "lines_sent", lineCount, "usage_prompt_tokens", usage.PromptTokens, "usage_completion_tokens", usage.CompletionTokens, "usage_total_tokens", usage.TotalTokens)
 
+	// Truncate response preview if needed
+	if len(responseText) > 200 {
+		responseText = responseText[:200] + "…"
+	}
+
 	if usage.TotalTokens > 0 {
 		slog.Info("anthropic streaming usage captured", "component", "anthropic-passthrough", "prompt_tokens", usage.PromptTokens, "completion_tokens", usage.CompletionTokens, "total_tokens", usage.TotalTokens, "cached_tokens", usage.CachedTokens)
-		return &usage
+		return &usage, responseText
 	}
 	slog.Warn("anthropic streaming response had no usage tokens", "component", "anthropic-passthrough", "lines_sent", lineCount)
-	return nil
+	return nil, responseText
 }
 
-func forwardAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage {
+func forwardAnthropicResponse(w http.ResponseWriter, resp *http.Response) (*Usage, string) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		slog.Error("failed to read anthropic response body", "component", "anthropic-passthrough", "error", err)
 		w.WriteHeader(http.StatusBadGateway)
-		return nil
+		return nil, ""
 	}
 
 	slog.Debug("anthropic response received", "component", "anthropic-passthrough",
@@ -640,9 +686,15 @@ func forwardAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage
 		"bytes_written", bytesWritten,
 		"write_error", err)
 
-	// Extract usage from response body
+	// Extract usage and response preview from response body
+	var usage *Usage
+	var responsePreview string
 	if resp.StatusCode == http.StatusOK {
 		var respBody struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
 			Usage struct {
 				InputTokens              int `json:"input_tokens"`
 				OutputTokens             int `json:"output_tokens"`
@@ -650,16 +702,28 @@ func forwardAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage
 				CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		}
-		if json.Unmarshal(body, &respBody) == nil && respBody.Usage.InputTokens > 0 {
-			return &Usage{
-				PromptTokens:     respBody.Usage.InputTokens,
-				CompletionTokens: respBody.Usage.OutputTokens,
-				TotalTokens:      respBody.Usage.InputTokens + respBody.Usage.OutputTokens,
-				CachedTokens:     respBody.Usage.CacheReadInputTokens,
+		if json.Unmarshal(body, &respBody) == nil {
+			// Extract response preview from first content block
+			if len(respBody.Content) > 0 && respBody.Content[0].Type == "text" {
+				text := respBody.Content[0].Text
+				if len(text) > 200 {
+					responsePreview = text[:200] + "…"
+				} else {
+					responsePreview = text
+				}
+			}
+			// Extract usage
+			if respBody.Usage.InputTokens > 0 {
+				usage = &Usage{
+					PromptTokens:     respBody.Usage.InputTokens,
+					CompletionTokens: respBody.Usage.OutputTokens,
+					TotalTokens:      respBody.Usage.InputTokens + respBody.Usage.OutputTokens,
+					CachedTokens:     respBody.Usage.CacheReadInputTokens,
+				}
 			}
 		}
 	}
-	return nil
+	return usage, responsePreview
 }
 
 func extractAnthropicUsage(data string, usage *Usage) {
@@ -773,13 +837,15 @@ func anthropicError(w http.ResponseWriter, status int, errType, message string) 
 // --- Audit event emission ---
 
 type anthropicAuditData struct {
-	latencyMs     int
-	costUSD       float64
-	usage         *Usage
-	signals       []SignalEntry
-	outcomeStatus string
-	isError       bool
-	billingMode   string
+	latencyMs       int
+	costUSD         float64
+	usage           *Usage
+	signals         []SignalEntry
+	outcomeStatus   string
+	isError         bool
+	billingMode     string
+	promptPreview   string
+	responsePreview string
 }
 
 func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model, decision, reason, identitySource string, start time.Time, data *anthropicAuditData) {
@@ -803,6 +869,8 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 		event.OutcomeStatus = data.outcomeStatus
 		event.BillingMode = data.billingMode
 		event.Signals = data.signals
+		event.PromptPreview = data.promptPreview
+		event.ResponsePreview = data.responsePreview
 		if data.usage != nil {
 			event.InputTokens = data.usage.PromptTokens
 			event.OutputTokens = data.usage.CompletionTokens
