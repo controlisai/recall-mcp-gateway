@@ -2,6 +2,7 @@ package models
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -545,18 +546,45 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 		return nil
 	}
 
+	contentEncoding := resp.Header.Get("Content-Encoding")
 	slog.Debug("anthropic stream started", "component", "anthropic-passthrough",
 		"status", resp.StatusCode,
-		"content-type", resp.Header.Get("Content-Type"))
+		"content-type", resp.Header.Get("Content-Type"),
+		"content-encoding", contentEncoding)
 
+	// Forward streaming headers, but remove Content-Encoding if we're decompressing
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+
+	// If response is gzip-compressed, we'll decompress and send plain text,
+	// so remove the Content-Encoding header to avoid client re-decompression
+	if contentEncoding == "gzip" {
+		w.Header().Del("Content-Encoding")
+	}
+
 	w.WriteHeader(resp.StatusCode)
+
+	// If response is gzip-compressed, decompress for SSE parsing.
+	// DisableCompression on Transport preserves raw bytes, so we need to
+	// manually decompress if Anthropic sent gzipped SSE events.
+	var body io.Reader = resp.Body
+	if contentEncoding == "gzip" {
+		gr, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			slog.Error("failed to create gzip reader for streaming", "component", "anthropic-passthrough", "error", err)
+			slog.Warn("falling back to uncompressed parsing", "component", "anthropic-passthrough")
+			// Fallback: continue without decompression in case gzip header is misleading
+			body = resp.Body
+		} else {
+			defer gr.Close()
+			body = gr
+		}
+	}
 
 	var usage Usage
 	var lineCount int
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024) // 1MB buffer
 
 	for scanner.Scan() {
@@ -571,18 +599,21 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 
 		// Extract usage from message_delta event
 		if strings.HasPrefix(line, "data: ") {
-			extractAnthropicUsage(line[6:], &usage)
+			eventData := line[6:]
+			extractAnthropicUsage(eventData, &usage)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		slog.Warn("anthropic stream read error", "component", "anthropic-passthrough", "error", err, "lines_sent", lineCount)
 	}
 
-	slog.Debug("anthropic stream completed", "component", "anthropic-passthrough", "lines_sent", lineCount)
+	slog.Info("anthropic stream completed", "component", "anthropic-passthrough", "lines_sent", lineCount, "usage_prompt_tokens", usage.PromptTokens, "usage_completion_tokens", usage.CompletionTokens, "usage_total_tokens", usage.TotalTokens)
 
 	if usage.TotalTokens > 0 {
+		slog.Info("anthropic streaming usage captured", "component", "anthropic-passthrough", "prompt_tokens", usage.PromptTokens, "completion_tokens", usage.CompletionTokens, "total_tokens", usage.TotalTokens, "cached_tokens", usage.CachedTokens)
 		return &usage
 	}
+	slog.Warn("anthropic streaming response had no usage tokens", "component", "anthropic-passthrough", "lines_sent", lineCount)
 	return nil
 }
 
@@ -641,18 +672,22 @@ func extractAnthropicUsage(data string, usage *Usage) {
 			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal([]byte(data), &event) == nil {
-		if event.Type == "message_start" || event.Type == "message_delta" {
-			if event.Usage.InputTokens > 0 {
-				usage.PromptTokens = event.Usage.InputTokens
-			}
-			if event.Usage.OutputTokens > 0 {
-				usage.CompletionTokens = event.Usage.OutputTokens
-			}
-			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-			if event.Usage.CacheReadInputTokens > 0 {
-				usage.CachedTokens = event.Usage.CacheReadInputTokens
-			}
+	err := json.Unmarshal([]byte(data), &event)
+	if err != nil {
+		slog.Debug("anthropic SSE parse error", "component", "anthropic-passthrough", "error", err)
+		return
+	}
+
+	if event.Type == "message_start" || event.Type == "message_delta" {
+		if event.Usage.InputTokens > 0 {
+			usage.PromptTokens = event.Usage.InputTokens
+		}
+		if event.Usage.OutputTokens > 0 {
+			usage.CompletionTokens = event.Usage.OutputTokens
+		}
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		if event.Usage.CacheReadInputTokens > 0 {
+			usage.CachedTokens = event.Usage.CacheReadInputTokens
 		}
 	}
 }
