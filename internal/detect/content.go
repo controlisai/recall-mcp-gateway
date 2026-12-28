@@ -13,9 +13,12 @@ func NewContentDetector() *ContentDetector {
 }
 
 // Scan checks all argument values against content patterns.
-// Returns signals for any matches found.
+// Returns signals for any matches found, deduplicated by signal name.
 func (d *ContentDetector) Scan(args map[string]any) []Signal {
+	// Map to deduplicate signals by name (keep first occurrence of each type)
+	seenSignals := make(map[string]bool)
 	var signals []Signal
+
 	for key, val := range args {
 		str := stringify(val)
 		if str == "" {
@@ -23,6 +26,12 @@ func (d *ContentDetector) Scan(args map[string]any) []Signal {
 		}
 		for _, p := range d.patterns {
 			if p.Pattern.MatchString(str) {
+				// Skip if we've already detected this signal type (deduplicate)
+				if seenSignals[p.Name] {
+					continue
+				}
+				seenSignals[p.Name] = true
+
 				signals = append(signals, Signal{
 					Name:     p.Name,
 					Category: p.Category,
