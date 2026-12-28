@@ -16,6 +16,18 @@ const defaultAnthropicUpstream = "https://api.anthropic.com"
 // recallKeyHeader mirrors proxy.RecallKeyHeader to avoid import cycle.
 const recallKeyHeader = "X-Recall-Key"
 
+// anthropicUpstreamClient is a reusable HTTP client for proxying requests to Anthropic.
+// DisableCompression: true means we receive raw bytes from Anthropic without Go's
+// automatic decompression. This allows us to forward the original Content-Encoding
+// header and compressed/uncompressed bytes as-is to downstream clients, acting as
+// a true transparent proxy.
+var anthropicUpstreamClient = &http.Client{
+	Timeout: 1800 * time.Second, // 30min for extended thinking
+	Transport: &http.Transport{
+		DisableCompression: true,
+	},
+}
+
 // AnthropicPassthroughDeps holds dependencies for the Anthropic passthrough handler.
 type AnthropicPassthroughDeps struct {
 	Registry       *Registry
@@ -182,14 +194,16 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// A gateway pinned to an observed list strips the next capability's header."
 		// New headers arrive with Claude Code releases — allowlisting breaks them.
 		skipHeaders := map[string]bool{
-			"host":               true, // set by http.NewRequest
-			"content-length":     true, // set by http transport
-			"content-type":       true, // set explicitly above
-			"connection":         true, // hop-by-hop
-			"x-recall-key":       true, // gateway-consumed, not for upstream
-			"accept-encoding":    true, // prevent compression — we forward raw response body
-			"transfer-encoding":  true, // hop-by-hop (Anthropic uses this internally)
+			"host":              true, // set by http.NewRequest
+			"content-length":    true, // set by http transport
+			"content-type":      true, // set explicitly above
+			"connection":        true, // hop-by-hop
+			"x-recall-key":      true, // gateway-consumed, not for upstream
+			"transfer-encoding": true, // hop-by-hop
 		}
+		// Note: accept-encoding is NOT skipped — client's compression preference
+		// must reach upstream so responses can be appropriately compressed.
+		// DisableCompression: true in anthropicUpstreamClient preserves raw bytes.
 		for name, values := range r.Header {
 			if skipHeaders[strings.ToLower(name)] {
 				continue
@@ -228,8 +242,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 
 		// 11. Execute upstream request
-		client := &http.Client{Timeout: 1800 * time.Second} // 30min for extended thinking
-		resp, err := client.Do(upstreamReq)
+		resp, err := anthropicUpstreamClient.Do(upstreamReq)
 		if err != nil {
 			emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "error", err.Error(), identitySource, start, nil)
 			anthropicError(w, http.StatusBadGateway, "api_error", "upstream request failed")
@@ -505,6 +518,7 @@ func extractAnthropicMessageText(rawMsg json.RawMessage) string {
 
 var anthropicForwardHeaders = []string{
 	"content-type",
+	"content-encoding", // forward compression info so clients can decompress appropriately
 	"retry-after",
 	"x-should-retry",
 	"anthropic-ratelimit-unified-requests-limit",
@@ -586,7 +600,7 @@ func forwardAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage
 		"body_size_bytes", len(body),
 		"body", string(body))
 
-	w.Header().Set("Content-Type", "application/json")
+	// forwardResponseHeaders already set Content-Type (and Content-Encoding if present)
 	w.WriteHeader(resp.StatusCode)
 	bytesWritten, err := w.Write(body)
 
