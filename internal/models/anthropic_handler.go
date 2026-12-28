@@ -60,7 +60,8 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 
 		// If auth enforced and no identity resolved
 		if agentID == "anonymous" && deps.AuthEnforced != nil && deps.AuthEnforced() {
-			anthropicError(w, http.StatusUnauthorized, "authentication_error", "authentication required — provide gateway token via X-Recall-Key header")
+			anthropicError(w, http.StatusUnauthorized, "authentication_error",
+				"authentication required — set ANTHROPIC_CUSTOM_HEADERS=\"X-Recall-Key: rp_TOKEN\" or ANTHROPIC_API_KEY=rp_TOKEN")
 			return
 		}
 
@@ -218,9 +219,11 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 				fmt.Sprintf("requested=%s, outbound=%s, betas_stripped=%t", requestedModel, outboundModel, strippedBetas != ""))
 		}
 
-		// Auth: Mode 1 → inject gateway API key; Mode 2 → forward developer's auth
+		// Auth: passthrough → forward developer's auth; API key mode → inject gateway key
 		if isPassthrough {
-			// Forward Authorization header unchanged (subscription token)
+			// Forward the developer's upstream auth headers unchanged.
+			// Subscription passthrough: Authorization carries subscription token.
+			// API key passthrough: X-Api-Key carries developer's Anthropic key.
 			if auth := r.Header.Get("Authorization"); auth != "" {
 				upstreamReq.Header.Set("Authorization", auth)
 			}
@@ -228,10 +231,12 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 				upstreamReq.Header.Set("X-Api-Key", apiKey)
 			}
 		} else {
-			// Inject gateway's Anthropic API key
+			// API key mode — gateway injects its own Anthropic API key.
 			apiKey := resolveAnthropicAPIKey(deps, inspect.Model)
 			if apiKey == "" {
-				anthropicError(w, http.StatusBadGateway, "api_error", "no Anthropic API key configured — add an Anthropic provider in the dashboard")
+				anthropicError(w, http.StatusBadGateway, "api_error",
+					"no upstream auth — configure an Anthropic provider with API key in the dashboard, "+
+						"or use ANTHROPIC_CUSTOM_HEADERS=\"X-Recall-Key: rp_TOKEN\" with a subscription login for passthrough")
 				return
 			}
 			upstreamReq.Header.Set("X-Api-Key", apiKey)
@@ -309,12 +314,61 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 }
 
 // --- Auth resolution ---
+//
+// Auth resolution priority for /v1/messages (Anthropic passthrough):
+//
+//  1. X-Recall-Key header (from ANTHROPIC_CUSTOM_HEADERS) → gateway token
+//  2. X-Api-Key with rp_ prefix (from ANTHROPIC_API_KEY=rp_xxx) → promote to gateway token
+//  3. X-Api-Key without rp_ prefix (direct Anthropic API key) → passthrough
+//  4. Authorization: Bearer rp_... → gateway token (from ANTHROPIC_AUTH_TOKEN=rp_xxx)
+//  5. Authorization: Bearer <non-rp_> → subscription passthrough
+//  6. Session store (X-Claude-Code-Session-Id) → MCP session correlation
+//  7. Anonymous
+//
+// Passthrough detection:
+//  - X-Recall-Key + Authorization (non-rp_) → subscription passthrough (developer's subscription pays)
+//  - X-Api-Key without rp_ prefix → API key passthrough (developer's API key pays)
+//  - Authorization without gateway identity → subscription passthrough (anonymous agent)
 
 func resolveAnthropicAuth(r *http.Request, deps AnthropicPassthroughDeps) (agentID, identitySource string, isPassthrough bool) {
 	recallKey := r.Header.Get(recallKeyHeader) // gateway identity
-	auth := r.Header.Get("Authorization")             // upstream passthrough
+	auth := r.Header.Get("Authorization")      // upstream passthrough or gateway token
+	xApiKey := r.Header.Get("X-Api-Key")       // upstream passthrough or gateway token
+	sessionID := r.Header.Get("X-Claude-Code-Session-Id")
 
-	// Primary path: X-Recall-Key present — resolve agent from gateway token
+	slog.Info("anthropic-auth-headers",
+		"component", "anthropic-passthrough",
+		"X-Recall-Key", redactToken(recallKey),
+		"Authorization", redactToken(auth),
+		"X-Api-Key", redactToken(xApiKey),
+		"X-Claude-Code-Session-Id", sessionID,
+		"Anthropic-Version", r.Header.Get("Anthropic-Version"),
+		"User-Agent", r.Header.Get("User-Agent"),
+	)
+
+	// --- Step 1: Promote rp_ gateway tokens from standard headers to X-Recall-Key ---
+
+	// X-Api-Key with rp_ prefix → gateway token (ANTHROPIC_API_KEY=rp_xxx)
+	if recallKey == "" && strings.HasPrefix(xApiKey, "rp_") {
+		recallKey = xApiKey
+		r.Header.Set(recallKeyHeader, xApiKey)
+		r.Header.Del("X-Api-Key")
+		xApiKey = "" // consumed
+	}
+
+	// Authorization: Bearer rp_... → gateway token (ANTHROPIC_AUTH_TOKEN=rp_xxx)
+	if recallKey == "" {
+		bearer := extractBearer(auth)
+		if strings.HasPrefix(bearer, "rp_") {
+			recallKey = bearer
+			r.Header.Set(recallKeyHeader, bearer)
+			r.Header.Del("Authorization")
+			auth = "" // consumed
+		}
+	}
+
+	// --- Step 2: Resolve agent identity from gateway token ---
+
 	if recallKey != "" {
 		if deps.AgentResolver != nil {
 			agentID, identitySource = deps.AgentResolver(r)
@@ -322,22 +376,84 @@ func resolveAnthropicAuth(r *http.Request, deps AnthropicPassthroughDeps) (agent
 		if agentID == "" {
 			agentID = "anonymous"
 		}
-		// Passthrough = Authorization header also present (client's upstream token)
-		isPassthrough = auth != ""
+
+		// Passthrough = subscription auth present in Authorization (non-rp_ bearer token).
+		// This is the ANTHROPIC_CUSTOM_HEADERS="X-Recall-Key: rp_xxx" flow:
+		// developer's subscription auth stays in Authorization, gateway identity in X-Recall-Key.
+		isPassthrough = auth != "" && !strings.HasPrefix(extractBearer(auth), "rp_")
+
+		slog.Info("anthropic-auth-resolved",
+			"component", "anthropic-passthrough",
+			"agent", agentID,
+			"source", identitySource,
+			"passthrough", isPassthrough,
+		)
 		return agentID, identitySource, isPassthrough
 	}
 
-	// Fallback: no gateway key — try session store (Claude Code MCP correlation)
-	sessionID := r.Header.Get("X-Claude-Code-Session-Id")
+	// --- Step 3: X-Api-Key without rp_ prefix → Anthropic API key passthrough ---
+	// Developer set ANTHROPIC_API_KEY to their Anthropic key (not a gateway token).
+	// Forward it as-is to Anthropic. Agent from session store or anonymous.
+
+	if xApiKey != "" {
+		// Try session store for agent identity
+		if sessionID != "" && deps.Sessions != nil {
+			if mapped, found := deps.Sessions.Get(sessionID); found {
+				deps.Sessions.Touch(sessionID)
+				return mapped, "session-mapped", true
+			}
+		}
+		return "anonymous", "anonymous", true
+	}
+
+	// --- Step 4: Authorization only (no gateway key, no X-Api-Key) ---
+	// Developer's subscription token or Anthropic auth. Forward as passthrough.
+
+	if auth != "" {
+		// Try session store for agent identity
+		if sessionID != "" && deps.Sessions != nil {
+			if mapped, found := deps.Sessions.Get(sessionID); found {
+				deps.Sessions.Touch(sessionID)
+				return mapped, "session-mapped", true
+			}
+		}
+		return "anonymous", "anonymous", true
+	}
+
+	// --- Step 5: Session store fallback (no auth headers at all) ---
+
 	if sessionID != "" && deps.Sessions != nil {
 		if mapped, found := deps.Sessions.Get(sessionID); found {
 			deps.Sessions.Touch(sessionID)
-			return mapped, "session-mapped", auth != ""
+			return mapped, "session-mapped", false
 		}
 	}
 
-	// No identity resolved
 	return "anonymous", "anonymous", false
+}
+
+// extractBearer returns the token from "Bearer <token>", or empty string.
+func extractBearer(auth string) string {
+	if strings.HasPrefix(auth, "Bearer ") {
+		return auth[7:]
+	}
+	return ""
+}
+
+// redactToken shows the prefix and last 4 chars for log troubleshooting.
+func redactToken(s string) string {
+	if s == "" {
+		return "(empty)"
+	}
+	if len(s) <= 8 {
+		return s[:2] + "***"
+	}
+	// Show prefix up to first _ or 6 chars, plus last 4
+	cut := 6
+	if idx := strings.Index(s, "_"); idx > 0 && idx < 10 {
+		cut = idx + 1
+	}
+	return s[:cut] + "***" + s[len(s)-4:]
 }
 
 // --- Upstream resolution ---

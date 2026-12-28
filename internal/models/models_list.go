@@ -116,7 +116,10 @@ func ModelsListHandler(deps ModelsListDeps) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 
 		// Detect Anthropic-format client (Claude Code with ANTHROPIC_BASE_URL)
-		// Claude Code sends anthropic-version header, x-api-key, or non-rp_ Bearer token
+		// Claude Code sends anthropic-version header, x-api-key, or non-rp_ Bearer token.
+		// Note: rp_ gateway tokens (rp_...) in x-api-key are promoted to X-Recall-Key
+		// by AuthenticateWithClaims, so x-api-key may be empty after agent resolution.
+		// Anthropic-Version is the reliable signal — Claude Code always sends it.
 		isAnthropic := r.Header.Get("Anthropic-Version") != "" || r.Header.Get("X-Api-Key") != ""
 		if !isAnthropic {
 			if auth := r.Header.Get("Authorization"); auth != "" && !strings.HasPrefix(auth, "Bearer rp_") {

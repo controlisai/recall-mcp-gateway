@@ -31,6 +31,21 @@ const (
 	IdentityAnonymous         = "anonymous"
 )
 
+// redactAuthToken shows the prefix and last 4 chars for safe logging.
+func redactAuthToken(s string) string {
+	if s == "" {
+		return "(empty)"
+	}
+	if len(s) <= 8 {
+		return s[:2] + "***"
+	}
+	cut := 6
+	if idx := strings.Index(s, "_"); idx > 0 && idx < 10 {
+		cut = idx + 1
+	}
+	return s[:cut] + "***" + s[len(s)-4:]
+}
+
 // Protocol era constants for audit logging.
 const (
 	ProtocolEraModern = "modern"
@@ -175,6 +190,34 @@ func (a *AgentAuthenticator) AuthenticateWithClaims(r *http.Request) AuthResult 
 	}
 
 	recallKey := r.Header.Get(RecallKeyHeader)
+	xApiKey := r.Header.Get("X-Api-Key")
+
+	// DEBUG: Log auth-relevant headers for troubleshooting Claude Code integration
+	slog.Info("mcp-auth-headers",
+		"component", "auth",
+		"X-Recall-Key", redactAuthToken(recallKey),
+		"X-Api-Key", redactAuthToken(xApiKey),
+		"Authorization", redactAuthToken(r.Header.Get("Authorization")),
+		"User-Agent", r.Header.Get("User-Agent"),
+		"anonymous-mode", d.anonymous,
+	)
+
+	// Claude Code compatibility: promote rp_ gateway tokens from standard headers.
+	// X-Api-Key with rp_ prefix (ANTHROPIC_API_KEY=rp_xxx)
+	if recallKey == "" && strings.HasPrefix(xApiKey, "rp_") {
+		recallKey = xApiKey
+		r.Header.Set(RecallKeyHeader, xApiKey)
+		r.Header.Del("X-Api-Key")
+	}
+	// Authorization: Bearer rp_... (ANTHROPIC_AUTH_TOKEN=rp_xxx)
+	if recallKey == "" {
+		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer rp_") {
+			recallKey = auth[7:] // strip "Bearer "
+			r.Header.Set(RecallKeyHeader, recallKey)
+			// Don't delete Authorization — it may be needed for passthrough on /v1/messages.
+			// The anthropic handler's resolveAnthropicAuth handles this case separately.
+		}
+	}
 	if recallKey == "" {
 		slog.Debug("no X-Recall-Key header", "component", "auth")
 		return AuthResult{}
