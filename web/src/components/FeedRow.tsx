@@ -401,8 +401,8 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
         )}
       </div>
 
-      {/* Hover actions */}
-      <HoverActions entry={entry} />
+      {/* Hover actions (hidden when detail expanded) */}
+      {!expanded && <HoverActions entry={entry} />}
     </div>
   )
 })
