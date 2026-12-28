@@ -11,37 +11,31 @@ type ContentPattern struct {
 }
 
 // BuiltInContentPatterns are the default patterns that ship with the proxy.
+// Only high-confidence patterns to avoid false positives in technical documentation.
 var BuiltInContentPatterns = []ContentPattern{
-	// PII — high-confidence patterns only
+	// PII — only unmistakable formats
 	{Name: "ssn", Pattern: regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`), Category: "pii", Severity: "critical"},
 
-	// Credit card: require known issuer prefix (no spaces/dashes)
+	// Credit card: require known issuer prefix (no spaces/dashes allowed)
 	// Visa: 4[0-9]{12}([0-9]{3})?
 	// MasterCard: 5[1-5][0-9]{14}
 	// Amex: 3[47][0-9]{13}
 	{Name: "credit_card", Pattern: regexp.MustCompile(`\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13})\b`), Category: "pii", Severity: "critical"},
 
-	// Email — keep as is (high precision)
-	{Name: "email_address", Pattern: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b`), Category: "pii", Severity: "warning"},
-
-	// Phone: require consistent formatting (US format or international with +)
-	// (123) 456-7890 or 123-456-7890 or +1-123-456-7890 or +1 123 456 7890
-	{Name: "phone", Pattern: regexp.MustCompile(`\b(?:\+1[\s\-]?)?\(?([0-9]{3})\)?[\s\-.]?([0-9]{3})[\s\-.]?([0-9]{4})\b`), Category: "pii", Severity: "warning"},
-
-	// Credentials — high-confidence patterns only
+	// Credentials — only unmistakable formats
 	// Bearer token: require capital 'Bearer', space, then 20+ base64-ish chars (RFC 6750)
 	{Name: "bearer_token", Pattern: regexp.MustCompile(`\bBearer\s+[A-Za-z0-9\-._~+/]{20,}\b`), Category: "credential", Severity: "critical"},
 
-	// AWS access key: AKIA followed by 16 uppercase letters/digits
+	// AWS access key: AKIA followed by 16 uppercase letters/digits (AWS format only)
 	{Name: "aws_key", Pattern: regexp.MustCompile(`AKIA[0-9A-Z]{16}`), Category: "credential", Severity: "critical"},
 
-	// Private key — PEM format (high confidence)
+	// Private key — PEM format (unmistakable header)
 	{Name: "private_key", Pattern: regexp.MustCompile(`-----BEGIN (RSA |EC )?PRIVATE KEY-----`), Category: "credential", Severity: "critical"},
 
-	// Destructive intent — keep as is
+	// Destructive intent
 	{Name: "destructive_sql", Pattern: regexp.MustCompile(`(?i)\b(DELETE\s+FROM|DROP\s+(TABLE|DATABASE)|TRUNCATE\s+TABLE|ALTER\s+TABLE)\b`), Category: "destructive", Severity: "critical"},
 
-	// Sensitive paths — keep as is
+	// Sensitive paths
 	{Name: "env_file", Pattern: regexp.MustCompile(`(?i)\.(env|pem|key|credentials|secret|p12|pfx)\b`), Category: "sensitive_path", Severity: "high"},
 	{Name: "system_file", Pattern: regexp.MustCompile(`/etc/(passwd|shadow|hosts)|\.ssh/`), Category: "sensitive_path", Severity: "critical"},
 }
