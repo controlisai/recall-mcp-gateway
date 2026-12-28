@@ -71,6 +71,39 @@ type RuleEvaluator interface {
 // AgentLookup returns the agent config for a given agent ID, or nil if not found.
 type AgentLookup func(agentID string) *config.AgentConfig
 
+// buildModelBlockMessage constructs an enriched 403 message listing allowed models.
+func buildModelBlockMessage(ac *config.AgentConfig, requested string) string {
+	if ac.AllowedModelAccess == nil {
+		return fmt.Sprintf("model %q not allowed for agent", requested)
+	}
+	if len(ac.AllowedModelAccess) == 0 {
+		return "model access not configured for agent — enable access in the dashboard"
+	}
+	const maxShow = 5
+	allowed := make([]string, 0, len(ac.AllowedModelAccess))
+	for _, e := range ac.AllowedModelAccess {
+		allowed = append(allowed, e.Provider+"/"+e.Model)
+	}
+	msg := fmt.Sprintf("model %q not allowed for agent. Allowed: ", requested)
+	if len(allowed) <= maxShow {
+		for i, a := range allowed {
+			if i > 0 {
+				msg += ", "
+			}
+			msg += a
+		}
+	} else {
+		for i := 0; i < maxShow; i++ {
+			if i > 0 {
+				msg += ", "
+			}
+			msg += allowed[i]
+		}
+		msg += fmt.Sprintf(" and %d more", len(allowed)-maxShow)
+	}
+	return msg
+}
+
 // DefaultModelResolver returns the global default model, or empty if none configured.
 type DefaultModelResolver func() string
 
@@ -190,10 +223,12 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 
 		// Build agent access filter for resolution — filters (provider, model) pairs
 		var agentFilter AgentAccessFilter
+		var agentCfg *config.AgentConfig
 		if deps.AgentLookup != nil {
-			if ac := deps.AgentLookup(agentID); ac != nil {
+			agentCfg = deps.AgentLookup(agentID)
+			if agentCfg != nil {
 				agentFilter = func(providerName, model string) bool {
-					return ac.HasModelAccess(providerName, model)
+					return agentCfg.HasModelAccess(providerName, model)
 				}
 			}
 		}
@@ -210,7 +245,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				unfilteredChain := deps.Registry.ResolveChain(req.Model)
 				if len(unfilteredChain) > 0 {
 					// Model exists but agent can't access it
-					errMsg = "model not allowed for agent"
+					errMsg = buildModelBlockMessage(agentCfg, req.Model)
 					status = http.StatusForbidden
 					decision = "blocked"
 				}

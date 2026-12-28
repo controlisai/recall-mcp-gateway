@@ -373,7 +373,7 @@ func (h *AgentHandlers) UpdateDefaultModel(agentID, defaultModel string) {
 
 // UpdateBillingMode observes billing mode from model call events.
 // State machine: "" → observed | current ≠ observed → "mixed" | "mixed" → no-op.
-// Auto-sets OnDeniedModelAction to "use-default" on first subscription-passthrough detection.
+//
 func (h *AgentHandlers) UpdateBillingMode(agentID, observed string) {
 	h.mu.Lock()
 	for i := range h.agents {
@@ -387,10 +387,6 @@ func (h *AgentHandlers) UpdateBillingMode(agentID, observed string) {
 				h.agents[i].BillingMode = observed
 			} else {
 				h.agents[i].BillingMode = "mixed"
-			}
-			// Auto-set use-default on first subscription-passthrough detection
-			if observed == "subscription-passthrough" && h.agents[i].OnDeniedModelAction == "" {
-				h.agents[i].OnDeniedModelAction = "use-default"
 			}
 			h.persist()
 			h.mu.Unlock()
@@ -424,7 +420,6 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			AuthMethod             string   `json:"authMethod,omitempty"`
 			AllowedModelAccess     *[]config.ModelAccessEntry `json:"allowedModelAccess"` // null=unrestricted, []=locked, entries=restricted
 			DefaultModel           string                     `json:"defaultModel,omitempty"`
-			OnDeniedModelAction    string                     `json:"onDeniedModelAction,omitempty"`
 			BillingMode            string                     `json:"billingMode,omitempty"`
 			Budget                 *config.ModelBudget      `json:"budget,omitempty"`
 			Monitoring             *config.MonitoringConfig `json:"monitoring,omitempty"`
@@ -481,7 +476,6 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				AuthMethod:             a.AuthMethod,
 				AllowedModelAccess:     modelAccessPtr,
 				DefaultModel:           a.DefaultModel,
-				OnDeniedModelAction:    a.OnDeniedModelAction,
 				BillingMode:            a.BillingMode,
 				Budget:                 a.Budget,
 				Monitoring:             a.Monitoring,
@@ -703,7 +697,6 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			AuthMethod           *string   `json:"authMethod,omitempty"`
 			AllowedModelAccess   json.RawMessage `json:"allowedModelAccess,omitempty"` // null=unrestrict, []=lock, [entries]=restrict
 			DefaultModel         *string         `json:"defaultModel,omitempty"`
-			OnDeniedModelAction  *string         `json:"onDeniedModelAction,omitempty"`
 			Budget               *config.ModelBudget      `json:"budget,omitempty"`
 			Monitoring           *config.MonitoringConfig `json:"monitoring,omitempty"`
 		}
@@ -787,16 +780,6 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				}
 				if body.DefaultModel != nil {
 					h.agents[i].DefaultModel = *body.DefaultModel
-				}
-				if body.OnDeniedModelAction != nil {
-					v := *body.OnDeniedModelAction
-					if v != "" && v != "block" && v != "use-default" {
-						h.mu.Unlock()
-						w.WriteHeader(http.StatusBadRequest)
-						json.NewEncoder(w).Encode(map[string]string{"error": "onDeniedModelAction must be 'block', 'use-default', or empty"})
-						return
-					}
-					h.agents[i].OnDeniedModelAction = v
 				}
 				if body.Budget != nil {
 					if body.Budget.DailyUSD == 0 && body.Budget.WeeklyUSD == 0 && body.Budget.MonthlyUSD == 0 {
