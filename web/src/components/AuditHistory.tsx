@@ -40,6 +40,7 @@ export function AuditHistory() {
   const [range, setRange] = useState<TimeRange>('24h')
   const [showSystem, setShowSystem] = useState(false)
   const [showToolsList, setShowToolsList] = useState(false)
+  const [showSystemEvents, setShowSystemEvents] = useState(false)
   const [results, setResults] = useState<Entry[] | null>(null)
   const [sortCol, setSortCol] = useState<string>('timestamp')
   const [sortAsc, setSortAsc] = useState(false)
@@ -68,6 +69,17 @@ export function AuditHistory() {
       if (!showToolsList) {
         entries = entries.filter(e => e.tool !== 'tools/list')
       }
+      if (!showSystemEvents) {
+        // Hide model infrastructure calls (count_tokens, model discovery, etc)
+        // These are model calls with no prompt and no response preview
+        entries = entries.filter(e => {
+          if (e.callType !== 'model') return true
+          const args = e.arguments || {}
+          const hasPrompt = typeof args.prompt_preview === 'string' && args.prompt_preview.length > 0
+          const hasResponse = typeof args.response_preview === 'string' && args.response_preview.length > 0
+          return hasPrompt || hasResponse
+        })
+      }
 
       setResults(entries)
     } catch (err) {
@@ -76,7 +88,7 @@ export function AuditHistory() {
     } finally {
       setLoading(false)
     }
-  }, [agent, tool, decision, server, range, showSystem, showToolsList])
+  }, [agent, tool, decision, server, range, showSystem, showToolsList, showSystemEvents])
 
   useEffect(() => { runSearch() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -150,7 +162,11 @@ export function AuditHistory() {
 
         <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer select-none">
           <input type="checkbox" checked={showSystem} onChange={e => setShowSystem(e.target.checked)} className="accent-primary" />
-          System
+          System events
+        </label>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer select-none">
+          <input type="checkbox" checked={showSystemEvents} onChange={e => setShowSystemEvents(e.target.checked)} className="accent-primary" />
+          Model infrastructure
         </label>
         <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer select-none">
           <input type="checkbox" checked={showToolsList} onChange={e => setShowToolsList(e.target.checked)} className="accent-primary" />
