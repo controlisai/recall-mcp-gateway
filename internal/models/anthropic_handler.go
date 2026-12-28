@@ -177,14 +177,19 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// Forward content-type
 		upstreamReq.Header.Set("Content-Type", "application/json")
 
-		// Forward ALL anthropic-* headers verbatim, including anthropic-beta.
-		// Per Claude Code gateway compatibility guide: "Forward the header verbatim;
-		// don't allowlist individual values." The API ignores unsupported betas
-		// gracefully, and Claude Code retries without rejected betas automatically.
-		// Stripping betas breaks features (e.g. oauth beta causes 401).
+		// Forward all request headers except hop-by-hop and gateway-consumed ones.
+		// Per Claude Code gateway compatibility guide: "Forward as open lists...
+		// A gateway pinned to an observed list strips the next capability's header."
+		// New headers arrive with Claude Code releases — allowlisting breaks them.
+		skipHeaders := map[string]bool{
+			"host":           true, // set by http.NewRequest
+			"content-length": true, // set by http transport
+			"content-type":   true, // set explicitly above
+			"connection":     true, // hop-by-hop
+			"x-recall-key":  true, // gateway-consumed, not for upstream
+		}
 		for name, values := range r.Header {
-			lname := strings.ToLower(name)
-			if !strings.HasPrefix(lname, "anthropic-") {
+			if skipHeaders[strings.ToLower(name)] {
 				continue
 			}
 			for _, v := range values {
