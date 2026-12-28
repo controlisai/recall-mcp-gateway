@@ -58,6 +58,13 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// 2. Determine auth mode
 		agentID, identitySource, isPassthrough := resolveAnthropicAuth(r, deps)
 
+		// Override identity source for billing mode detection:
+		// when passthrough is true, the developer's subscription auth is forwarded
+		// to Anthropic — billing is on their subscription, not the gateway's API key.
+		if isPassthrough {
+			identitySource = "subscription-passthrough"
+		}
+
 		// If auth enforced and no identity resolved
 		if agentID == "anonymous" && deps.AuthEnforced != nil && deps.AuthEnforced() {
 			anthropicError(w, http.StatusUnauthorized, "authentication_error",
