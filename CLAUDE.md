@@ -173,6 +173,8 @@ Anthropic-native `/v1/messages` passthrough — Claude Code routes all LLM calls
 
 **Beta error enrichment:** When Anthropic returns 400 with "beta" in the error message, the gateway enriches the response with `_recall_gateway` guidance (which model to grant, which plan needed). Only for non-streaming responses.
 
+**Transparent compression passthrough:** Gateway acts as an HTTP proxy for client compression preferences. When client sends `Accept-Encoding: gzip, deflate, br`, the gateway forwards it to Anthropic unchanged. The upstream `http.Client` uses `Transport.DisableCompression: true` to prevent Go's automatic decompression, preserving raw bytes. Gateway forwards `Content-Encoding` header alongside compressed bytes. Result: gzip-capable clients (Claude CLI, tools) get bandwidth-efficient compression without gateway overhead; non-gzip clients get uncompressed responses. No intermediate decompression/recompression — truly transparent proxy.
+
 **Billing mode detection:** `UpdateBillingMode()` observes identity source from model call events. State machine: `""` → `observed` | `current ≠ observed` → `"mixed"`. Auto-sets `OnDeniedModelAction = "use-default"` on first subscription-passthrough detection.
 
 **Duplicate agent prevention:** `clientInfoToAgent` sync.Map in proxy/server.go links clientInfo names to token-authenticated agents. Prevents auto-registering `claude-code` as a separate agent when the same client authenticates via token as a different agent ID. Known limitation: invalid gateway API keys cause auth fallback to clientInfo, potentially creating duplicates — mitigated by admin disabling auto-registration in Settings.
@@ -203,6 +205,7 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 8. **Circuit breaker + health check** — per-server circuit breaker (CLOSED→OPEN after 3 failures, HALF_OPEN probe after 30s). Background health check pings every 30s in parallel. Dashboard shows circuit state
 9. **Idle cleanup + graceful shutdown** — sessions idle >5min closed automatically, lazy reconnect on next call. Graceful shutdown waits up to 10s for in-flight calls to drain
 10. **Observability** — error classification in audit (session_error, auth_error, timeout, network, circuit_open, application_error), per-server reconnect metrics, persistent failure alerts (>5min), circuit state logging
+11. **Transparent HTTP proxy for compression** — LLM handler uses `Transport.DisableCompression: true` to preserve raw bytes, forwarding client's `Accept-Encoding` and Anthropic's `Content-Encoding` unchanged. No decompression in the middle. Bandwidth efficient end-to-end.
 
 ## Known mcp-go v1.3.0 Workarounds
 
