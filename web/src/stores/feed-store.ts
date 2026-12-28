@@ -68,7 +68,8 @@ export const useFeedStore = create<FeedState>((set) => ({
 
   loadRecent: (recent) =>
     set(() => {
-      const entries = (recent || []).slice(0, MAX_ENTRIES)
+      // Reverse to ensure newest-first order (API typically returns oldest-first)
+      const entries = (recent || []).reverse().slice(0, MAX_ENTRIES)
       let blockedCount = 0
       let totalLatency = 0
       const sc: SignalCounts = { pii: 0, credential: 0, destructive: 0, sequence: 0 }
