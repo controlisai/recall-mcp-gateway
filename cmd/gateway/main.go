@@ -1114,6 +1114,7 @@ func main() {
 				CostPerCall: event.CostUSD, IsError: event.IsError,
 				ErrorMessage: event.ErrorMessage, IdentitySource: event.IdentitySource,
 				CallType: "model", OutcomeStatus: event.OutcomeStatus,
+				Mode: event.BillingMode,
 			}
 			for _, s := range event.Signals {
 				entry.Signals = append(entry.Signals, audit.SignalEntry{
