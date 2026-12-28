@@ -47,6 +47,14 @@ function applyFilters(entries: Entry[], filters: FeedFilterState): Entry[] {
   return entries.filter(e => {
     if (!filters.showSystem && isSystemEntry(e)) return false
     if (!filters.showToolsList && e.tool === 'tools/list') return false
+    if (!filters.showModelInfrastructure && e.callType === 'model') {
+      // Hide model infrastructure calls (count_tokens, model discovery, etc)
+      // These are model calls with no prompt and no response preview
+      const args = e.arguments || {}
+      const hasPrompt = typeof args.prompt_preview === 'string' && args.prompt_preview.length > 0
+      const hasResponse = typeof args.response_preview === 'string' && args.response_preview.length > 0
+      if (!hasPrompt && !hasResponse) return false
+    }
     if (filters.search && !e.tool.toLowerCase().includes(filters.search.toLowerCase())) return false
     if (filters.server && e.server !== filters.server) return false
     if (filters.agent && e.agentId !== filters.agent) return false
@@ -64,7 +72,7 @@ function applyFilters(entries: Entry[], filters: FeedFilterState): Entry[] {
 const defaultFilters: FeedFilterState = {
   search: '', server: '', agent: '', callType: '',
   blocked: false, signals: false, errors: false,
-  showSystem: false, showToolsList: false, showSensitive: false,
+  showSystem: false, showToolsList: false, showModelInfrastructure: false, showSensitive: false,
 }
 
 interface FeedListProps {
@@ -104,7 +112,8 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
         {flowGroups.length === 0 ? (
           <EmptyFeed hasFilters={
             filters.search !== '' || filters.server !== '' || filters.agent !== '' ||
-            filters.callType !== '' || filters.blocked || filters.signals || filters.errors
+            filters.callType !== '' || filters.blocked || filters.signals || filters.errors ||
+            filters.showSystem || filters.showToolsList || filters.showModelInfrastructure
           } />
         ) : (
           <VirtualFeedList
