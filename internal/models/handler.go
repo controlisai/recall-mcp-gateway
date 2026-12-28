@@ -37,6 +37,7 @@ type ModelCallEvent struct {
 	CachedTokens   int
 	Signals        []SignalEntry
 	OutcomeStatus  string
+	BillingMode    string // "subscription-passthrough" or "api-key"
 }
 
 // EventCallback is called after each model call with the event details.
@@ -455,6 +456,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				IdentitySource: identitySource,
 				Signals:        signals,
 				OutcomeStatus:  "SUCCESS",
+				BillingMode:    "api-key", // OpenAI path always injects gateway credentials
 			}
 			if resp.Usage != nil {
 				event.InputTokens = resp.Usage.PromptTokens
@@ -569,6 +571,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			IdentitySource: identitySource,
 			Signals:        signals,
 			OutcomeStatus:  "SUCCESS",
+			BillingMode:    "api-key", // OpenAI path always injects gateway credentials
 		}
 		if usage != nil {
 			event.InputTokens = usage.PromptTokens

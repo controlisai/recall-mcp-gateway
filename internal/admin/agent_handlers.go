@@ -371,24 +371,19 @@ func (h *AgentHandlers) UpdateDefaultModel(agentID, defaultModel string) {
 	h.mu.Unlock()
 }
 
-// UpdateBillingMode observes billing mode from model call events.
-// State machine: "" → observed | current ≠ observed → "mixed" | "mixed" → no-op.
-//
-func (h *AgentHandlers) UpdateBillingMode(agentID, observed string) {
+// UpdateBillingMode sets the billing mode for an agent based on the last model call.
+// Reflects reality of the most recent call — no accumulator.
+func (h *AgentHandlers) UpdateBillingMode(agentID, billingMode string) {
+	if billingMode == "" {
+		return
+	}
 	h.mu.Lock()
 	for i := range h.agents {
 		if h.agents[i].ID == agentID {
-			current := h.agents[i].BillingMode
-			if current == observed || current == "mixed" {
-				h.mu.Unlock()
-				return // no change needed
+			if h.agents[i].BillingMode != billingMode {
+				h.agents[i].BillingMode = billingMode
+				h.persist()
 			}
-			if current == "" {
-				h.agents[i].BillingMode = observed
-			} else {
-				h.agents[i].BillingMode = "mixed"
-			}
-			h.persist()
 			h.mu.Unlock()
 			return
 		}

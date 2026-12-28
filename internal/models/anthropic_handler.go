@@ -58,11 +58,11 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// 2. Determine auth mode
 		agentID, identitySource, isPassthrough := resolveAnthropicAuth(r, deps)
 
-		// Override identity source for billing mode detection:
-		// when passthrough is true, the developer's subscription auth is forwarded
-		// to Anthropic — billing is on their subscription, not the gateway's API key.
+		// Billing mode: determined by whether the developer's auth is forwarded
+		// (subscription pays) or the gateway injects its own API key (gateway pays).
+		billingMode := "api-key"
 		if isPassthrough {
-			identitySource = "subscription-passthrough"
+			billingMode = "subscription-passthrough"
 		}
 
 		// If auth enforced and no identity resolved
@@ -276,6 +276,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			signals:       signals,
 			outcomeStatus: outcomeStatus,
 			isError:       resp.StatusCode >= 400,
+			billingMode:   billingMode,
 		})
 	})
 }
@@ -688,6 +689,7 @@ type anthropicAuditData struct {
 	signals       []SignalEntry
 	outcomeStatus string
 	isError       bool
+	billingMode   string
 }
 
 func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model, decision, reason, identitySource string, start time.Time, data *anthropicAuditData) {
@@ -709,6 +711,7 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 		event.CostUSD = data.costUSD
 		event.IsError = data.isError
 		event.OutcomeStatus = data.outcomeStatus
+		event.BillingMode = data.billingMode
 		event.Signals = data.signals
 		if data.usage != nil {
 			event.InputTokens = data.usage.PromptTokens

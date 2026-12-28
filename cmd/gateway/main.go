@@ -1130,11 +1130,9 @@ func main() {
 			if event.AgentID != "" && event.AgentID != "anonymous" && event.AgentID != "passthrough" {
 				agentHandlers.AutoRegister(event.AgentID)
 			}
-			// Detect billing mode from identity source
-			if event.IdentitySource == "subscription-passthrough" {
-				agentHandlers.UpdateBillingMode(event.AgentID, "subscription-passthrough")
-			} else if event.IdentitySource != "" && event.IdentitySource != "anonymous" {
-				agentHandlers.UpdateBillingMode(event.AgentID, "api-key")
+			// Set billing mode from event (determined by handler based on auth flow)
+			if event.BillingMode != "" {
+				agentHandlers.UpdateBillingMode(event.AgentID, event.BillingMode)
 			}
 		}
 
