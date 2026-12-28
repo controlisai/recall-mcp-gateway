@@ -182,11 +182,13 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// A gateway pinned to an observed list strips the next capability's header."
 		// New headers arrive with Claude Code releases — allowlisting breaks them.
 		skipHeaders := map[string]bool{
-			"host":           true, // set by http.NewRequest
-			"content-length": true, // set by http transport
-			"content-type":   true, // set explicitly above
-			"connection":     true, // hop-by-hop
-			"x-recall-key":  true, // gateway-consumed, not for upstream
+			"host":               true, // set by http.NewRequest
+			"content-length":     true, // set by http transport
+			"content-type":       true, // set explicitly above
+			"connection":         true, // hop-by-hop
+			"x-recall-key":       true, // gateway-consumed, not for upstream
+			"accept-encoding":    true, // prevent compression — we forward raw response body
+			"transfer-encoding":  true, // hop-by-hop (Anthropic uses this internally)
 		}
 		for name, values := range r.Header {
 			if skipHeaders[strings.ToLower(name)] {
@@ -248,11 +250,15 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
 				w.Write(enriched.body)
+				slog.Debug("beta error response sent", "component", "anthropic-passthrough",
+					"body", string(enriched.body))
 				return
 			}
 		}
 
 		// 14. Stream or return response
+		slog.Debug("anthropic response handling", "component", "anthropic-passthrough",
+			"status", resp.StatusCode, "streaming", inspect.Stream)
 		var usage *Usage
 		if inspect.Stream {
 			usage = streamAnthropicResponse(w, resp)
@@ -520,9 +526,14 @@ func forwardResponseHeaders(w http.ResponseWriter, resp *http.Response) {
 func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
+		slog.Error("http.Flusher not available for streaming", "component", "anthropic-passthrough")
 		w.WriteHeader(http.StatusInternalServerError)
 		return nil
 	}
+
+	slog.Debug("anthropic stream started", "component", "anthropic-passthrough",
+		"status", resp.StatusCode,
+		"content-type", resp.Header.Get("Content-Type"))
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -530,6 +541,7 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 	w.WriteHeader(resp.StatusCode)
 
 	var usage Usage
+	var lineCount int
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024) // 1MB buffer
 
@@ -537,6 +549,11 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 		line := scanner.Text()
 		fmt.Fprintf(w, "%s\n", line)
 		flusher.Flush()
+		lineCount++
+
+		if lineCount%10 == 0 {
+			slog.Debug("anthropic stream chunk", "component", "anthropic-passthrough", "lines_sent", lineCount)
+		}
 
 		// Extract usage from message_delta event
 		if strings.HasPrefix(line, "data: ") {
@@ -544,8 +561,10 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		slog.Warn("anthropic stream read error", "component", "models", "error", err)
+		slog.Warn("anthropic stream read error", "component", "anthropic-passthrough", "error", err, "lines_sent", lineCount)
 	}
+
+	slog.Debug("anthropic stream completed", "component", "anthropic-passthrough", "lines_sent", lineCount)
 
 	if usage.TotalTokens > 0 {
 		return &usage
@@ -556,12 +575,25 @@ func streamAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage 
 func forwardAnthropicResponse(w http.ResponseWriter, resp *http.Response) *Usage {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		slog.Error("failed to read anthropic response body", "component", "anthropic-passthrough", "error", err)
 		w.WriteHeader(http.StatusBadGateway)
 		return nil
 	}
 
+	slog.Debug("anthropic response received", "component", "anthropic-passthrough",
+		"status", resp.StatusCode,
+		"content-type", resp.Header.Get("Content-Type"),
+		"body_size_bytes", len(body),
+		"body", string(body))
+
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	w.Write(body)
+	bytesWritten, err := w.Write(body)
+
+	slog.Debug("anthropic response forwarded", "component", "anthropic-passthrough",
+		"status", resp.StatusCode,
+		"bytes_written", bytesWritten,
+		"write_error", err)
 
 	// Extract usage from response body
 	if resp.StatusCode == http.StatusOK {
@@ -676,13 +708,17 @@ func enrichBetaError(resp *http.Response, agentID, requestedModel string) *betaE
 func anthropicError(w http.ResponseWriter, status int, errType, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]any{
+	errResp := map[string]any{
 		"type": "error",
 		"error": map[string]string{
 			"type":    errType,
 			"message": message,
 		},
-	})
+	}
+	body, _ := json.Marshal(errResp)
+	w.Write(body)
+	slog.Debug("anthropic error response", "component", "anthropic-passthrough",
+		"status", status, "error_type", errType, "body", string(body))
 }
 
 // --- Audit event emission ---
