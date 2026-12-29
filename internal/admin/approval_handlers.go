@@ -138,15 +138,13 @@ func (h *ApprovalHandlers) checkAuth(w http.ResponseWriter, r *http.Request) boo
 	if h.SessionValidator != nil && h.SessionValidator(r) {
 		return true
 	}
-	// Accept admin_key Bearer token
-	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+	// Accept admin_key via X-Recall-Key header
+	recallKey := r.Header.Get(RecallKeyHeader)
+	if recallKey == "" {
+		http.Error(w, `{"error":"unauthorized","hint":"provide admin key via X-Recall-Key header"}`, http.StatusUnauthorized)
 		return false
 	}
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if subtle.ConstantTimeCompare([]byte(token), []byte(h.adminKey)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(recallKey), []byte(h.adminKey)) != 1 {
 		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 		return false
 	}

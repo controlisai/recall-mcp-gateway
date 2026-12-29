@@ -130,7 +130,7 @@ func TestApprovalHandlers_AuthRequired(t *testing.T) {
 
 	// Wrong key → 403
 	req = httptest.NewRequest("POST", "/admin/v1/approvals/"+entry.ID+"/approve", nil)
-	req.Header.Set("Authorization", "Bearer wrong-key")
+	req.Header.Set("X-Recall-Key", "wrong-key")
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
@@ -139,7 +139,7 @@ func TestApprovalHandlers_AuthRequired(t *testing.T) {
 
 	// Correct key → 200
 	req = httptest.NewRequest("POST", "/admin/v1/approvals/"+entry.ID+"/approve", nil)
-	req.Header.Set("Authorization", "Bearer my-admin-key")
+	req.Header.Set("X-Recall-Key", "my-admin-key")
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -163,7 +163,7 @@ func TestApprovalHandlers_AuthOnList(t *testing.T) {
 
 	// List with auth → 200
 	req = httptest.NewRequest("GET", "/admin/v1/approvals", nil)
-	req.Header.Set("Authorization", "Bearer my-admin-key")
+	req.Header.Set("X-Recall-Key", "my-admin-key")
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

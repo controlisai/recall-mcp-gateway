@@ -225,6 +225,25 @@ func migrateSchema(db *sql.DB) {
 			recorded_at TEXT NOT NULL,
 			PRIMARY KEY (date, agent_id)
 		)`},
+		// Phase 1: Framework metadata columns for multi-framework audit display
+		{14, "ALTER TABLE audit ADD COLUMN framework_type TEXT DEFAULT ''"},
+		{15, "ALTER TABLE audit ADD COLUMN context_id TEXT DEFAULT ''"},
+		{16, "ALTER TABLE audit ADD COLUMN grouping_type TEXT DEFAULT ''"},
+		{17, "ALTER TABLE audit ADD COLUMN is_system_call INTEGER DEFAULT 0"},
+		{18, "ALTER TABLE audit ADD COLUMN retry_sequence INTEGER DEFAULT 0"},
+		// LLM-specific fields for model calls
+		{19, "ALTER TABLE audit ADD COLUMN model TEXT DEFAULT ''"},
+		{20, "ALTER TABLE audit ADD COLUMN outbound_model TEXT DEFAULT ''"},
+		{21, "ALTER TABLE audit ADD COLUMN provider TEXT DEFAULT ''"},
+		{22, "ALTER TABLE audit ADD COLUMN input_tokens INTEGER DEFAULT 0"},
+		{23, "ALTER TABLE audit ADD COLUMN output_tokens INTEGER DEFAULT 0"},
+		{24, "ALTER TABLE audit ADD COLUMN cached_tokens INTEGER DEFAULT 0"},
+		{25, "ALTER TABLE audit ADD COLUMN cost REAL DEFAULT 0"},
+		{26, "ALTER TABLE audit ADD COLUMN prompt_preview TEXT DEFAULT ''"},
+		{27, "ALTER TABLE audit ADD COLUMN response_preview TEXT DEFAULT ''"},
+		{28, "ALTER TABLE audit ADD COLUMN billing_mode TEXT DEFAULT ''"},
+		{29, "CREATE INDEX IF NOT EXISTS idx_audit_framework ON audit(framework_type)"},
+		{30, "CREATE INDEX IF NOT EXISTS idx_audit_context_id ON audit(context_id)"},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -269,27 +288,43 @@ func (s *SQLiteStore) Log(entry Entry) {
 		isErr = 1
 	}
 
+	isSystemCall := 0
+	if entry.IsSystemCall {
+		isSystemCall = 1
+	}
+
+	cachedTokens := 0
+	if entry.CachedTokens != nil {
+		cachedTokens = *entry.CachedTokens
+	}
+
 	_, err := store.ExecDialect(s.db,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, call_type, outcome_status
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
+		framework_type, context_id, grouping_type, is_system_call, retry_sequence,
+		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, call_type, outcome_status
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
+		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
+		framework_type, context_id, grouping_type, is_system_call, retry_sequence,
+		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45)`,
 		entry.Timestamp.Format(time.RFC3339Nano),
 		entry.RequestID, entry.AgentID, entry.UserID, entry.ActingFor, entry.DelegationDepth, entry.OrgID, entry.Tool, entry.Server,
 		entry.Decision, entry.DecisionReason, entry.MatchedRule, entry.MatchedRuleIndex, entry.MatchedRuleAction,
 		entry.Mode, entry.LatencyMs, argsJSON, entry.ResultPreview,
 		isErr, entry.ErrorMessage, entry.ErrorCategory, entry.CostPerCall, entry.EngineDecisionID, signalsJSON,
 		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType, entry.OutcomeStatus,
+		entry.FrameworkType, entry.ContextID, entry.GroupingType, isSystemCall, entry.RetrySequence,
+		entry.Model, entry.OutboundModel, entry.Provider, entry.InputTokens, entry.OutputTokens, cachedTokens, entry.Cost, entry.PromptPreview, entry.ResponsePreview, entry.BillingMode,
 	)
 	if err != nil {
 		slog.Error("sqlite insert error", "component", "audit", "error", err)
@@ -332,7 +367,12 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
-		COALESCE(outcome_status, '')
+		COALESCE(outcome_status, ''),
+		COALESCE(framework_type, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
+		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
+		COALESCE(model, ''), COALESCE(outbound_model, ''), COALESCE(provider, ''),
+		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_tokens, 0),
+		COALESCE(cost, 0), COALESCE(prompt_preview, ''), COALESCE(response_preview, ''), COALESCE(billing_mode, '')
 		FROM audit ORDER BY id DESC LIMIT ?`)
 	rows, err := s.db.Query(q, limit)
 	if err != nil {
@@ -348,6 +388,8 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			argsJSON    string
 			signalsJSON string
 			isErr       int
+			isSystemCall int
+			cachedTokens int
 			e           Entry
 		)
 		err := rows.Scan(
@@ -357,6 +399,9 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 			&e.OutcomeStatus,
+			&e.FrameworkType, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
+			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
+			&e.Cost, &e.PromptPreview, &e.ResponsePreview, &e.BillingMode,
 		)
 		if err != nil {
 			slog.Error("sqlite scan error", "component", "audit", "error", err)
@@ -364,6 +409,10 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		}
 		e.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
 		e.IsError = isErr != 0
+		e.IsSystemCall = isSystemCall != 0
+		if cachedTokens > 0 {
+			e.CachedTokens = &cachedTokens
+		}
 		if argsJSON != "" {
 			json.Unmarshal([]byte(argsJSON), &e.Arguments)
 		}
@@ -391,7 +440,12 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
-		COALESCE(outcome_status, '')
+		COALESCE(outcome_status, ''),
+		COALESCE(framework_type, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
+		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
+		COALESCE(model, ''), COALESCE(outbound_model, ''), COALESCE(provider, ''),
+		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_tokens, 0),
+		COALESCE(cost, 0), COALESCE(prompt_preview, ''), COALESCE(response_preview, ''), COALESCE(billing_mode, '')
 		FROM audit WHERE 1=1`
 	var args []any
 
@@ -451,7 +505,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 	for rows.Next() {
 		var (
 			ts, argsJSON, signalsJSON string
-			isErr                     int
+			isErr, isSystemCall, cachedTokens int
 			e                         Entry
 		)
 		err := rows.Scan(
@@ -461,6 +515,9 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 			&e.OutcomeStatus,
+			&e.FrameworkType, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
+			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
+			&e.Cost, &e.PromptPreview, &e.ResponsePreview, &e.BillingMode,
 		)
 		if err != nil {
 			slog.Error("sqlite search scan error", "component", "audit", "error", err)
@@ -468,6 +525,10 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		}
 		e.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
 		e.IsError = isErr != 0
+		e.IsSystemCall = isSystemCall != 0
+		if cachedTokens > 0 {
+			e.CachedTokens = &cachedTokens
+		}
 		if argsJSON != "" {
 			json.Unmarshal([]byte(argsJSON), &e.Arguments)
 		}

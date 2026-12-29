@@ -696,6 +696,20 @@ func main() {
 		slog.Info("metrics endpoint enabled", "path", "/metrics")
 	}
 
+	// PII/credential detector (used by admin detection handler + model proxy later)
+	contentDetector := detect.NewContentDetector()
+	// Load detection config from database
+	detectionCfg := detect.DefaultDetectionConfig()
+	if cfgJSON, _ := gwDB.GetModelConfig("detection_config"); cfgJSON != "" {
+		json.Unmarshal([]byte(cfgJSON), &detectionCfg)
+	}
+	if customJSON, _ := gwDB.GetModelConfig("detection_custom_patterns"); customJSON != "" {
+		var custom []detect.PatternDef
+		json.Unmarshal([]byte(customJSON), &custom)
+		detectionCfg.CustomPatterns = custom
+	}
+	contentDetector.UpdateConfig(detectionCfg)
+
 	// Admin APIs
 	admin.NewAuditHandlers(auditor).RegisterRoutes(mux)
 	approvalHandlers := admin.NewApprovalHandlers(approvalStore, cfg.Proxy.Approval.AdminKey)
@@ -747,6 +761,11 @@ func main() {
 	admin.NewToolReliabilityHandlers(auditor).RegisterRoutes(mux)
 	admin.NewRulesStatsHandlers(auditor, ruleEngine).RegisterRoutes(mux)
 	admin.NewExportHandlers(auditor).RegisterRoutes(mux)
+	// PII/PHI detection configuration
+	admin.NewDetectionHandlers(admin.DetectionHandlerDeps{
+		Detector: contentDetector,
+		DB:       gwDB,
+	}).RegisterRoutes(mux)
 	// Phase 4: aggregate evals
 	var evalsAgentProvider admin.AgentProvider
 	// Set after agentHandlers creation below
@@ -771,6 +790,9 @@ func main() {
 	})
 	// Enable agent persistence using shared DB.
 	agentHandlers.SetPersistDB(gwDB.DB())
+	agentHandlers.SetSettingGetter(func(key string) (string, error) {
+		return gwDB.GetModelConfig(key)
+	})
 	if pgNotifier != nil {
 		agentHandlers.SetConfigNotifier(pgNotifier.For("agents"))
 	}
@@ -914,9 +936,7 @@ func main() {
 		if agentID == "" || agentID == "anonymous" || agentID == "mcp" {
 			return
 		}
-		if agentHandlers.AutoRegister(agentID) {
-			slog.Info("auto-registered agent", "component", "agents", "agentID", agentID)
-		}
+		agentHandlers.AutoRegister(agentID) // respects auto_registration setting internally
 	})
 	mux.Handle("/admin/v1/status", admin.StatusHandler(admin.StatusDeps{
 		Pool: pool, RuleEngine: ruleEngine, Tracker: tracker,
@@ -1066,8 +1086,7 @@ func main() {
 			modelRegistry.SetInferenceFallback(false)
 		}
 
-		// PII/credential scanner for prompts
-		contentDetector := detect.NewContentDetector()
+		// PII/credential scanner for prompts (contentDetector already created earlier)
 		promptScanner := models.ScannerFunc(func(text string) []models.SignalEntry {
 			args := map[string]any{"content": text}
 			detectSignals := contentDetector.Scan(args)
@@ -1088,6 +1107,78 @@ func main() {
 		budgetChecker := models.NewBudgetChecker(func(agentID string) (*models.BudgetSpend, error) {
 			return gwDB.AgentSpend(agentID)
 		})
+
+		// Shared model call callback — audit + latency tracking + baselines
+		modelOnCall := func(event models.ModelCallEvent) {
+			args := map[string]any{
+				"input_tokens":  event.InputTokens,
+				"output_tokens": event.OutputTokens,
+				"cached_tokens": event.CachedTokens,
+			}
+			if event.OutboundModel != "" {
+				args["outbound_model"] = event.OutboundModel
+			}
+			if event.PromptPreview != "" {
+				args["prompt_preview"] = event.PromptPreview
+			}
+			if event.ResponsePreview != "" {
+				args["response_preview"] = event.ResponsePreview
+			}
+			entry := audit.Entry{
+				Timestamp: event.Timestamp, RequestID: event.RequestID,
+				AgentID: event.AgentID, Tool: event.Model, Server: event.Provider,
+				Decision: event.Decision, DecisionReason: event.DecisionReason,
+				LatencyMs: int64(event.LatencyMs), Arguments: args,
+				CostPerCall: event.CostUSD, IsError: event.IsError,
+				ErrorMessage: event.ErrorMessage, IdentitySource: event.IdentitySource,
+				CallType: "model", OutcomeStatus: event.OutcomeStatus,
+				Mode: event.BillingMode,
+				// Phase 1: Framework metadata for multi-framework audit display
+				FrameworkType: event.FrameworkType,
+				ContextID:     event.ContextID,
+				GroupingType:  event.GroupingType,
+				IsSystemCall:  event.IsSystemCall,
+				RetrySequence: event.RetrySequence,
+				// LLM-specific fields
+				Model:        event.Model,
+				OutboundModel: event.OutboundModel,
+				Provider:      event.Provider,
+				InputTokens:  event.InputTokens,
+				OutputTokens: event.OutputTokens,
+				Cost:         event.CostUSD,
+				PromptPreview: event.PromptPreview,
+				ResponsePreview: event.ResponsePreview,
+				BillingMode:  event.BillingMode,
+			}
+			if event.CachedTokens > 0 {
+				entry.CachedTokens = &event.CachedTokens
+			}
+			for _, s := range event.Signals {
+				entry.Signals = append(entry.Signals, audit.SignalEntry{
+					Name: s.Name, Category: s.Category, Severity: s.Severity, Message: s.Message,
+				})
+			}
+			auditor.Log(entry)
+			if !event.IsError && event.Provider != "" {
+				modelRegistry.UpdateProviderLatency(event.Provider, float64(event.LatencyMs))
+			}
+			if tracker != nil && !event.IsError {
+				tracker.RecordModelCall(baseline.ModelObservation{
+					AgentID: event.AgentID, Model: event.Model,
+					Tokens: event.InputTokens + event.OutputTokens,
+					CostUSD: event.CostUSD, SignalCount: len(event.Signals),
+					Timestamp: event.Timestamp,
+				})
+			}
+			// Auto-register agent on model call (same as MCP path)
+			if event.AgentID != "" && event.AgentID != "anonymous" && event.AgentID != "passthrough" {
+				agentHandlers.AutoRegister(event.AgentID)
+			}
+			// Set billing mode from event (determined by handler based on auth flow)
+			if event.BillingMode != "" {
+				agentHandlers.UpdateBillingMode(event.AgentID, event.BillingMode)
+			}
+		}
 
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
 			Registry:       modelRegistry,
@@ -1118,61 +1209,7 @@ func main() {
 				v, _ := gwDB.GetModelConfig("default_model")
 				return v
 			},
-			OnModelCall: func(event models.ModelCallEvent) {
-				// Pack token data into arguments so FeedRow can display it
-				args := map[string]any{
-					"input_tokens":  event.InputTokens,
-					"output_tokens": event.OutputTokens,
-					"cached_tokens": event.CachedTokens,
-				}
-				if event.OutboundModel != "" {
-					args["outbound_model"] = event.OutboundModel
-				}
-				entry := audit.Entry{
-					Timestamp:      event.Timestamp,
-					RequestID:      event.RequestID,
-					AgentID:        event.AgentID,
-					Tool:           event.Model,
-					Server:         event.Provider,
-					Decision:       event.Decision,
-					DecisionReason: event.DecisionReason,
-					LatencyMs:      int64(event.LatencyMs),
-					Arguments:      args,
-					CostPerCall:    event.CostUSD,
-					IsError:        event.IsError,
-					ErrorMessage:   event.ErrorMessage,
-					IdentitySource: event.IdentitySource,
-					CallType:       "model",
-					OutcomeStatus:  event.OutcomeStatus,
-				}
-				// Map PII signals to audit signal entries
-				for _, s := range event.Signals {
-					entry.Signals = append(entry.Signals, audit.SignalEntry{
-						Name:     s.Name,
-						Category: s.Category,
-						Severity: s.Severity,
-						Message:  s.Message,
-					})
-				}
-				auditor.Log(entry)
-
-				// Update provider latency metrics for cost-aware selection
-				if !event.IsError && event.Provider != "" {
-					modelRegistry.UpdateProviderLatency(event.Provider, float64(event.LatencyMs))
-				}
-
-				// Record model baseline observation
-				if tracker != nil && !event.IsError {
-					tracker.RecordModelCall(baseline.ModelObservation{
-						AgentID:     event.AgentID,
-						Model:       event.Model,
-						Tokens:      event.InputTokens + event.OutputTokens,
-						CostUSD:     event.CostUSD,
-						SignalCount: len(event.Signals),
-						Timestamp:   event.Timestamp,
-					})
-				}
-			},
+			OnModelCall: modelOnCall,
 		})
 
 		mux.Handle("/v1/chat/completions", modelHandler)
@@ -1198,7 +1235,54 @@ func main() {
 			},
 		})
 		mux.Handle("/v1/models", modelsListHandler)
-		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models"})
+
+		// Anthropic-native passthrough for Claude Code (POST /v1/messages)
+		sessionStore := models.NewMemorySessionStore(30 * time.Minute)
+		anthropicHandler := models.AnthropicPassthroughHandler(models.AnthropicPassthroughDeps{
+			Registry:       modelRegistry,
+			Sessions:       sessionStore,
+			AgentResolver: func(r *http.Request) (string, string) {
+				res := auth.AuthenticateWithClaims(r)
+				if !res.OK {
+					return "anonymous", "anonymous"
+				}
+				return res.AgentID, res.Source
+			},
+			AgentLookup: func(id string) *config.AgentConfig {
+				for _, a := range agentHandlers.Agents() {
+					if a.ID == id {
+						return &a
+					}
+				}
+				return nil
+			},
+			BudgetChecker:  budgetChecker,
+			CredentialPool: credentialPool,
+			CircuitManager: providerCircuits,
+			CostCalculator: costCalc,
+			UsageStore:     gwDB,
+			Scanner:     promptScanner,
+			Rules:       &modelRuleEval,
+			OnModelCall: modelOnCall,
+			AuthEnforced: func() bool { return len(agentHandlers.Agents()) > 0 },
+			OnAgentSeen: func(agentID string) bool {
+				return agentHandlers.AutoRegister(agentID)
+			},
+		})
+		mux.Handle("/v1/messages", anthropicHandler)
+		mux.HandleFunc("/v1/messages/count_tokens", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotImplemented)
+			w.Write([]byte(`{"type":"error","error":{"type":"not_supported_error","message":"token counting not supported — Claude Code will estimate from character counts"}}`))
+		})
+		mux.HandleFunc("/api/hello", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK) // connection warming probe
+		})
+
+		// Wire session store into proxy for MCP→LLM session correlation
+		proxyServer.SetSessionStore(sessionStore)
+
+		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models", "/v1/messages"})
 
 		// Admin API for providers/usage/pricing
 		admin.NewProviderHandlers(admin.ProviderHandlerDeps{
@@ -1240,6 +1324,10 @@ func main() {
 			},
 		}).RegisterRoutes(mux)
 	}
+
+	// Consolidation handler for unified audit feed across frameworks (Phase 1)
+	consolidationHandler := admin.NewConsolidationHandler(auditor, slog.Default())
+	mux.Handle("/admin/v1/audit/entries", consolidationHandler)
 
 	// Insights handler — after model proxy setup so modelRegistry and providerCircuits are available
 	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
@@ -1293,6 +1381,10 @@ func main() {
 		// Wire dashboard session validation into admin handlers
 		approvalHandlers.SessionValidator = dash.IsValidSession
 		rulesHandlers.SetSessionValidator(dash.IsValidSession)
+		consolidationHandler.SetAuth(cfg.Proxy.Approval.AdminKey, dash.IsValidSession)
+	} else {
+		// No dashboard: consolidation handler uses adminKey only
+		consolidationHandler.SetAuth(cfg.Proxy.Approval.AdminKey, nil)
 	}
 
 	// Parse body size limit
@@ -1378,12 +1470,12 @@ func main() {
 func authChallengeMiddleware(prmURL string, next http.Handler) http.Handler {
 	challenge := fmt.Sprintf(`Bearer resource_metadata="%s"`, prmURL)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+		recallKey := r.Header.Get(proxy.RecallKeyHeader)
+		if recallKey == "" {
 			w.Header().Set("WWW-Authenticate", challenge)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error":"unauthorized","error_description":"Bearer token required"}`))
+			w.Write([]byte(`{"error":"unauthorized","error_description":"gateway token required via X-Recall-Key header"}`))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -1473,7 +1565,7 @@ func originMiddleware(guard *originGuard, next http.Handler) http.Handler {
 			if origin != "" && guard.isAllowed(origin) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Method, Mcp-Name, MCP-Protocol-Version")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Recall-Key, Mcp-Method, Mcp-Name, MCP-Protocol-Version")
 				w.Header().Set("Access-Control-Max-Age", "86400")
 				w.Header().Set("Vary", "Origin")
 			}

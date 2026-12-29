@@ -15,6 +15,7 @@ export interface FeedFilterState {
   errors: boolean
   showSystem: boolean
   showToolsList: boolean
+  showModelInfrastructure: boolean
   showSensitive: boolean
 }
 
@@ -132,6 +133,15 @@ export function FeedFilters({ filters, onChange }: FeedFiltersProps) {
           className="accent-primary"
         />
         tools/list
+      </label>
+      <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={filters.showModelInfrastructure}
+          onChange={e => set({ showModelInfrastructure: e.target.checked })}
+          className="accent-primary"
+        />
+        Model infrastructure
       </label>
       <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground cursor-pointer select-none">
         <input

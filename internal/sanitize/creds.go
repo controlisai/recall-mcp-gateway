@@ -19,8 +19,8 @@ var (
 	recallKeyRe = regexp.MustCompile(`cai_rcl_sdk_\w+`)
 	proKeyRe    = regexp.MustCompile(`rp_(prod|plus)_[\w\-]+`)
 
-	// X-API-Key and similar custom auth headers
-	xAPIKeyRe = regexp.MustCompile(`(?i)(X-API-Key|X-Auth-Token):\s*\S+`)
+	// X-API-Key, X-Recall-Key, and similar custom auth headers
+	xAPIKeyRe = regexp.MustCompile(`(?i)(X-API-Key|X-Auth-Token|X-Recall-Key):\s*\S+`)
 
 	// Database connection strings with credentials
 	dbConnRe = regexp.MustCompile(`(postgres|mysql|mongodb(\+srv)?|redis)://[^@\s"']+@`)

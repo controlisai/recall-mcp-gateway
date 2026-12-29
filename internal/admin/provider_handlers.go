@@ -615,6 +615,22 @@ func (h *ProviderHandlers) handleModelConfig(w http.ResponseWriter, r *http.Requ
 				json.NewEncoder(w).Encode(map[string]string{"error": "failed to save config"})
 				return
 			}
+			// Validate known keys
+			switch k {
+			case "auto_registration":
+				if v != "true" && v != "false" {
+					w.WriteHeader(http.StatusBadRequest)
+					json.NewEncoder(w).Encode(map[string]string{"error": "auto_registration must be 'true' or 'false'"})
+					return
+				}
+			case "default_model_access":
+				if v != "unrestricted" && v != "restricted" {
+					w.WriteHeader(http.StatusBadRequest)
+					json.NewEncoder(w).Encode(map[string]string{"error": "default_model_access must be 'unrestricted' or 'restricted'"})
+					return
+				}
+			}
+
 			// Apply runtime changes immediately
 			switch k {
 			case "selection_strategy":

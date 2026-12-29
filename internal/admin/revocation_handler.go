@@ -32,10 +32,10 @@ func (h *RevocationHandler) handleRevoke(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Auth: require admin key
+	// Auth: require admin key via X-Recall-Key header
 	if h.adminKey != "" {
-		authHeader := r.Header.Get("Authorization")
-		if subtle.ConstantTimeCompare([]byte(authHeader), []byte("Bearer "+h.adminKey)) != 1 {
+		recallKey := r.Header.Get(RecallKeyHeader)
+		if subtle.ConstantTimeCompare([]byte(recallKey), []byte(h.adminKey)) != 1 {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}

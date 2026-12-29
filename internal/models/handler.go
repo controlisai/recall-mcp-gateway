@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,8 +36,17 @@ type ModelCallEvent struct {
 	InputTokens    int
 	OutputTokens   int
 	CachedTokens   int
+	PromptPreview  string // first 200 chars of last user message
+	ResponsePreview string // first 200 chars of response text
 	Signals        []SignalEntry
 	OutcomeStatus  string
+	BillingMode    string // "subscription-passthrough" or "api-key"
+	// Phase 1: Framework metadata for multi-framework audit display
+	FrameworkType string // "claude-code", "openai", "ollama"
+	ContextID     string // grouping key
+	GroupingType  string // "conversation_turn"
+	IsSystemCall  bool   // true for internal retries/cache checks
+	RetrySequence int    // 0=first, 1+=retry
 }
 
 // EventCallback is called after each model call with the event details.
@@ -70,6 +80,39 @@ type RuleEvaluator interface {
 
 // AgentLookup returns the agent config for a given agent ID, or nil if not found.
 type AgentLookup func(agentID string) *config.AgentConfig
+
+// buildModelBlockMessage constructs an enriched 403 message listing allowed models.
+func buildModelBlockMessage(ac *config.AgentConfig, requested string) string {
+	if ac.AllowedModelAccess == nil {
+		return fmt.Sprintf("model %q not allowed for agent", requested)
+	}
+	if len(ac.AllowedModelAccess) == 0 {
+		return "model access not configured for agent — enable access in the dashboard"
+	}
+	const maxShow = 5
+	allowed := make([]string, 0, len(ac.AllowedModelAccess))
+	for _, e := range ac.AllowedModelAccess {
+		allowed = append(allowed, e.Provider+"/"+e.Model)
+	}
+	msg := fmt.Sprintf("model %q not allowed for agent. Allowed: ", requested)
+	if len(allowed) <= maxShow {
+		for i, a := range allowed {
+			if i > 0 {
+				msg += ", "
+			}
+			msg += a
+		}
+	} else {
+		for i := 0; i < maxShow; i++ {
+			if i > 0 {
+				msg += ", "
+			}
+			msg += allowed[i]
+		}
+		msg += fmt.Sprintf(" and %d more", len(allowed)-maxShow)
+	}
+	return msg
+}
 
 // DefaultModelResolver returns the global default model, or empty if none configured.
 type DefaultModelResolver func() string
@@ -116,14 +159,39 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		// Parse request body
 		body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20)) // 10MB limit
 		if err != nil {
+			slog.Error("failed to read request body", "component", "models.handler", "error", err)
 			writeError(w, http.StatusBadRequest, "failed to read request body")
 			return
 		}
+		slog.Debug("raw request body read", "component", "models.handler", "body_size_bytes", len(body))
 
 		var req ChatCompletionRequest
 		if err := json.Unmarshal(body, &req); err != nil {
+			slog.Error("json unmarshal failed", "component", "models.handler", "error", err, "body_size", len(body), "body", string(body))
 			writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 			return
+		}
+		slog.Debug("json unmarshal success", "component", "models.handler", "model", req.Model, "message_count", len(req.Messages))
+
+		// DEBUG: Log endpoint and request structure
+		slog.Info("=== ENDPOINT: /v1/chat/completions (OpenAI) ===",
+			"component", "models.handler",
+			"agent_id", agentID,
+			"model", req.Model,
+			"message_count", len(req.Messages),
+		)
+		for i, msg := range req.Messages {
+			contentPreview := string(msg.Content)
+			if len(contentPreview) > 100 {
+				contentPreview = contentPreview[:100] + "..."
+			}
+			slog.Info("message in request",
+				"component", "models.handler",
+				"index", i,
+				"role", msg.Role,
+				"content_len", len(msg.Content),
+				"content_preview", contentPreview,
+			)
 		}
 
 		// Default model resolution: agent default → global default → error
@@ -190,10 +258,12 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 
 		// Build agent access filter for resolution — filters (provider, model) pairs
 		var agentFilter AgentAccessFilter
+		var agentCfg *config.AgentConfig
 		if deps.AgentLookup != nil {
-			if ac := deps.AgentLookup(agentID); ac != nil {
+			agentCfg = deps.AgentLookup(agentID)
+			if agentCfg != nil {
 				agentFilter = func(providerName, model string) bool {
-					return ac.HasModelAccess(providerName, model)
+					return agentCfg.HasModelAccess(providerName, model)
 				}
 			}
 		}
@@ -210,7 +280,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				unfilteredChain := deps.Registry.ResolveChain(req.Model)
 				if len(unfilteredChain) > 0 {
 					// Model exists but agent can't access it
-					errMsg = "model not allowed for agent"
+					errMsg = buildModelBlockMessage(agentCfg, req.Model)
 					status = http.StatusForbidden
 					decision = "blocked"
 				}
@@ -258,10 +328,13 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
-		// PII detection on prompt messages
+		// PII detection on prompt messages (user messages only, skip system + assistant)
 		var signals []SignalEntry
 		if deps.Scanner != nil {
 			for _, msg := range req.Messages {
+				if msg.Role != "user" {
+					continue // skip system prompt and assistant turns
+				}
 				text := msg.ContentString()
 				if text != "" {
 					signals = append(signals, deps.Scanner.ScanText(text)...)
@@ -278,7 +351,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			if streamOutbound != resolved.Model {
 				streamOutboundForAudit = streamOutbound
 			}
-			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals, streamOutboundForAudit)
+			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals, streamOutboundForAudit, body)
 			return
 		}
 
@@ -405,6 +478,9 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
+		// Phase 1: Extract framework metadata for multi-framework audit display
+		frameworkType, contextID, groupingType, isSystemCall, retrySeq := extractOpenAIFrameworkMetadata(body)
+
 		// Emit event for audit + SSE
 		if deps.OnModelCall != nil {
 			event := ModelCallEvent{
@@ -420,6 +496,13 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				IdentitySource: identitySource,
 				Signals:        signals,
 				OutcomeStatus:  "SUCCESS",
+				BillingMode:    "api-key", // OpenAI path always injects gateway credentials
+				// Phase 1: Framework metadata
+				FrameworkType: frameworkType,
+				ContextID:     contextID,
+				GroupingType:  groupingType,
+				IsSystemCall:  isSystemCall,
+				RetrySequence: retrySeq,
 			}
 			if resp.Usage != nil {
 				event.InputTokens = resp.Usage.PromptTokens
@@ -442,7 +525,20 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 	})
 }
 
-func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry, outboundModel ...string) {
+func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry, outboundModel ...interface{}) {
+	// Extract outbound model and body from varargs
+	var streamOutbound string
+	var requestBody []byte
+	if len(outboundModel) > 0 {
+		if s, ok := outboundModel[0].(string); ok {
+			streamOutbound = s
+		}
+	}
+	if len(outboundModel) > 1 {
+		if b, ok := outboundModel[1].([]byte); ok {
+			requestBody = b
+		}
+	}
 	// Set SSE headers before first write
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -489,10 +585,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 
 	// Calculate cost from accumulated usage
 	var costUSD float64
-	outboundForAudit := ""
-	if len(outboundModel) > 0 {
-		outboundForAudit = outboundModel[0]
-	}
+	outboundForAudit := streamOutbound
 	usageRecord := &ModelUsageRecord{
 		Timestamp:      start,
 		RequestID:      requestID,
@@ -520,6 +613,15 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 		}
 	}
 
+	// Phase 1: Extract framework metadata for multi-framework audit display
+	frameworkType, contextID, groupingType, isSystemCall, retrySeq := func() (string, string, string, bool, int) {
+		if len(requestBody) > 0 {
+			frameworkType, contextID, groupingType, isSystemCall, retrySeq := extractOpenAIFrameworkMetadata(requestBody)
+			return frameworkType, contextID, groupingType, isSystemCall, retrySeq
+		}
+		return "openai", "", "conversation_turn", false, 0
+	}()
+
 	if deps.OnModelCall != nil {
 		event := ModelCallEvent{
 			Timestamp:      start.UTC(),
@@ -534,6 +636,13 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			IdentitySource: identitySource,
 			Signals:        signals,
 			OutcomeStatus:  "SUCCESS",
+			BillingMode:    "api-key", // OpenAI path always injects gateway credentials
+			// Phase 1: Framework metadata
+			FrameworkType: frameworkType,
+			ContextID:     contextID,
+			GroupingType:  groupingType,
+			IsSystemCall:  isSystemCall,
+			RetrySequence: retrySeq,
 		}
 		if usage != nil {
 			event.InputTokens = usage.PromptTokens
@@ -625,4 +734,27 @@ func writeError(w http.ResponseWriter, status int, message string) {
 			"type":    "invalid_request_error",
 		},
 	})
+}
+
+// extractOpenAIFrameworkMetadata extracts framework context from OpenAI request body for multi-framework audit display.
+// Returns: frameworkType, contextID, groupingType, isSystemCall, retrySequence.
+// This is a local implementation to avoid import cycles. The full context is extracted in the wiring layer (main.go).
+func extractOpenAIFrameworkMetadata(body []byte) (string, string, string, bool, int) {
+	var req struct {
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return "openai", "", "conversation_turn", false, 0
+	}
+
+	// Generate simple context ID: hash of message roles/count
+	hash := sha256.New()
+	for _, msg := range req.Messages {
+		hash.Write([]byte(msg.Role))
+	}
+	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
+
+	return "openai", contextID, "conversation_turn", false, 0 // isSystemCall=false, retrySeq=0
 }

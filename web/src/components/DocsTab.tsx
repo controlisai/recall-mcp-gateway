@@ -16,6 +16,7 @@ const sections = [
   { key: 'platform', label: 'Platform Connection' },
   { key: 'observability', label: 'Observability' },
   { key: 'api', label: 'API Reference' },
+  { key: 'claude-code', label: 'Claude Code' },
   { key: 'frameworks', label: 'Framework Guide' },
 ]
 

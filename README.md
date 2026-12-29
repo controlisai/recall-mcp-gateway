@@ -68,6 +68,34 @@ make build
 
 Open http://localhost:8090/dashboard — no config needed. Add MCP servers, create agents, and set rules from the dashboard. The Settings tab has copy-paste connection snippets for Claude Desktop, Cursor, n8n, and other frameworks.
 
+## Claude Code LLM Gateway
+
+**Route Claude Code's AI calls through the gateway** for governance, cost tracking, and visibility.
+
+Configure in Claude Code's `settings.yaml`:
+
+```yaml
+env:
+  ANTHROPIC_BASE_URL: "http://localhost:8090"
+  ANTHROPIC_CUSTOM_HEADERS: "X-Recall-Key: rp_your_gateway_token"
+  CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1"
+```
+
+**Two billing modes:**
+- **API key mode** — Gateway holds your Anthropic API key, injects it transparently. Full budget enforcement, cost tracking, model access control. Set token in `X-Recall-Key`.
+- **Subscription passthrough** — Claude Code's claude.ai session forwarded unchanged. Developer's subscription pays. Gateway adds governance, audit, compression optimization.
+
+**Features:**
+- Real-time visibility into every Claude Code LLM call
+- Per-agent budget caps (daily/monthly spend limits)
+- Model access control — restrict which models Claude Code can use
+- PII scanning on prompts before sending to Anthropic
+- Cost tracking with built-in Anthropic pricing
+- Compression optimization (gzip) for bandwidth efficiency
+- Governance rules (block, rate-limit, require approval for specific models)
+
+See [Claude Code LLM Gateway Setup](docs/client/deployment-guide.md#claude-code-llm-gateway) for detailed configuration.
+
 ## Documentation
 
 | Guide | Covers |

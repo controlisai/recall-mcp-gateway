@@ -49,6 +49,27 @@ type SearchFilter struct {
 	From     time.Time // entries at or after this time
 	To       time.Time // entries at or before this time
 	Limit    int       // max results (0 = default 200)
+	OrgID    string    // exact match, optional for multi-tenant scoping (empty = all orgs, admin-only view)
+}
+
+// FrameworkFilter defines criteria for searching entries across multiple frameworks.
+type FrameworkFilter struct {
+	AgentID    string        // exact match
+	Framework  string        // exact match (empty = all)
+	CallType   string        // "tool", "model", or empty (all)
+	Decision   string        // exact match
+	Signal     string        // filter by signal type
+	From       time.Time     // entries at or after this time
+	To         time.Time     // entries at or before this time
+	Cursor     *PaginationCursor // cursor position for pagination
+	Limit      int           // max results per page (0 = default 50)
+}
+
+// ConsolidatedResult holds paginated entries merged across sources.
+type ConsolidatedResult struct {
+	Entries    []Entry       `json:"entries"`
+	NextCursor *PaginationCursor `json:"nextCursor"` // nil if at end
+	Total      int64         `json:"total"`         // approximate total matching records
 }
 
 // StatsFilter defines the time range for aggregation queries.

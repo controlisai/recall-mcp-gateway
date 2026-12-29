@@ -4,11 +4,12 @@ import "time"
 
 // Signal represents something detected during a tool call — risk, anomaly, or pattern match.
 type Signal struct {
-	Name     string `json:"name"`
-	Category string `json:"category"` // pii, credential, destructive, sensitive_path, sequence, workflow
-	Severity string `json:"severity"` // info, warning, high, critical
-	Message  string `json:"message"`
-	Detail   string `json:"detail,omitempty"`
+	Name       string  `json:"name"`
+	Category   string  `json:"category"` // pii, credential, destructive, sensitive_path, sequence, workflow
+	Severity   string  `json:"severity"` // info, warning, high, critical
+	Message    string  `json:"message"`
+	Detail     string  `json:"detail,omitempty"`
+	Confidence float64 `json:"confidence,omitempty"` // 0.0–1.0 (0 = unset, for backward compat)
 }
 
 // ToolProfile holds the auto-classification of a tool from its schema.

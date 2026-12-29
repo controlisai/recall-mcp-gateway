@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import { Cpu } from 'lucide-react'
 import type { Entry } from '@/lib/types'
+import { shouldShowSignals, getCallLabel } from '@/lib/audit-grouping'
 import { FeedDetail } from './FeedDetail'
 import { Badge } from '@/components/ui/badge'
 
@@ -157,6 +158,22 @@ function safetyBadges(signals: Entry['signals']) {
   )
 }
 
+function callLabelBadge(entry: Entry) {
+  if (!entry.callType || entry.callType !== 'model') return null
+  const label = getCallLabel(entry)
+  if (label === 'User message') return null
+  const color = label === 'Internal' ? 'var(--muted)' : 'var(--amber)'
+  return (
+    <span style={{
+      fontSize: '10px', fontWeight: 600, padding: '1px 5px', borderRadius: '3px',
+      background: `color-mix(in srgb, ${color} 15%, transparent)`,
+      color, marginLeft: '4px', fontFamily: MONO,
+    }}>
+      {label}
+    </span>
+  )
+}
+
 function eraBadge(era: string | undefined) {
   if (!era) return null
   const color = era === 'modern' ? 'var(--green)' : 'var(--amber)'
@@ -233,14 +250,6 @@ interface FeedRowProps {
   onAgentClick?: (agentId: string) => void
 }
 
-function navigateToRule(tool: string, server: string, action: string, agent?: string, isModel?: boolean) {
-  sessionStorage.setItem('prefillRule', JSON.stringify({
-    tool, server, action, reason: '', agent,
-    rule_type: isModel ? 'model' : 'mcp',
-  }))
-  window.location.hash = 'rules'
-}
-
 export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, showSensitive, onAgentClick }: FeedRowProps) {
   const [expanded, setExpanded] = useState(false)
 
@@ -258,7 +267,7 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
 
   return (
     <div
-      className="feed-row-hover"
+      className=""
       onClick={() => setExpanded(!expanded)}
       style={{
         position: 'relative',
@@ -304,7 +313,8 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
           {eraBadge(entry.protocolEra)}
           {identityBadge(entry.identitySource)}
           {decisionBadge(entry)}
-          {safetyBadges(entry.signals)}
+          {shouldShowSignals(entry) && safetyBadges(entry.signals)}
+          {callLabelBadge(entry)}
         </div>
 
         {/* Agent / server line */}
@@ -370,8 +380,17 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
           </div>
         )}
 
-        {/* Signal chips */}
-        <SignalChips signals={entry.signals} />
+        {/* Signal chips — scoped to current user message only */}
+        {shouldShowSignals(entry) ? (
+          <SignalChips signals={entry.signals} />
+        ) : entry.signals && entry.signals.length > 0 ? (
+          <div style={{
+            fontSize: '10px', color: 'var(--muted)', fontStyle: 'italic',
+            marginTop: '3px', fontFamily: MONO,
+          }}>
+            (signals from prior turns)
+          </div>
+        ) : null}
 
         {/* Expanded detail */}
         {expanded && <FeedDetail entry={entry} showSensitive={showSensitive} />}
@@ -401,56 +420,11 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
         )}
       </div>
 
-      {/* Hover actions */}
-      <HoverActions entry={entry} />
+      {/* Hover actions (hidden when detail expanded) */}
+      {/* Hover actions removed — same actions available in expanded detail panel */}
     </div>
   )
 })
 
-function HoverActions({ entry }: { entry: Entry }) {
-  if (entry.agentId === 'system') return null
-  const isModel = isModelCall(entry)
-
-  return (
-    <div
-      className="feed-hover-actions"
-      onClick={e => e.stopPropagation()}
-      style={{
-        display: 'none', gap: '4px', position: 'absolute', right: '8px', top: '6px',
-        background: 'var(--surface)', padding: '2px 4px', borderRadius: '4px',
-        border: '1px solid var(--border)',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.2)', zIndex: 5,
-      }}
-    >
-      <HoverBtn label="block" danger onClick={() => navigateToRule(entry.tool, entry.server, 'block', entry.agentId, isModel)} />
-      <HoverBtn label="rate limit" onClick={() => navigateToRule(entry.tool, entry.server, 'rate_limit', entry.agentId, isModel)} />
-      {!isModel && <HoverBtn label="inspect" onClick={() => navigateToRule(entry.tool, entry.server, 'require_approval', entry.agentId, false)} />}
-    </div>
-  )
-}
-
-function HoverBtn({ label, danger, onClick }: { label: string; danger?: boolean; onClick?: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        fontSize: '10px', fontWeight: 500, color: 'var(--muted)',
-        background: 'transparent', border: '1px solid var(--border)',
-        padding: '2px 7px', borderRadius: '3px', cursor: 'pointer',
-        whiteSpace: 'nowrap', transition: 'all 0.1s',
-      }}
-      onMouseEnter={e => {
-        const el = e.currentTarget
-        el.style.color = danger ? 'var(--red)' : 'var(--text)'
-        el.style.borderColor = danger ? 'var(--red)' : 'var(--muted)'
-      }}
-      onMouseLeave={e => {
-        const el = e.currentTarget
-        el.style.color = 'var(--muted)'
-        el.style.borderColor = 'var(--border)'
-      }}
-    >
-      {label}
-    </button>
-  )
-}
+// HoverActions removed — "Add block rule", "Add approval rule", "Add rate limit"
+// buttons are available inside the expanded detail panel (FeedDetail.tsx).

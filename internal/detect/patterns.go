@@ -1,36 +1,14 @@
 package detect
 
-import "regexp"
-
-// ContentPattern defines a regex pattern to match against tool call argument values.
-type ContentPattern struct {
-	Name     string
-	Pattern  *regexp.Regexp
-	Category string // pii, credential, destructive, sensitive_path
-	Severity string // warning, high, critical
-}
-
-// BuiltInContentPatterns are the default patterns that ship with the proxy.
-var BuiltInContentPatterns = []ContentPattern{
-	// PII
-	{Name: "ssn", Pattern: regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`), Category: "pii", Severity: "critical"},
-	{Name: "credit_card", Pattern: regexp.MustCompile(`\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b`), Category: "pii", Severity: "critical"},
-	{Name: "email_address", Pattern: regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b`), Category: "pii", Severity: "warning"},
-	{Name: "phone", Pattern: regexp.MustCompile(`\b\+?1?\d{10,14}\b`), Category: "pii", Severity: "warning"},
-
-	// Credentials
-	{Name: "api_key", Pattern: regexp.MustCompile(`(?i)(api[_\-]?key|apikey|secret[_\-]?key)\s*[:=]\s*\S+`), Category: "credential", Severity: "critical"},
-	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)bearer\s+[a-zA-Z0-9\-._~+/]+=*`), Category: "credential", Severity: "critical"},
-	{Name: "aws_key", Pattern: regexp.MustCompile(`AKIA[0-9A-Z]{16}`), Category: "credential", Severity: "critical"},
-	{Name: "private_key", Pattern: regexp.MustCompile(`-----BEGIN (RSA |EC )?PRIVATE KEY-----`), Category: "credential", Severity: "critical"},
-
-	// Destructive intent
-	{Name: "destructive_sql", Pattern: regexp.MustCompile(`(?i)\b(DELETE\s+FROM|DROP\s+(TABLE|DATABASE)|TRUNCATE\s+TABLE|ALTER\s+TABLE)\b`), Category: "destructive", Severity: "critical"},
-
-	// Sensitive paths
-	{Name: "env_file", Pattern: regexp.MustCompile(`(?i)\.(env|pem|key|credentials|secret|p12|pfx)\b`), Category: "sensitive_path", Severity: "high"},
-	{Name: "system_file", Pattern: regexp.MustCompile(`/etc/(passwd|shadow|hosts)|\.ssh/`), Category: "sensitive_path", Severity: "critical"},
-}
+// Pattern definitions have been moved to domain-specific files:
+// - patterns_pii.go — PII patterns (SSN, credit card, email, phone)
+// - patterns_phi.go — PHI patterns (NPI, DEA, MBI, ICD-10)
+// - patterns_credential.go — Credential patterns (tokens, API keys, DB URLs)
+// - patterns_sensitive.go — Sensitive paths and destructive operations
+//
+// This file retains the tool classification constants used by the Profiler.
+// The old BuiltInContentPatterns list is no longer used; pattern definitions
+// are now organized by domain and composed into DetectorChain.
 
 // CategoryKeywords maps tool name/description keywords to operation categories.
 var CategoryKeywords = map[string][]string{

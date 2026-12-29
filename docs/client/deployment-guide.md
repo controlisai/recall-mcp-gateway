@@ -493,7 +493,7 @@ rules:
 
 ### Agent token setup
 
-Agents authenticate with `Authorization: Bearer <token>`. The config stores the SHA-256 hash, not the raw token.
+Agents authenticate with the `X-Recall-Key` header (e.g., `X-Recall-Key: rp_...`). The config stores the SHA-256 hash, not the raw token.
 
 **Dashboard-created agents:** Token shown once on creation — copy it immediately.
 
@@ -514,7 +514,7 @@ agents:
     token_hash: "the-sha256-hash-here"
 ```
 
-Give the `rp_...` token to your agent. It sends `Authorization: Bearer rp_...` on every request.
+Give the `rp_...` token to your agent. It sends `X-Recall-Key: rp_...` on every request.
 
 ### Agent authentication model
 
@@ -522,16 +522,16 @@ The gateway supports three agent authentication methods simultaneously. It detec
 
 | Method | Header format | How it works | Best for |
 |--------|--------------|-------------|----------|
-| **Gateway token** | `Bearer rp_abc123...` | SHA-256 hash lookup against stored agent tokens | M2M agents, simple setups |
-| **JWT (Authorization Server)** | `Bearer eyJhbG...` (3 dot-separated parts) | Validated against configured AS via JWKS (issuer, audience, expiry, signature) | User-embedded agents, enterprise IdP (Okta, Auth0) |
-| **Anonymous (MCP client info)** | No `Authorization` header | Agent identified by `_meta.clientInfo.name` from MCP handshake | Local development, testing |
+| **Gateway token** | `X-Recall-Key: rp_abc123...` | SHA-256 hash lookup against stored agent tokens | M2M agents, simple setups |
+| **JWT (Authorization Server)** | `Authorization: Bearer eyJhbG...` (3 dot-separated parts) | Validated against configured AS via JWKS (issuer, audience, expiry, signature) | User-embedded agents, enterprise IdP (Okta, Auth0) |
+| **Anonymous (MCP client info)** | No auth header | Agent identified by `_meta.clientInfo.name` from MCP handshake | Local development, testing |
 
 **Key points:**
 - All three methods are active at the same time — no need to choose one globally
 - **Gateway tokens** are managed per-agent via the dashboard or API. Generate from the agent detail view.
 - **JWT auth** requires an Authorization Server configured in Settings (`auth_server` section). Once configured, any agent can authenticate with a valid JWT — no per-agent setup needed.
 - **Anonymous access** works when no agents have tokens configured. Auto-discovered agents (e.g., Claude Code connecting locally) use this by default. The dashboard shows a "No Auth" warning that can be acknowledged or resolved by generating a token.
-- Format detection is unambiguous: `rp_...` → gateway token, 3-part dot-separated → JWT, missing → anonymous.
+- Format detection is unambiguous: `X-Recall-Key` with `rp_...` → gateway token, `Authorization: Bearer` with 3-part dot-separated → JWT, missing → anonymous.
 
 ### Connecting MCP clients
 
@@ -542,12 +542,12 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
 
 # With token auth
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_your_token_here"
+  --header "X-Recall-Key: rp_your_token_here"
 
 # To update (remove + re-add)
 claude mcp remove recall-proxy
 claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "Authorization: Bearer rp_new_token"
+  --header "X-Recall-Key: rp_new_token"
 ```
 
 **Claude Desktop / Cursor / Windsurf** (`mcp.json` or equivalent):
@@ -558,7 +558,7 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
       "type": "http",
       "url": "http://localhost:8090/mcp",
       "headers": {
-        "Authorization": "Bearer rp_your_token_here"
+        "X-Recall-Key": "rp_your_token_here"
       }
     }
   }
@@ -569,11 +569,102 @@ claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
 ```bash
 curl http://localhost:8090/mcp \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer rp_your_token_here" \
+  -H "X-Recall-Key: rp_your_token_here" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
 > **Tip:** Generate a token from the dashboard: Agent Permissions → click an agent → Generate token. The token is shown once — copy it immediately.
+
+---
+
+## Claude Code LLM Gateway
+
+**Route Claude Code's AI calls through the gateway** for governance, cost tracking, and LLM provider routing.
+
+The gateway exposes `POST /v1/messages` (Anthropic-native) and `POST /v1/chat/completions` (OpenAI-compatible), allowing Claude Code to call any configured LLM provider through a single endpoint.
+
+### Configuration
+
+Add these environment variables to Claude Code's `settings.yaml`:
+
+```yaml
+env:
+  ANTHROPIC_BASE_URL: "http://localhost:8090"
+  ANTHROPIC_CUSTOM_HEADERS: "X-Recall-Key: rp_your_gateway_token"
+  CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1"
+```
+
+**Fields:**
+- `ANTHROPIC_BASE_URL` — Gateway URL (replace `localhost:8090` with your gateway hostname if running remotely)
+- `ANTHROPIC_CUSTOM_HEADERS` — Gateway authentication. Format: `X-Recall-Key: rp_TOKEN`. Generate token from dashboard: Agent detail → Generate token (shown once).
+- `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` — `"1"` enables Claude Code to discover available models from the gateway's `/v1/models` endpoint
+
+### Billing Modes
+
+The gateway detects how Claude Code is authenticating and applies the appropriate billing mode:
+
+**API Key Mode:**
+- Claude Code sends `X-Recall-Key: rp_your_token` (gateway token)
+- Gateway holds your Anthropic API key (configured in dashboard under Providers → Anthropic)
+- Gateway injects the API key and calls Anthropic
+- **Billing:** Gateway account pays (cost tracked in dashboard)
+- **Features:** Full budget enforcement, model access control, cost per-token tracking
+
+**Subscription Passthrough:**
+- Claude Code sends `X-Recall-Key: rp_token` + `Authorization: Bearer <claude.ai_session>`
+- Gateway forwards the Authorization header unchanged to Anthropic
+- **Billing:** Developer's claude.ai subscription pays (no gateway charges)
+- **Features:** Governance + audit only (no budget enforcement, subscription handles limits)
+
+### Features
+
+- **Real-time visibility** — every Claude Code LLM call logged in dashboard Activity tab
+- **Budget enforcement** — daily/monthly spend caps per agent (defer 429 or block 403)
+- **Model access control** — restrict which models Claude Code can use (admin controls)
+- **PII scanning** — detects sensitive content in prompts before sending to Anthropic
+- **Cost tracking** — automatic cost calculation per call (uses built-in Anthropic pricing)
+- **Provider routing** — route Claude Code to any configured LLM provider (OpenAI, Anthropic, Ollama, etc.)
+- **Model governance rules** — block, rate-limit, or require approval for specific models
+- **Compression optimization** — transparent gzip compression for bandwidth efficiency
+- **Streaming support** — full support for streaming responses
+
+### Setup Example
+
+**Step 1: Generate a gateway token**
+1. Open http://localhost:8090/dashboard
+2. Go to Agents tab → click any agent (or create one)
+3. Click "Generate token" button
+4. Copy the token (shows as `rp_xxx...`)
+
+**Step 2: Configure Claude Code**
+```yaml
+env:
+  ANTHROPIC_BASE_URL: "http://localhost:8090"
+  ANTHROPIC_CUSTOM_HEADERS: "X-Recall-Key: rp_xxx..."
+  CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1"
+```
+
+**Step 3 (Optional): Set up Anthropic provider**
+For API key mode, configure the gateway to hold your Anthropic API key:
+1. Dashboard → Models tab → Providers
+2. Add provider: type=`anthropic`, API key=`your_anthropic_key`
+3. Claude Code calls now go through gateway (gateway pays)
+
+**Step 4: Test**
+```bash
+# Claude Code should now route through the gateway
+# Verify: Dashboard → Activity tab, make a Claude Code request
+# You should see the call logged with provider=anthropic
+```
+
+### Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| "Authentication required" error | Generate a new token from Agent detail → Generate token. Paste in `X-Recall-Key` header. |
+| Claude Code hangs | Check gateway is running (`http://localhost:8090/healthz` returns `{"status":"ok"}`). Check firewall allows port 8090. |
+| "Model not allowed" error | Dashboard → Agents → agent detail → Model Access tab. Add the model Claude Code is trying to use. |
+| Calls not appearing in Activity | Check `X-Recall-Key` token is valid. Invalid token falls back to anonymous mode. |
 
 ---
 

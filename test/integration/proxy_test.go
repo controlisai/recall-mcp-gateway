@@ -177,7 +177,8 @@ func TestDetect_ToolProfiling(t *testing.T) {
 
 func TestDetect_ContentSSN(t *testing.T) {
 	d := detect.NewContentDetector()
-	signals := d.Scan(map[string]any{"ssn": "123-45-6789"})
+	// Use a non-test SSN value (123-45-6789 is in KnownTestValues and gets filtered)
+	signals := d.Scan(map[string]any{"ssn": "987-65-4320"})
 	if len(signals) == 0 {
 		t.Error("expected SSN detection")
 	}

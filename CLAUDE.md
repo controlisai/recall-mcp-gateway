@@ -14,9 +14,11 @@ cmd/gateway/main.go       Entry point — flags, config, HTTP server, wiring (al
 internal/
   proxy/                     Agent-facing MCP server (streamable HTTP). Two-layer eval:
                              local rules (fast) → engine /decide (connected mode, full policy)
-  models/                    Model proxy — OpenAI-compatible /v1/chat/completions endpoint.
+  models/                    Model proxy — OpenAI-compatible /v1/chat/completions +
+                             Anthropic-native /v1/messages passthrough for Claude Code.
                              Provider adapters (OpenAI, Anthropic, Ollama), registry (model→provider
-                             resolution with alias support), cost calculator, streaming SSE proxy.
+                             resolution with alias support), cost calculator, streaming SSE proxy,
+                             session store (MCP→LLM agent correlation).
     openai/                  OpenAI adapter (passthrough + response parsing)
     anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
     ollama/                  Ollama adapter (OpenAI-compat passthrough)
@@ -140,17 +142,52 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 
 Connected mode code (`internal/engine/`, `internal/platform/`) is in the repo but inert unless `engine_url` is configured with a Recall Platform subscription.
 
-## Claude Code LLM Gateway (planned)
+## Claude Code LLM Gateway (shipped)
 
-The gateway will support Anthropic-native `/v1/messages` passthrough, enabling Claude Code to route all LLM calls through the gateway via `ANTHROPIC_BASE_URL`. Two billing modes:
-- **API key mode**: gateway holds Anthropic API keys, pay-per-token, full budget enforcement
-- **Subscription passthrough**: developer's claude.ai login token forwarded unchanged, subscription billing, governance + audit
+Anthropic-native `/v1/messages` passthrough — Claude Code routes all LLM calls through the gateway via `ANTHROPIC_BASE_URL`. Two billing modes detected at runtime on first call:
+- **API key mode**: agent authenticates with gateway token (`rp_...`), gateway injects Anthropic API key from credential pool. Pay-per-token, full budget enforcement.
+- **Subscription passthrough**: developer's claude.ai auth forwarded unchanged, subscription billing, governance + audit only.
 
-Agent identity for subscription passthrough established via MCP `tools/list` on session startup (session→agent mapping via `X-Claude-Code-Session-Id`). Session store: in-memory (standalone) or Redis (multi-pod).
+**Endpoints:**
+- `POST /v1/messages` — Anthropic Messages API passthrough (streaming + non-streaming)
+- `GET /v1/models` — model listing (Anthropic format for Claude Code, OpenAI format for others)
+- `POST /v1/messages/count_tokens` — returns 501 (Claude Code estimates from character counts)
+- `GET /api/hello` — connection warming probe (200 OK)
 
-**Implementation plan:** `/Users/kiranpichika/.claude/plans/composed-finding-cocoa.md`
+**Agent identity resolution (3-tier):**
+1. Gateway token (`rp_...`) in Authorization or X-Api-Key → token-mapped agent (API key mode)
+2. Session store lookup via `X-Claude-Code-Session-Id` → MCP-mapped agent (subscription passthrough)
+3. Fallback: `claude-code` (if session header present) or `passthrough` (no session header)
 
-**Future enhancements (Step 4 in `docs/plan-platform-consolidation.md`):**
+**Session store:** `MemorySessionStore` (in-memory, 30min TTL, touch-on-access). Populated by MCP `tools/list` path — session→agent mapping. Shared between MCP proxy and `/v1/messages` handler.
+
+**Agent auto-registration:** Agents are auto-registered on first `/v1/messages` call (same as MCP path), controlled by `auto_registration` setting. `OnAgentSeen` callback fires before budget check and model access check to ensure agent exists for all governance evaluation.
+
+**Model access enforcement:** `HasModelAccess(provider, model)` check applies to both billing modes. Admin controls which models agents can use regardless of who pays. `OnDeniedModelAction: "use-default"` triggers model downgrade with beta header stripping.
+
+**Model downgrade flow:** When agent lacks access to requested model and `OnDeniedModelAction = "use-default"`:
+1. Rewrite `model` field in request body to agent's `DefaultModel`
+2. Strip `anthropic-beta` headers (beta features tied to original model may be invalid)
+3. Set `X-Recall-Model-Downgrade` response header with details
+4. Audit records both `requestedModel` and `outboundModel`
+
+**Beta error enrichment:** When Anthropic returns 400 with "beta" in the error message, the gateway enriches the response with `_recall_gateway` guidance (which model to grant, which plan needed). Only for non-streaming responses.
+
+**Transparent compression passthrough:** Gateway acts as an HTTP proxy for client compression preferences. When client sends `Accept-Encoding: gzip, deflate, br`, the gateway forwards it to Anthropic unchanged. The upstream `http.Client` uses `Transport.DisableCompression: true` to prevent Go's automatic decompression, preserving raw bytes. Gateway forwards `Content-Encoding` header alongside compressed bytes. Result: gzip-capable clients (Claude CLI, tools) get bandwidth-efficient compression without gateway overhead; non-gzip clients get uncompressed responses. No intermediate decompression/recompression — truly transparent proxy.
+
+**Billing mode detection:** `UpdateBillingMode()` observes identity source from model call events. State machine: `""` → `observed` | `current ≠ observed` → `"mixed"`. Auto-sets `OnDeniedModelAction = "use-default"` on first subscription-passthrough detection.
+
+**Duplicate agent prevention:** `clientInfoToAgent` sync.Map in proxy/server.go links clientInfo names to token-authenticated agents. Prevents auto-registering `claude-code` as a separate agent when the same client authenticates via token as a different agent ID. Known limitation: invalid gateway API keys cause auth fallback to clientInfo, potentially creating duplicates — mitigated by admin disabling auto-registration in Settings.
+
+**Gateway agent settings (Settings page):**
+- `auto_registration` (true/false, default: true) — whether agents auto-register on first contact
+- `default_model_access` (unrestricted/restricted, default: unrestricted) — model access for auto-registered agents
+  - Unrestricted: `AllowedModelAccess = nil` → any model
+  - Restricted: `AllowedModelAccess = []` → admin must grant per-agent
+
+Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v1/models/config`.
+
+**Future enhancements:**
 - `/login` endpoint for subscription passthrough without MCP
 - SSO self-registration for enterprise agent provisioning at scale
 - Agent groups/teams for collective budgets and dashboard rollup
@@ -168,6 +205,7 @@ Agent identity for subscription passthrough established via MCP `tools/list` on 
 8. **Circuit breaker + health check** — per-server circuit breaker (CLOSED→OPEN after 3 failures, HALF_OPEN probe after 30s). Background health check pings every 30s in parallel. Dashboard shows circuit state
 9. **Idle cleanup + graceful shutdown** — sessions idle >5min closed automatically, lazy reconnect on next call. Graceful shutdown waits up to 10s for in-flight calls to drain
 10. **Observability** — error classification in audit (session_error, auth_error, timeout, network, circuit_open, application_error), per-server reconnect metrics, persistent failure alerts (>5min), circuit state logging
+11. **Transparent HTTP proxy for compression** — LLM handler uses `Transport.DisableCompression: true` to preserve raw bytes, forwarding client's `Accept-Encoding` and Anthropic's `Content-Encoding` unchanged. No decompression in the middle. Bandwidth efficient end-to-end.
 
 ## Known mcp-go v1.3.0 Workarounds
 
@@ -498,7 +536,7 @@ Both SQLite and PostgreSQL supported via `database/sql` with driver detection at
 
 All runtime state survives restart via the database. On startup: open DB → seed empty tables from YAML (first-run only) → load servers/agents/rules/baselines → restore audit hash chain → load pending approvals.
 
-**Not persisted (by design):** upstream TCP connections (rebuilt), circuit breaker state (resets to closed), dashboard sessions (re-login required), rate limiter counters (transient), SSE subscriptions (auto-reconnect).
+**Not persisted (by design):** upstream TCP connections (rebuilt), circuit breaker state (resets to closed), dashboard sessions (re-login required), rate limiter counters (transient), SSE subscriptions (auto-reconnect), MCP→LLM session store (in-memory, 30min TTL — agents re-identified on reconnect).
 
 ## React Dashboard (web/)
 
@@ -656,9 +694,75 @@ Detail panels and content areas follow these layout rules:
 
 **Model list filtering:** `GET /v1/models` returns aliases (grouped under `owned_by: "aliases"`) + provider `allowed_models`. Pricing table models are only included for provider types where NO provider of that type has explicit `allowed_models` configured. Discovery endpoint (`/admin/v1/providers/{name}/discover`) injects credentials from the pool for live API discovery.
 
+## Passthrough Mode Invariant
+
+**Passthrough mode is a transparent proxy.** Request payloads are NEVER mutated, only inspected for governance.
+
+This is a hard rule:
+- **Request body:** forwarded exactly as received in its native format (string or array content blocks)
+- **Request headers:** gateway-consumed headers are dropped (`X-Recall-Key`, etc.), all business headers forward unchanged
+- **Compression:** client's `Accept-Encoding` and upstream's `Content-Encoding` flow through unchanged (no decompression in the middle except for internal event parsing)
+- **Governance inspection:** all feature work (audit, PII scanning, rules, budget, model access) is **read-only parsing** — zero mutation of what's forwarded
+- **Example:** If Claude Code sends `system` as an array of content blocks, it arrives at Anthropic as an array of blocks, unchanged
+
+When adding new features to passthrough handlers:
+1. Use `json.RawMessage` to preserve payload format
+2. Parse a copy for governance decision-making (never modify original)
+3. Forward the original bytes unchanged
+4. Emit audit signals and decisions without altering the request
+
+This ensures:
+- Future Anthropic API evolutions don't break the gateway (we're not reformatting)
+- Developer's exact payload reaches their auth'd upstream
+- Forensics and debugging remain unambiguous ("what did we really send?")
+
+---
+
+## Audit Display & Governance Signals (Shipped)
+
+**Signal scoping rule:** PII scanner scans ONLY the last user message in the conversation, not all messages. Eliminates signal duplication from prior turns. Implementation in `anthropic_handler.go` uses `extractLastUserMessage(inspect.Messages, 0)`.
+
+**Current input detection:**
+- **Conversation-based (Claude, OpenAI, Ollama):** Last message with `role == "user"` in messages array
+- **DAG-based (n8n):** Node output in current execution context (Phase 3)
+- **Agent-based (LangChain):** Agent input field (Phase 3)
+
+**Framework metadata on every audit entry:**
+- `contextId` — hash of system prompt + last user message (groups calls by conversation turn)
+- `retrySequence` — 0 for first call, 1+ for retries within same turn (per-agent sync.Map tracker)
+- `isSystemCall` — true when no user messages in request
+- `frameworkType` — "claude-code", "openai", "ollama", etc.
+- `promptPreview` / `responsePreview` — first 200 chars, redacted by backend
+
+**Live feed display (Option A - Shipped):**
+1. `shouldShowSignals(entry)` gates signal rendering — signals hidden on retries/internal calls
+2. `buildFlowGroups()` groups by contextId (falls back to 10s time-window for entries without contextId)
+3. `callLabelBadge()` shows "Internal" or "Retry #N" badge on model calls
+4. FlowGroupRow header shows "Turn: {prompt preview}" for contextId groups
+5. FeedDetail shows "Role: User message/Internal/Retry #N" and "Context: {contextId}" in metadata
+6. Hover action buttons removed from list view — available in expanded detail panel only
+
+**Audit History display (Shipped):**
+1. Grouped view: TurnGroupCard → CollapsedPlaceholder (System Context, History) → CallCards
+2. Flat view toggle: [Grouped] [Flat] view mode
+3. Consolidation endpoint: `GET /admin/v1/audit/entries` with framework/callType/signal/agent filtering, cursor pagination
+4. CSV export with framework metadata (always flat regardless of view mode)
+
+**Shared utilities** (`web/src/lib/audit-grouping.ts`):
+- `groupEntriesByTurn()` — client-side grouping by contextId
+- `shouldShowSignals()` — checks isSystemCall and retrySequence
+- `getCallLabel()` — returns "User message" / "Internal" / "Retry #N"
+
+**Detailed plan:** See `docs/plan-audit-display-abstraction.md`
+**Next phases:** Ollama (Phase 2), n8n + LangChain (Phase 3), Dashboard Enhancements (Phase 4)
+
+---
+
 ## Agent Authentication
 
-Three methods active simultaneously, detected by `Authorization` header format:
+**Gateway auth header:** `X-Recall-Key` — single custom header for all gateway identity, all paths. Value is the raw token (no `Bearer ` prefix). `Authorization` is reserved for upstream/passthrough auth.
+
+**Value detection** (same header, format-based):
 - **Gateway token** (`rp_...`): SHA-256 hash lookup. Generated via dashboard or API.
 - **JWT** (3-part dot-separated): Validated against configured Authorization Server (JWKS). All validation is local — JWKS public key fetched once, cached 1 hour, kid-miss triggers immediate re-fetch.
 - **Anonymous** (no header): Agent identified by `clientInfo.name` from MCP `initialize` handshake.
@@ -666,6 +770,15 @@ Three methods active simultaneously, detected by `Authorization` header format:
 When no agents have tokens, anonymous mode is enabled (`auth.go:Swap()` checks `len(hashMap) == 0`). When tokens exist, anonymous callers are blocked on tool calls and model completions.
 
 `tools/list` is never blocked for unauthorized clients — only `tools/call` requires auth.
+
+**Anthropic passthrough** (`/v1/messages`) — billing mode detected by header combination:
+- **API key mode** (`X-Recall-Key` only, no `Authorization`): Gateway resolves agent → injects Anthropic API key from credential pool.
+- **Subscription passthrough** (`X-Recall-Key` + `Authorization: Bearer <upstream-token>`): Gateway resolves agent from `X-Recall-Key`, forwards `Authorization` unchanged to Anthropic.
+- **Session fallback** (no `X-Recall-Key`, has `X-Claude-Code-Session-Id`): Agent resolved from MCP session store.
+
+Both modes subject to model access governance. Billing mode (`api-key`, `subscription-passthrough`, `mixed`) tracked per-agent via `BillingMode` field.
+
+**Admin API auth:** Same `X-Recall-Key: <admin_key>` header OR dashboard session cookie.
 
 **Per-agent auth method enforcement** (`AgentConfig.AuthMethod`): Each agent can be set to `"token"` or `"jwt"`. Enforced in `makeToolHandler` — if an agent requires JWT but authenticates via session/clientInfo (or vice versa), the tool call is blocked with "agent requires {method} authentication". Switching to JWT clears the token hash. Dashboard shows three auth states: Token (with rotate/switch), JWT (with issuer info/switch), No Auth (with generate token/use JWT/accept risk options).
 
@@ -724,7 +837,9 @@ Agent access filter (`AgentAccessFilter`) applied at every step — removes cand
 
 **Config:** `providers` section in YAML with `${ENV_VAR}` expansion. `model_aliases` section. DB-only architecture — YAML seeds on first run, DB is authoritative.
 
-**Per-agent model access control:** `AgentConfig` has `AllowedModels` (glob patterns), `ModelAccessRestricted` (explicit restriction flag), `DefaultModel` (fallback when request omits model). `HasModelAccess()` method with case-insensitive glob matching. Enforced in `handler.go` before model resolution — 403 if denied. Fields auto-persist via JSON `data` column.
+**Per-agent model access control:** `AgentConfig` has `AllowedModelAccess` (provider, model glob pairs), `DefaultModel` (fallback when request omits model), `OnDeniedModelAction` ("block" or "use-default"). `HasModelAccess()` method with case-insensitive glob matching. Enforced in both `handler.go` (OpenAI path) and `anthropic_handler.go` (passthrough path) before model resolution — 403 if denied. Fields auto-persist via JSON `data` column.
+
+**Gateway agent defaults:** `auto_registration` and `default_model_access` settings in `model_config` table control auto-registered agent behavior. Default: auto-registration ON, model access unrestricted. Admin changes via Settings page or `PUT /admin/v1/models/config`.
 
 **Model discovery:** `GET /v1/models` returns OpenAI-compatible model list. Sources: enabled aliases + provider `allowed_models`. Filtered by calling agent's `AllowedModels` patterns. Handler in `internal/models/models_list.go`.
 

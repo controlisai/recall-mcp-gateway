@@ -243,7 +243,8 @@ type AgentConfig struct {
 	// Model access control — (provider, model) pairs with glob support.
 	// nil = unrestricted (routing decides), [] = no access, entries = explicit pairs.
 	AllowedModelAccess []ModelAccessEntry `yaml:"allowed_model_access,omitempty" json:"allowedModelAccess,omitempty"`
-	DefaultModel       string             `yaml:"default_model,omitempty" json:"defaultModel,omitempty"` // used when request has no model specified
+	DefaultModel string `yaml:"default_model,omitempty" json:"defaultModel,omitempty"` // used when request has no model specified
+	BillingMode  string `yaml:"-" json:"billingMode,omitempty"`                         // system-set: "api-key", "subscription-passthrough", "mixed"
 
 	// Budget enforcement (Phase 2A)
 	Budget *ModelBudget `yaml:"budget,omitempty" json:"budget,omitempty"`

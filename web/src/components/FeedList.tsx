@@ -1,5 +1,4 @@
-import { useRef, useMemo, useCallback, useState, useEffect, memo } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { useMemo, useState, useEffect, memo } from 'react'
 import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { FeedRow } from './FeedRow'
@@ -13,6 +12,8 @@ interface FlowGroup {
   id: string
   agent: string
   entries: Entry[]
+  contextId?: string    // set when group formed by contextId
+  turnLabel?: string    // "Turn: {truncated prompt}" for contextId groups
 }
 
 function isSystemEntry(e: Entry): boolean {
@@ -20,11 +21,42 @@ function isSystemEntry(e: Entry): boolean {
 }
 
 function buildFlowGroups(entries: Entry[]): FlowGroup[] {
-  const groups: FlowGroup[] = []
-  let current: FlowGroup | null = null
+  // Two-pass grouping: contextId first, then legacy time-window fallback
+  const contextBuckets = new Map<string, Entry[]>()
+  const legacy: Entry[] = []
 
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]
+  for (const e of entries) {
+    if (e.contextId) {
+      const bucket = contextBuckets.get(e.contextId)
+      if (bucket) bucket.push(e)
+      else contextBuckets.set(e.contextId, [e])
+    } else {
+      legacy.push(e)
+    }
+  }
+
+  const groups: FlowGroup[] = []
+
+  // Pass 1: contextId-based groups
+  for (const [ctxId, bucket] of contextBuckets) {
+    const primary = bucket.find(e => !e.isSystemCall && (e.retrySequence == null || e.retrySequence === 0)) || bucket[0]
+    const preview = primary.promptPreview
+    const turnLabel = preview
+      ? (preview.length > 50 ? preview.slice(0, 50) + '...' : preview)
+      : `Turn ${ctxId.slice(-8)}`
+    groups.push({
+      id: `ctx-${ctxId}`,
+      agent: primary.agentId,
+      entries: bucket,
+      contextId: ctxId,
+      turnLabel,
+    })
+  }
+
+  // Pass 2: legacy time-window + agent grouping (for entries without contextId)
+  let current: FlowGroup | null = null
+  for (let i = 0; i < legacy.length; i++) {
+    const e = legacy[i]
     if (
       !isSystemEntry(e) && current && !isSystemEntry(current.entries[0]) &&
       e.agentId === current.agent
@@ -36,9 +68,12 @@ function buildFlowGroups(entries: Entry[]): FlowGroup[] {
         continue
       }
     }
-    current = { id: `flow-${i}`, agent: e.agentId, entries: [e] }
+    current = { id: `flow-${groups.length + i}`, agent: e.agentId, entries: [e] }
     groups.push(current)
   }
+
+  // Sort all groups by first entry timestamp (newest first, matching feed order)
+  groups.sort((a, b) => b.entries[0].timestamp.localeCompare(a.entries[0].timestamp))
 
   return groups
 }
@@ -47,6 +82,14 @@ function applyFilters(entries: Entry[], filters: FeedFilterState): Entry[] {
   return entries.filter(e => {
     if (!filters.showSystem && isSystemEntry(e)) return false
     if (!filters.showToolsList && e.tool === 'tools/list') return false
+    if (!filters.showModelInfrastructure && e.callType === 'model') {
+      // Hide model infrastructure calls (count_tokens, model discovery, etc)
+      // These are model calls with no prompt and no response preview
+      const args = e.arguments || {}
+      const hasPrompt = typeof args.prompt_preview === 'string' && args.prompt_preview.length > 0
+      const hasResponse = typeof args.response_preview === 'string' && args.response_preview.length > 0
+      if (!hasPrompt && !hasResponse) return false
+    }
     if (filters.search && !e.tool.toLowerCase().includes(filters.search.toLowerCase())) return false
     if (filters.server && e.server !== filters.server) return false
     if (filters.agent && e.agentId !== filters.agent) return false
@@ -64,7 +107,7 @@ function applyFilters(entries: Entry[], filters: FeedFilterState): Entry[] {
 const defaultFilters: FeedFilterState = {
   search: '', server: '', agent: '', callType: '',
   blocked: false, signals: false, errors: false,
-  showSystem: false, showToolsList: false, showSensitive: false,
+  showSystem: false, showToolsList: false, showModelInfrastructure: false, showSensitive: false,
 }
 
 interface FeedListProps {
@@ -104,10 +147,11 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
         {flowGroups.length === 0 ? (
           <EmptyFeed hasFilters={
             filters.search !== '' || filters.server !== '' || filters.agent !== '' ||
-            filters.callType !== '' || filters.blocked || filters.signals || filters.errors
+            filters.callType !== '' || filters.blocked || filters.signals || filters.errors ||
+            filters.showSystem || filters.showToolsList || filters.showModelInfrastructure
           } />
         ) : (
-          <VirtualFeedList
+          <SimpleFeedList
             flowGroups={flowGroups}
             toolCategories={toolCategories}
             showSensitive={filters.showSensitive}
@@ -119,7 +163,7 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
   )
 }
 
-const VirtualFeedList = memo(function VirtualFeedList({
+const SimpleFeedList = memo(function SimpleFeedList({
   flowGroups,
   toolCategories,
   showSensitive,
@@ -130,52 +174,27 @@ const VirtualFeedList = memo(function VirtualFeedList({
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
 }) {
-  const parentRef = useRef<HTMLDivElement>(null)
-
-  const virtualizer = useVirtualizer({
-    count: flowGroups.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: useCallback(() => 64, []),
-    overscan: 15,
-  })
-
   return (
-    <div ref={parentRef} style={{ height: '100%', overflow: 'auto' }}>
-      <div style={{
-        height: `${virtualizer.getTotalSize()}px`,
-        width: '100%', position: 'relative',
-      }}>
-        {virtualizer.getVirtualItems().map(virtualRow => {
-          const group = flowGroups[virtualRow.index]
-          return (
-            <div
-              key={group.id}
-              data-index={virtualRow.index}
-              ref={virtualizer.measureElement}
-              style={{
-                position: 'absolute', top: 0, left: 0, width: '100%',
-                transform: `translateY(${virtualRow.start}px)`,
-              }}
-            >
-              {group.entries.length === 1 ? (
-                <FeedRow
-                  entry={group.entries[0]}
-                  category={toolCategories.get(group.entries[0].tool)}
-                  showSensitive={showSensitive}
-                  onAgentClick={onAgentClick}
-                />
-              ) : (
-                <FlowGroupRow
-                  group={group}
-                  toolCategories={toolCategories}
-                  showSensitive={showSensitive}
-                  onAgentClick={onAgentClick}
-                />
-              )}
-            </div>
-          )
-        })}
-      </div>
+    <div style={{ height: '100%', overflow: 'auto' }}>
+      {flowGroups.map(group => (
+        <div key={group.id}>
+          {group.entries.length === 1 ? (
+            <FeedRow
+              entry={group.entries[0]}
+              category={toolCategories.get(group.entries[0].tool)}
+              showSensitive={showSensitive}
+              onAgentClick={onAgentClick}
+            />
+          ) : (
+            <FlowGroupRow
+              group={group}
+              toolCategories={toolCategories}
+              showSensitive={showSensitive}
+              onAgentClick={onAgentClick}
+            />
+          )}
+        </div>
+      ))}
     </div>
   )
 })
@@ -231,7 +250,10 @@ function FlowGroupRow({
               fontSize: '11px', fontWeight: 600, color: 'var(--accent)',
               fontFamily: MONO,
             }}>
-              Flow: {group.entries.length} calls
+              {group.contextId
+                ? <>Turn: &quot;{group.turnLabel}&quot; <span style={{ fontWeight: 400, color: 'var(--muted)' }}>({group.entries.length} calls)</span></>
+                : <>Flow: {group.entries.length} calls</>
+              }
             </span>
             <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
               {group.agent}

@@ -66,6 +66,7 @@ export interface AgentConfig {
   authMethod?: string // "token", "jwt", "" (unset)
   allowedModelAccess?: ModelAccessEntry[] | null // null=unrestricted, []=locked, entries=explicit
   defaultModel?: string
+  billingMode?: string // "api-key", "subscription-passthrough", "mixed"
   budget?: {
     dailyUsd: number
     weeklyUsd: number
@@ -493,6 +494,32 @@ export function fetchAuditSearch(params: AuditSearchParams) {
   if (params.limit) qs.set('limit', String(params.limit))
   return apiFetch<{ entries: import('./types').Entry[]; count: number }>(
     `/admin/v1/audit/search?${qs.toString()}`
+  )
+}
+
+export interface ConsolidatedAuditParams {
+  framework?: string    // "anthropic", "openai", "ollama", etc.
+  agent?: string        // filter by agent ID
+  signal?: string       // filter by signal name
+  callType?: string     // "tool" or "model"
+  limit?: number        // results per page (default 50)
+  cursor?: string       // pagination cursor (base64)
+  from?: string         // time range start (RFC3339)
+  to?: string           // time range end (RFC3339)
+}
+
+export function fetchConsolidatedAudit(params: ConsolidatedAuditParams) {
+  const qs = new URLSearchParams()
+  if (params.framework) qs.set('framework', params.framework)
+  if (params.agent) qs.set('agent', params.agent)
+  if (params.signal) qs.set('signal', params.signal)
+  if (params.callType) qs.set('callType', params.callType)
+  if (params.limit) qs.set('limit', String(params.limit))
+  if (params.cursor) qs.set('cursor', params.cursor)
+  if (params.from) qs.set('from', params.from)
+  if (params.to) qs.set('to', params.to)
+  return apiFetch<import('./types').ConsolidatedResult>(
+    `/admin/v1/audit/entries?${qs.toString()}`
   )
 }
 

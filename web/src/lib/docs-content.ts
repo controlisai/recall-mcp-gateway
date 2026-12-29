@@ -30,7 +30,7 @@ Reason: File writes need review</code></pre>
 <pre><code>curl -X POST http://localhost:8090/admin/v1/agents \\\\
   -H "Content-Type: application/json" \\\\
   -d '{"id":"my-agent","generateToken":true}'</code></pre>
-<p>Give the returned <code>rp_xxx</code> token to your agent. It sends it as <code>Authorization: Bearer rp_xxx</code> on every MCP request.</p>
+<p>Give the returned <code>rp_xxx</code> token to your agent. It sends it as <code>X-Recall-Key: rp_xxx</code> on every MCP request.</p>
 <p><b>The returned token is shown once — copy it immediately.</b> The gateway stores only the SHA-256 hash; it cannot be retrieved later.</p>
 
 <h3>Configuration</h3>
@@ -657,7 +657,7 @@ POST /admin/v1/approvals/{id}/deny
 <h3>Admin Endpoint Authentication</h3>
 <p>When <code>admin_key</code> is configured, all admin API endpoints (<code>/admin/v1/rules</code>, <code>/admin/v1/approvals</code>, etc.) require authentication:</p>
 <ul>
-<li><b>Bearer token:</b> <code>Authorization: Bearer &lt;admin_key&gt;</code> for scripts/webhooks</li>
+<li><b>Admin key:</b> <code>X-Recall-Key: &lt;admin_key&gt;</code> for scripts/webhooks</li>
 <li><b>Dashboard session:</b> cookie-based auth for browser access</li>
 <li>No <code>admin_key</code> configured = open access (dev/standalone mode)</li>
 </ul>
@@ -1083,7 +1083,7 @@ PUT /admin/v1/agents/{id}
 
   api: `<div class="docs-content">
 <h2>API Reference</h2>
-<p>All admin endpoints are on <code>http://localhost:8090/admin/v1/</code>. No authentication required by default. When <code>admin_key</code> is configured, all admin endpoints require <code>Authorization: Bearer &lt;admin_key&gt;</code>.</p>
+<p>All admin endpoints are on <code>http://localhost:8090/admin/v1/</code>. No authentication required by default. When <code>admin_key</code> is configured, all admin endpoints require <code>X-Recall-Key: &lt;admin_key&gt;</code>.</p>
 
 <h3>Health</h3>
 <table>
@@ -1245,6 +1245,86 @@ PUT /admin/v1/agents/{id}
 <tr><td>POST</td><td><code>/mcp</code></td><td>MCP Streamable HTTP endpoint (agents connect here)</td></tr>
 </table>
 </div>`,
+  'claude-code': `<div class="docs-content">
+<h2>Claude Code Gateway</h2>
+<p>Route all Claude Code LLM calls through the gateway for governance, cost tracking, PII scanning, and audit. The gateway acts as an Anthropic API proxy — Claude Code sends native <code>/v1/messages</code> requests, the gateway inspects and forwards them.</p>
+
+<h3>Two Billing Modes</h3>
+<table>
+<tr><th>Mode</th><th>How</th><th>Billing</th><th>Budget enforcement</th></tr>
+<tr><td><b>API key</b></td><td>Set <code>ANTHROPIC_AUTH_TOKEN</code> to gateway token</td><td>Per-token (gateway's API key)</td><td>Full — daily/monthly caps</td></tr>
+<tr><td><b>Subscription passthrough</b></td><td>Sign in with claude.ai (no auth token)</td><td>Subscription plan</td><td>Audit-only (plan limits apply)</td></tr>
+</table>
+<p>Subscription passthrough requires MCP to be configured for full per-agent governance.</p>
+
+<h3>Quick Setup (Subscription Passthrough)</h3>
+
+<h4>Step 1: Get your gateway agent token</h4>
+<p>Your admin provides this. If you're running your own gateway:</p>
+<pre><code>curl -X POST http://GATEWAY:8090/admin/v1/agents \\
+  -H "Content-Type: application/json" \\
+  -d '{"id":"my-name","generateToken":true}' | jq -r .token</code></pre>
+
+<h4>Step 2: Add the gateway as an MCP server</h4>
+<pre><code>claude mcp add recall-gateway --transport http \\
+  -H "X-Recall-Key: rp_YOUR_TOKEN" \\
+  http://GATEWAY:8090/mcp</code></pre>
+
+<h4>Step 3: Route LLM calls through the gateway</h4>
+<p>Add to <code>~/.claude/settings.json</code>:</p>
+<pre><code>{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://GATEWAY:8090",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"
+  }
+}</code></pre>
+
+<h4>Step 4: Use Claude Code normally</h4>
+<pre><code>claude
+# MCP tools → governed by gateway rules
+# LLM calls → subscription billing, gateway governance + audit
+# /model → shows gateway models labeled "From gateway"</code></pre>
+
+<h3>Quick Setup (API Key Mode)</h3>
+<p>Same as above but set <code>ANTHROPIC_AUTH_TOKEN</code> instead of using subscription:</p>
+<pre><code>{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://GATEWAY:8090",
+    "ANTHROPIC_AUTH_TOKEN": "rp_YOUR_TOKEN",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"
+  }
+}</code></pre>
+<p>In this mode, the gateway's Anthropic API key is used for billing. Budget enforcement fully active.</p>
+
+<h3>What You Get</h3>
+<ul>
+<li>Every LLM call visible in the Activity feed</li>
+<li>PII scanning on all prompts before they reach Anthropic</li>
+<li>Model governance rules (block, rate-limit, require approval)</li>
+<li>Per-agent cost tracking (even on subscription — estimated from usage)</li>
+<li>Budget caps (API key mode) or audit-only tracking (subscription mode)</li>
+<li>All MCP tool calls governed with same agent identity</li>
+<li>Session correlation: LLM calls + tool calls linked by session ID</li>
+</ul>
+
+<h3>How Identity Works</h3>
+<p>Claude Code sends <code>X-Claude-Code-Session-Id</code> on <b>all</b> requests — both MCP and LLM. The gateway maps sessions to agents:</p>
+<ol>
+<li>Claude Code starts → connects to gateway MCP with <code>rp_</code> token + session ID</li>
+<li>Gateway maps: session → agent (identity established)</li>
+<li>User types prompt → LLM call with same session ID</li>
+<li>Gateway looks up session → knows the agent → applies governance</li>
+</ol>
+
+<h3>Enterprise: Multiple Developers</h3>
+<p>Admin creates one agent per developer with specific budgets and model access:</p>
+<pre><code>for DEV in alice bob carol; do
+  curl -s -X POST http://gateway:8090/admin/v1/agents \\
+    -H "Content-Type: application/json" \\
+    -d "{\\"id\\":\\"dev-\${DEV}\\",\\"generateToken\\":true}" | jq -r .token
+done</code></pre>
+<p>Distribute tokens to developers. Each developer configures their Claude Code with their own token. The gateway tracks and governs each developer independently.</p>
+</div>`,
   frameworks: `<div class="docs-content">
 <h2>Framework Guide</h2>
 <p>Connect any MCP-compatible agent to the proxy. The proxy exposes a standard MCP Streamable HTTP endpoint at <code>/mcp</code>.</p>
@@ -1274,7 +1354,7 @@ PUT /admin/v1/agents/{id}
 
 toolkit = MCPToolkit(
     server_url="http://localhost:8090/mcp",
-    headers={"Authorization": "Bearer rp_your_token"}
+    headers={"X-Recall-Key": "rp_your_token"}
 )
 tools = toolkit.get_tools()</code></pre>
 
@@ -1284,7 +1364,7 @@ from crewai_tools import MCPTool
 
 mcp_tool = MCPTool(
     server_url="http://localhost:8090/mcp",
-    headers={"Authorization": "Bearer rp_your_token"}
+    headers={"X-Recall-Key": "rp_your_token"}
 )
 
 agent = Agent(
@@ -1296,14 +1376,16 @@ agent = Agent(
 <pre><code>MCP Server Configuration:
   Server URL: http://recall-mcp-gateway:8090/mcp
   Transport: Streamable HTTP
-  Authentication: Bearer Token
-  Token: rp_your_token</code></pre>
+  Authentication: Custom Header
+  Header: X-Recall-Key
+  Value: rp_your_token</code></pre>
 
 <h3>ServiceNow</h3>
 <pre><code>MCP Server Connection:
   URL: http://recall-mcp-gateway:8090/mcp
-  Authentication Type: Bearer Token
-  Token: rp_your_token</code></pre>
+  Authentication Type: Custom Header
+  Header: X-Recall-Key
+  Value: rp_your_token</code></pre>
 
 <h3>Model Proxy (OpenAI-compatible)</h3>
 <p>Point any OpenAI SDK or LLM framework at the gateway's <code>/v1</code> endpoint. The same agent token works for both <code>/mcp</code> and <code>/v1</code> — no separate credentials needed.</p>
@@ -1347,7 +1429,7 @@ response = llm.invoke("Summarise the quarterly report.")</code></pre>
 
 <p><b>curl:</b></p>
 <pre><code>curl http://localhost:8090/v1/chat/completions \\
-  -H "Authorization: Bearer rp_your_token" \\
+  -H "X-Recall-Key: rp_your_token" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "fast",
@@ -1363,7 +1445,7 @@ response = llm.invoke("Summarise the quarterly report.")</code></pre>
 <p><b>Modern clients (MCP 2026-07-28, stateless):</b></p>
 <pre><code>POST /mcp HTTP/1.1
 Content-Type: application/json
-Authorization: Bearer rp_your_token
+X-Recall-Key: rp_your_token
 Mcp-Protocol-Version: 2026-07-28
 Mcp-Method: tools/call
 Mcp-Name: read_file
@@ -1385,7 +1467,7 @@ Mcp-Name: read_file
 <p><b>Legacy clients (pre-2026, session-based):</b></p>
 <pre><code>POST /mcp HTTP/1.1
 Content-Type: application/json
-Authorization: Bearer rp_your_token
+X-Recall-Key: rp_your_token
 
 {
   "jsonrpc": "2.0",
