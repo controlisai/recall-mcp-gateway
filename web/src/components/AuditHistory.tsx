@@ -10,7 +10,7 @@ import { SortableTableHeader, TableRow, CellPrimary, CellSecondary } from '@/com
 import { AuditGroupedView } from './audit/AuditGroupedView'
 
 // Consolidated audit table with Phase 1 framework metadata
-const AUDIT_TEMPLATE = '100px 100px 100px 80px 80px 80px 1fr 100px 80px 80px'
+const AUDIT_TEMPLATE = '1fr 1fr 1fr 0.8fr 1fr 0.8fr 1.5fr 0.8fr 0.8fr 0.8fr'
 const AUDIT_COLS = [
   { key: 'timestamp', label: 'Time' },
   { key: 'agentId', label: 'Agent' },
