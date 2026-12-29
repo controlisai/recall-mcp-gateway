@@ -39,7 +39,7 @@ AI Agents (Claude, Cursor, n8n, LangChain, ServiceNow, ...)
 ### npx (zero install)
 
 ```bash
-npx @controlisai/recall-mcp-gateway@beta
+npx @controlisai/recall-mcp-gateway@latest
 ```
 
 ### Homebrew (macOS / Linux)
