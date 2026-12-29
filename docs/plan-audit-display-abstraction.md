@@ -22,6 +22,45 @@ Currently, the gateway's audit feed has three issues:
 
 **Goal:** Show developers WHAT Claude Code is doing, WHERE signals came from, and WHY their message was flagged.
 
+**Multi-framework consolidation:** The live feed displays audit entries from multiple agent types (Claude Code, OpenAI, Ollama, n8n, LangChain) for the same user session. Framework-specific grouping happens at the write path; consolidation happens at read time.
+
+---
+
+## Two-Tier API Routing & Feed Consolidation
+
+### Routing Strategy
+
+```
+Write Path:
+  POST /audit/claude-code        → Claude Code MCP + LLM calls (Anthropic passthrough)
+                                   Groups: Option A (System → History → Current calls)
+                                   Signals: Scoped to current user message
+  
+  POST /audit/calls              → All other frameworks (OpenAI, Ollama, n8n, LangChain)
+                                   Groups: ConversationGrouping | DAGGrouping | AgentGrouping
+                                   Signals: Unified scoping logic per framework
+
+Read Path:
+  GET /audit/entries             → Unified consolidated feed
+                                   Pagination: Cursor-based, merges both sources
+                                   Filtering: Agent, framework, signal, timerange
+                                   Ordering: Merged timestamp (most recent first)
+                                   Response: Single AuditEntry schema (framework metadata optional)
+
+Dashboard:
+  /ws/audit                      → SSE relay of real-time entries (unchanged)
+  Single unified feed display    ← Consolidated from both write paths
+```
+
+### Why This Design?
+
+| Strategy | Benefit | Trade-off |
+|----------|---------|-----------|
+| **Separate write paths** | Framework-specific logic isolated; Claude Code can evolve independently | Minor: handlers in different packages |
+| **Single read endpoint** | No N+1 problem; UI stays simple; pagination works across sources | Minor: backend aggregation logic |
+| **Unified response schema** | Frontend renders all entries through single type; framework-agnostic UI | Optional fields for framework metadata |
+| **Cursor-based pagination** | Efficient for large feeds (1000+ calls); next page knows which source to fetch | Cursor format encodes position: `base64(timestamp,source,offset)` |
+
 ---
 
 ## Design: Option A (Grouped Feed)
@@ -82,36 +121,120 @@ User Input Session
 
 ```go
 type AuditEntry struct {
+  // Core identity (all sources)
   RequestID           string
   Timestamp           time.Time
-  Agent               string
-  Provider            string  // "anthropic" | "openai" | "ollama" | "n8n" | "langchain"
-  Decision            string  // "allowed" | "blocked" | "rate_limited"
+  AgentID             string
+  
+  // Framework & provider identification (unified for consolidation)
+  FrameworkType       string    // "claude-code" | "openai" | "ollama" | "n8n" | "langchain"
+  Provider            string    // "anthropic" | "openai" | "ollama" | "n8n" | "langchain" (same as framework for now)
+  CallType            string    // "tool" | "model" (MCP vs LLM)
+  
+  // Governance & decision
+  Decision            string    // "allowed" | "blocked" | "rate_limited"
+  Signals             []Signal
+  RuleMatched         *string
   
   // Tokens (universal)
   InputTokens         int
   OutputTokens        int
-  CachedTokens        *int   // nil if unsupported (OpenAI, Ollama, n8n, LangChain)
+  CachedTokens        *int      // nil if unsupported (OpenAI, Ollama, n8n, LangChain)
   Cost                float64
   
-  // Governance (universal)
-  Signals             []Signal
-  RuleMatched         *string
+  // Grouping metadata (for consolidated feed display)
+  ContextID           string    // system context hash | conversation turn | DAG node | agent step
+  GroupingType        string    // "conversation_turn" | "dag_node" | "agent_step"
+  IsSystemCall        bool      // true for cache checks, internal retries, background operations
+  RetrySequence       int       // 0 = first attempt, 1+ = retry number, -1 = not a retry
   
-  // Context (provider-specific, abstracted via ExecutionContext)
-  Execution           ExecutionContext
+  // Framework-specific context (optional, populated by write path)
+  Execution           ExecutionContext  // varies by framework
   
   // Raw metadata for edge cases
   Metadata            map[string]interface{}
 }
 
 type Signal struct {
-  Type               string    // "ssn" | "phone_us" | "sql_injection" | etc.
+  Type               string    // Framework-agnostic: "PII" | "SQL_INJECTION" | "CREDENTIAL" | "CACHE_HIT" | "NODE_TIMEOUT" | "AGENT_LOOP"
   Severity           string    // "critical" | "warning" | "info"
   IsFromCurrentInput bool      // Does this come from fresh user input (not history/system)?
   Provider           string    // "scanner" | "rule_engine" | "detector"
   Message            string    // Human-readable signal description
+  
+  // Framework-specific signal types (Claude Code only):
+  // - "CACHE_HIT" (Anthropic cache observability)
+  // - "INTERNAL_RETRY" (last user msg unchanged)
+  // - "STREAMING_ERROR" (SSE parse fail)
+  
+  // Framework-specific signal types (n8n only):
+  // - "NODE_TIMEOUT"
+  // - "DAG_CYCLE"
+  
+  // Framework-specific signal types (LangChain only):
+  // - "AGENT_LOOP" (iteration count threshold)
+  // - "MEMORY_SATURATION" (context window > 80%)
 }
+
+### Grouping & Consolidation Interface
+
+```go
+// AuditContextProvider abstracts framework-specific grouping logic
+type AuditContextProvider interface {
+  // Framework name ("anthropic", "openai", "ollama", "n8n", "langchain")
+  Framework() string
+  
+  // Extract current input from raw request (framework-specific logic)
+  DetectCurrentInput(rawRequest []byte) (*MessageContext, error)
+  
+  // Parse request/response into ExecutionContext (framework-specific)
+  ParseContext(request, response []byte) (*ExecutionContext, error)
+  
+  // Group audit entries by logical unit (varies per framework)
+  GroupEntries(entries []AuditEntry) []AuditGroup
+  
+  // Optional: Framework-specific retry detection (default: check if messages unchanged)
+  IsRetryCall(prevEntry, currEntry *AuditEntry) bool
+}
+
+type AuditGroup struct {
+  ID                  string          // system context hash | conversation turn | DAG node | agent step
+  Label               string          // display name: "User input: 'hello'", "Node: query_db", "Step 3: tool call"
+  Timestamp           time.Time
+  GroupingType        string          // "conversation_turn" | "dag_node" | "agent_step"
+  Entries             []AuditEntry    // all calls in this group
+  Collapsed           bool            // UI state: true for system context, history; false for current turn calls
+  
+  // Optional context (varies by framework)
+  SystemContext       *MessageContext // nil for n8n, LangChain
+  ConversationHistory []MessageContext // nil for n8n, LangChain
+  NodeMetadata        *NodeMetadata    // non-nil only for n8n
+  AgentMetadata       *AgentMetadata   // non-nil only for LangChain
+}
+
+// Implementations (write path uses these automatically)
+type ConversationTurnGrouping struct{}  // Anthropic, OpenAI, Ollama
+type DAGNodeGrouping struct{}           // n8n
+type AgentStepGrouping struct{}         // LangChain
+```
+
+### Framework-Specific Metadata
+
+```go
+type NodeMetadata struct {
+  NodeID        string    // n8n node identifier
+  ExecutionID   string    // n8n workflow execution ID
+  PreviousNode  string    // n8n previous node name
+  NodeLabel     string    // n8n node display name
+}
+
+type AgentMetadata struct {
+  AgentID       string    // LangChain agent identifier
+  StepID        string    // agent step or iteration ID
+  IterationNum  int       // which iteration this step belongs to
+  MemoryState   string    // serialized agent memory (optional, for display)
+}
+```
 
 type ExecutionContext struct {
   // For conversation-based (Claude, OpenAI, Ollama)
@@ -141,24 +264,146 @@ type MessageContext struct {
 }
 ```
 
-### Layer 2: Provider Adapters
+### Layer 2: Write Path - Framework-Specific Handlers
 
-**Interface (provider-agnostic):**
+#### Route 1: `/audit/claude-code` (Claude Code MCP + Anthropic LLM)
 
 ```go
-type AuditContextProvider interface {
-  // Parse raw request/response into ExecutionContext
-  Parse(request, response []byte) (ExecutionContext, error)
-  
-  // Identify which message is the "current input" (varies by provider)
-  DetectCurrentInput(ctx ExecutionContext) *MessageContext
-  
-  // Determine if this call is internal (retry, optimization, etc)
-  IsInternalCall(prevCtx, currCtx ExecutionContext) (bool, string)
-  
-  // Get cache metadata if supported
-  GetCacheMetadata(response []byte) *CacheMetadata
+// Handler: internal/models/anthropic_handler.go (MCP proxy) + internal/models/handler.go (LLM proxy)
+// Responsibility:
+//   1. Extract current user message from messages array (last user message)
+//   2. Scan ONLY current input for signals (IsFromCurrentInput = true)
+//   3. Mark internal retries (compare with prior call's messages)
+//   4. Populate AuditEntry with:
+//      - FrameworkType = "claude-code"
+//      - GroupingType = "conversation_turn"
+//      - ContextID = hash(system context + conversation turn start)
+//      - IsSystemCall = true if messages unchanged (retry/cache check)
+//      - RetrySequence = 0 (first) or N (retry number)
+//   5. Emit to audit store
+//
+// Grouping: Option A (System context collapsed → History collapsed → Current turn calls expanded)
+// Signals: Scoped to current user message only
+// Features: Cache visibility (CachedTokens field), streaming state, Anthropic-native format preservation
+```
+
+#### Route 2: `/audit/calls` (OpenAI, Ollama, n8n, LangChain)
+
+```go
+// Handlers: internal/models/ (OpenAI/Ollama via ChatCompletionsHandler)
+//           internal/proxy/ (n8n/LangChain via CallToolHandler)
+// Responsibility:
+//   1. Framework detection from request (based on agent config or X-Framework header)
+//   2. Use appropriate AuditContextProvider implementation
+//   3. Extract current input per framework rules
+//   4. Scan current input for signals (IsFromCurrentInput = true)
+//   5. Detect internal retries using framework-specific logic
+//   6. Populate AuditEntry with:
+//      - FrameworkType = auto-detected ("openai" | "ollama" | "n8n" | "langchain")
+//      - GroupingType = per framework ("conversation_turn" | "dag_node" | "agent_step")
+//      - ContextID = appropriate identifier per framework
+//      - IsSystemCall = true for cache checks, node re-execution, agent step retries
+//      - RetrySequence = retry number or -1 (not a retry)
+//   7. Emit to audit store
+//
+// Implementations:
+//   - OpenAI/Ollama: Reuse 90% of Anthropic logic (no cache tokens)
+//   - n8n: DAG grouping by {execution_id, node_id}
+//   - LangChain: Agent step grouping by {agent_id, step_id}
+```
+
+### Layer 2.5: Read Path - Unified Consolidation
+
+#### Route 3: `GET /audit/entries` (Unified Feed)
+
+```go
+// Handler: internal/admin/audit_handlers.go
+// Query params:
+//   cursor?        - base64(timestamp,source,offset) for pagination
+//   limit=50       - 50 default, max 500
+//   framework?     - filter: "claude-code,openai" or empty (all)
+//   agent?         - filter by agent ID
+//   signal?        - filter by signal type
+//   from, to?      - time range filter
+//
+// Response:
+// {
+//   entries: [
+//     // All entries merged and timestamp-sorted, most recent first
+//     {
+//       requestId: "model-1234567890",
+//       timestamp: "2026-12-28T19:30:45Z",
+//       agentId: "claude-code",
+//       frameworkType: "claude-code",
+//       callType: "model",
+//       decision: "allowed",
+//       signals: [...],
+//       contextId: "ctx-abc123",           // system context hash
+//       groupingType: "conversation_turn",
+//       isSystemCall: false,
+//       retrySequence: 0,
+//       inputTokens: 150,
+//       outputTokens: 320,
+//       cachedTokens: 0,
+//       cost: 0.00123
+//     },
+//     {
+//       requestId: "api-9876543210",
+//       timestamp: "2026-12-28T19:30:40Z",
+//       agentId: "openai-agent-1",
+//       frameworkType: "openai",
+//       callType: "model",
+//       decision: "allowed",
+//       signals: [],
+//       contextId: "turn-2",
+//       groupingType: "conversation_turn",
+//       isSystemCall: false,
+//       retrySequence: -1,  // not a retry
+//       inputTokens: 200,
+//       outputTokens: 150,
+//       cachedTokens: null,  // OpenAI has no cache support
+//       cost: 0.00089
+//     }
+//   ],
+//   nextCursor: "eyJ0cyI6IjE2OWE5YjMxIiwic3JjIjoiY2FsbHMiLCJvZmYiOjUwfQ==",
+//   total: 5234
+// }
+//
+// Implementation strategy:
+//   1. Query both audit stores (Claude Code entries, Common entries) separately
+//   2. Load limit entries from each with cursor position tracking
+//   3. Merge results by timestamp (descending)
+//   4. Apply filters (framework, agent, signal, time range)
+//   5. Return limit entries + next cursor encoding merged position
+```
+
+### Internal Consistency: Signal Scoping & Detection
+
+```go
+// Shared detector pipeline (used by both write paths):
+type ContentScanner interface {
+  ScanText(text string) []SignalEntry
 }
+
+// Framework-agnostic signals detected:
+// - PII (SSN, credit card, phone, email patterns)
+// - SQL_INJECTION (command patterns)
+// - CREDENTIAL (API key, token patterns)
+
+// Framework-specific signals (optional, added per framework):
+type RetryDetector interface {
+  IsRetry(prevEntry, currEntry *AuditEntry) bool
+}
+
+// Implementations:
+// - AnthropicRetryDetector: Compare messages arrays
+// - OpenAIRetryDetector: Compare messages arrays (same logic)
+// - OllamaRetryDetector: Compare messages arrays (same logic)
+// - N8nRetryDetector: Compare node input hashes
+// - LangChainRetryDetector: Compare tool name + step counter
+```
+
+### Provider Adapters (Original Interface - Refined)
 
 type CacheMetadata struct {
   ReadTokens       int    // Tokens read from cache
@@ -358,58 +603,185 @@ emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identi
 - `CLAUDE.md` (audit section)
 - `internal/models/anthropic_handler.go` (signal scoping)
 
-### Phase 1: Claude + OpenAI (2-3 sessions)
+### Phase 1: Claude Code + OpenAI + Consolidation (3-4 sessions)
 
 **Goals:**
-- Implement `AuditEntry` data model
-- Implement `AnthropicContextProvider` and `OpenAIContextProvider`
-- Implement `ConversationTurnGrouping`
-- Update gateway to emit scoped signals and execution context
-- Update dashboard to display Option A grouping
+- Implement extended `AuditEntry` data model with framework metadata (FrameworkType, ContextID, GroupingType, RetrySequence)
+- Implement write path: `/audit/claude-code` (Option A grouping) with signal scoping
+- Implement write path: `/audit/calls` (common handler for OpenAI/Ollama; n8n/LangChain stubbed out)
+- Implement read path: `GET /audit/entries` with cursor-based pagination and consolidation
+- Implement `AnthropicContextProvider` and `OpenAIContextProvider` (90% reuse)
+- Implement `ConversationTurnGrouping` for Anthropic and OpenAI
+- Implement retry detection for both frameworks
+- Update gateway to emit scoped signals with execution context
+- Update dashboard to display merged feed with framework-aware rendering
+- Implement per-framework tabs (Claude Code, OpenAI, All Activity)
 
-**Effort:** 2-3 days (Claude specialist)
-**Tests:** Unit tests for grouping logic, integration tests for Anthropic + OpenAI
+**Key Files:**
+- `/internal/audit/entry.go` — extend schema
+- `/internal/audit/context.go` — ContextProvider interface + implementations
+- `/internal/audit/handlers.go` — new consolidation endpoint
+- `/internal/models/handler.go` — write path routing
+- `/internal/proxy/server.go` — write path for n8n/LangChain (stubbed, populate framework fields)
+- `/web/src/components/AuditHistory.tsx` — merged feed rendering
+- `/web/src/lib/api.ts` — cursor pagination, multi-endpoint fetch
+
+**Effort:** 3-4 days
+**Tests:** Unit tests for grouping + pagination, integration tests for Anthropic + OpenAI + consolidation, E2E feed rendering
 
 ### Phase 2: Ollama (1 session)
 
 **Goals:**
-- Reuse OpenAI provider adapter (or minimal delta)
-- Add Ollama to provider registry
-- E2E test
+- Reuse `OpenAIContextProvider` (identical implementation)
+- Register OllamaRetryDetector (same logic as OpenAI: messages comparison)
+- Verify consolidation endpoint aggregates correctly
+- Update dashboard: Ollama appears in framework filter
+- E2E test with Ollama mock
 
 **Effort:** 2-4 hours
-**Tests:** E2E with Ollama mock server
+**Tests:** E2E with Ollama mock server + consolidation end-to-end
 
-### Phase 3: n8n (2 sessions)
+### Phase 3: n8n + LangChain (2-3 sessions)
+
+**Prerequisites:** Phase 1 consolidation layer complete
+
+**Goals (n8n):**
+- Implement `N8nContextProvider` and `DAGNodeGrouping`
+- Implement `N8nRetryDetector` (node input hash comparison)
+- Implement framework-specific signal types (NODE_TIMEOUT, DAG_CYCLE)
+- Update write path `/audit/calls` to route n8n requests to N8nContextProvider
+- Dashboard: n8n tab with DAG flow visualization (optional in phase 3; phase 3B)
+- E2E test with n8n mock
+
+**Goals (LangChain):**
+- Implement `LangChainContextProvider` with mode detection (agent vs chain)
+- Implement `AgentStepGrouping` for agent mode
+- Implement `LangChainRetryDetector` (tool name + step counter)
+- Implement framework-specific signal types (AGENT_LOOP, MEMORY_SATURATION)
+- Update write path `/audit/calls` to route LangChain requests
+- Dashboard: LangChain tab with agent state visualization (optional in phase 3B)
+- E2E test with LangChain mock
+
+**Effort:** 4-6 days (n8n 2-3 days, LangChain 2-3 days)
+**Tests:** Unit tests for DAG/agent logic, integration tests with mocks, consolidation verification
+
+### Phase 4: Dashboard Enhancements (1-2 sessions, optional)
 
 **Goals:**
-- Design and implement `DAGNodeGrouping`
-- Implement `N8nContextProvider`
-- Update dashboard for DAG rendering (no system context, different labels)
+- DAG flow visualization for n8n (draw node connections, highlight current execution path)
+- Agent memory visualization for LangChain (show tool calling history, state transitions)
+- Drift/anomaly indicators across frameworks (unified signal badging)
+- Framework-specific stats aggregation (call volume by framework, top frameworks by cost)
+- Advanced filtering (multi-select frameworks, complex signal combinations)
 
-**Effort:** 4-6 days
-**Tests:** Unit tests for DAG logic, integration with n8n mock
+**Effort:** 3-5 days
+**Tests:** E2E with dashboard rendering validation
 
-### Phase 4: LangChain (2 sessions, optional)
+---
 
-**Goals:**
-- Detect execution mode at runtime (agent vs chain)
-- Implement `AgentStepGrouping`
-- Add LangChain provider detection
-- E2E test with LangChain agent
+## Live Feed Consolidation Strategy
 
-**Effort:** 6-8 days
-**Tests:** E2E with LangChain mock agents
+### Dashboard Display Pattern
+
+The unified feed displays entries from all frameworks with framework-aware rendering:
+
+```
+Activity Feed (All Agents)
+├─ Entry: Claude Code → "User input: 'explain regex' at 19:30:45"
+│  ├─ System: 2 blocks, 27.5KB (collapsed)
+│  ├─ History: 3 prior exchanges (collapsed)
+│  └─ Calls: 3 current calls (expanded)
+│     ├─ /v1/messages — 150 tokens in, 320 out, $0.00123
+│     ├─ /v1/messages (internal retry) — 10 tokens in, 206 out, $0.00089
+│     └─ /v1/messages (internal cache check) — 0 tokens in, 0 out, $0.00000
+│
+├─ Entry: OpenAI → "User: 'summarize this' at 19:30:40"
+│  ├─ Conversation: 2 prior exchanges (collapsed)
+│  └─ Call: 1 current call (expanded)
+│     └─ /v1/chat/completions — 200 tokens in, 150 out, $0.00089
+│
+├─ Entry: n8n → "Workflow: query_database → process_results at 19:30:35"
+│  ├─ DAG: query_database (node info)
+│  │  └─ Inputs: FROM users WHERE id = ? → 1 result
+│  ├─ DAG: process_results (node info)
+│  │  └─ Inputs: 1 user record → processing
+│  └─ Signals: SQL_INJECTION [warning] (detected in WHERE clause)
+│
+└─ Entry: LangChain → "Agent Step 5: tool_use at 19:30:25"
+   ├─ Agent Iteration: 5
+   ├─ Memory: Last 3 messages (collapsed)
+   └─ Call: 1 tool invocation
+      └─ calculator.multiply(2, 3)
+```
+
+### Pagination Strategy
+
+**Problem:** 1000 Claude Code entries + 5000 OpenAI entries = merged cursor pagination
+
+**Solution:** Encode both sources in cursor
+
+```
+Cursor Format: base64({
+  timestamp: "2026-12-28T19:30:45Z",
+  source: "claude-code" | "calls",           // which write path to fetch from next
+  offset: 50,                                 // position within source
+  total_offset: 1234                          // global position for counting
+})
+
+Example flow:
+1. Request: GET /audit/entries?limit=50 (no cursor)
+   → Fetch 25 from claude-code (most recent first)
+   → Fetch 25 from calls (most recent first)
+   → Merge by timestamp, return 50
+   → NextCursor: { ts: ..., source: "calls", offset: 25, total_offset: 50 }
+
+2. Request: GET /audit/entries?cursor=...&limit=50
+   → Cursor indicates last fetch got 25 from calls, so start there
+   → Fetch 25 more from calls (offset 25-50)
+   → If calls exhausted, switch to claude-code, fetch more
+   → Merge remaining + new batch, return 50
+```
+
+### UI Tab Structure
+
+```
+Dashboard Tabs:
+  [All Activity]  ← unified stream, merged, timestamp-sorted
+  [Claude Code]   ← /audit/entries?framework=claude-code (Option A grouping)
+  [OpenAI]        ← /audit/entries?framework=openai (conversation grouping)
+  [Ollama]        ← /audit/entries?framework=ollama (conversation grouping)
+  [n8n]           ← /audit/entries?framework=n8n (DAG tree view)
+  [LangChain]     ← /audit/entries?framework=langchain (agent step view)
+```
+
+### Scalability Measures
+
+| Scenario | Strategy |
+|----------|----------|
+| **Realtime feed** | Cursor pagination (50 entries/page), no full merge in memory |
+| **Large feeds** | Pre-computed hourly summaries in separate `audit_summaries` table, stats queries use these |
+| **Per-framework deep dives** | Tab-specific API endpoint with framework-specific rendering (DAG tree for n8n, etc.) |
+| **Search/filter across all** | Merged cursor endpoint with optional framework filter reduces result set |
 
 ---
 
 ## Unknowns & Open Questions
 
-1. **N8n workflow grouping:** How do we detect "related nodes" in a DAG? By execution_id + timestamp proximity? By workflow structure?
-2. **LangChain agent memory:** How much of ConversationMemory should we display? Full history or just recent N turns?
-3. **Multi-step retry detection:** If Claude Code makes 5 calls for one user input, how do we distinguish "optimization" from "error retry"? By observing token deltas? Response status?
-4. **UI state persistence:** Should "System context collapsed/expanded" state be per-group or global per session?
-5. **Performance at scale:** Dashboard with 100+ calls per session — paginate by group? Lazy load entries?
+### Resolved (via architect review)
+
+✅ **Feed consolidation strategy:** Use Option C (separate write paths, single read endpoint) with cursor-based pagination  
+✅ **Response schema:** Single AuditEntry with optional framework metadata (FrameworkType, ContextID, GroupingType, RetrySequence)  
+✅ **UI integration:** Merged feed with per-framework tabs and framework-aware rendering  
+✅ **Retry detection:** Framework-specific detectors (messages unchanged for conversation-based, node input hash for n8n, etc.)  
+✅ **Scalability:** Cursor pagination + hourly summary tables for pre-aggregated stats  
+
+### Still To Refine
+
+1. **N8n DAG grouping:** Group by {execution_id, node_id}? Or {execution_id, workflow_id}? How to show node dependencies in UI (flow diagram)?
+2. **LangChain memory serialization:** How to safely serialize AgentState memory? Full history or summary? Redaction for sensitive data?
+3. **Cursor pagination edge cases:** What happens if both sources have entries at same timestamp? Deterministic ordering by source name?
+4. **UI state persistence:** Should collapsed/expanded state be per-entry-group or per-entry-type or global per session?
+5. **Realtime feed updates:** SSE at `/ws/audit` currently broadcasts single entry. Should it emit grouped entries or keep flat?
 
 ---
 
@@ -426,20 +798,42 @@ emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identi
 
 ## Success Criteria
 
-### Phase 1 (Claude/OpenAI)
+### Phase 1 (Claude Code + OpenAI + Consolidation)
 
+**Claude Code (Option A):**
 - [ ] Signals appear ONLY on current user message
+- [ ] System context is collapsed and labelled
+- [ ] Conversation history is collapsed and labelled
+- [ ] Current turn calls are expanded and grouped
+- [ ] Developer can identify why a call was made (new input vs internal retry vs cache check)
 - [ ] All calls in a group are visible (not merged)
 - [ ] Token counts are accurate per call
-- [ ] System context is collapsed and labelled
-- [ ] Developer can identify why a call was made (new input vs internal)
-- [ ] Dashboard renders without layout jank
+- [ ] Cache visibility shows correctly (Anthropic only)
+
+**OpenAI & Consolidation:**
+- [ ] `/audit/calls` endpoint returns OpenAI entries with correct metadata (FrameworkType, ContextID, GroupingType)
+- [ ] `/audit/entries` consolidation endpoint merges Claude Code + OpenAI entries by timestamp
+- [ ] Cursor-based pagination works correctly across both sources
+- [ ] Framework filter reduces result set properly
+- [ ] No N+1 problem when fetching merged feed
+- [ ] Dashboard renders merged feed without layout jank
+- [ ] "All Activity" tab shows unified stream
+- [ ] "Claude Code" tab shows only Claude entries with Option A grouping
+- [ ] "OpenAI" tab shows only OpenAI entries with conversation grouping
+
+**Common Abstractions:**
+- [ ] `AuditEntry` schema supports all frameworks (FrameworkType, ContextID, GroupingType, RetrySequence)
+- [ ] `AuditContextProvider` interface allows framework-specific logic
+- [ ] Signal scoping logic is framework-agnostic
+- [ ] Retry detection works for Anthropic and OpenAI
 
 ### Phase 2+ (Multi-provider)
 
-- [ ] Provider adapter pattern works for Ollama without major changes
-- [ ] DAG grouping is distinct from conversation grouping
-- [ ] No code duplication between Anthropic/OpenAI providers
+- [ ] Ollama provider reuses 95%+ of OpenAI implementation
+- [ ] n8n DAG grouping is distinct from conversation grouping
+- [ ] LangChain agent step grouping works with mode detection
+- [ ] No code duplication between conversation-based providers (Anthropic, OpenAI, Ollama)
+- [ ] Consolidation endpoint aggregates all 5 frameworks correctly
 - [ ] All providers pass e2e tests
 
 ---
@@ -454,16 +848,41 @@ emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identi
 
 ---
 
-## Next Steps (New Session)
+## Implementation Next Steps
 
-1. **Refine unknowns:** Decide on n8n DAG grouping strategy, LangChain memory handling, retry detection logic
-2. **Review Phase 1 design:** Get alignment on `AuditEntry` schema before coding
-3. **Build data model:** Implement `AuditEntry`, `ExecutionContext`, `Signal` types
-4. **Build provider adapters:** Start with `AnthropicContextProvider`
-5. **Build grouping logic:** Implement `ConversationTurnGrouping`
-6. **Update gateway:** Emit new metadata in audit events
-7. **Update dashboard:** Render Option A grouping
+### Session 2: Phase 1 Execution (Claude Code + OpenAI + Consolidation)
+
+**Week 1: Data Model & Write Paths**
+1. Extend `audit/entry.go`: Add FrameworkType, ContextID, GroupingType, RetrySequence fields
+2. Create `audit/context.go`: Define AuditContextProvider interface + AuditGroup type
+3. Implement `AnthropicContextProvider`: Frame detection, signal scoping, retry detection
+4. Implement `OpenAIContextProvider`: Frame detection, signal scoping, retry detection
+5. Update `/audit/claude-code` write handler: Populate framework metadata, emit grouped entries
+6. Create `audit/handlers.go` stub for `/audit/calls`: Placeholder for multi-framework routing
+
+**Week 2: Consolidation & Dashboard**
+1. Implement `GET /audit/entries` consolidation endpoint: Cursor pagination, framework filter, timestamp merge
+2. Update dashboard `AuditHistory.tsx`: Fetch from `/audit/entries`, render merged feed
+3. Create framework tabs: "All Activity", "Claude Code", "OpenAI"
+4. Implement framework-aware rendering: Option A for Claude Code, flat list for OpenAI
+5. Write integration tests: Consolidation merging, pagination, filtering
+
+**Week 3: Hardening & Refinement**
+1. Performance testing: 1000+ entries, pagination latency
+2. Edge case handling: Same timestamp across sources, cursor boundaries
+3. SSE relay for `/ws/audit`: Ensure realtime updates still work
+4. Documentation: API contracts, schema evolution
+5. Refinement of remaining unknowns based on Phase 1 experience
 
 ---
 
-**Status: Ready for refinement in next session.**
+## Plan Document Status
+
+**Status: Ready for implementation in Phase 1 (next session)**
+
+**Reviewed by:** Plan architect (AI design review completed)
+**Two-tier architecture:** Approved (Option C: separate write paths, single read endpoint)
+**Multi-framework consolidation:** Designed with cursor pagination and framework metadata
+**Dashboard display pattern:** Approved (All Activity tab with per-framework tabs)
+
+**Recommendation:** Start Phase 1 immediately. Framework abstraction is solid enough to implement without further refinement. Unknown questions (DAG grouping specifics, LangChain memory serialization) can be refined in Phase 3 when actually building those providers.
