@@ -1133,6 +1133,25 @@ func main() {
 				ErrorMessage: event.ErrorMessage, IdentitySource: event.IdentitySource,
 				CallType: "model", OutcomeStatus: event.OutcomeStatus,
 				Mode: event.BillingMode,
+				// Phase 1: Framework metadata for multi-framework audit display
+				FrameworkType: event.FrameworkType,
+				ContextID:     event.ContextID,
+				GroupingType:  event.GroupingType,
+				IsSystemCall:  event.IsSystemCall,
+				RetrySequence: event.RetrySequence,
+				// LLM-specific fields
+				Model:        event.Model,
+				OutboundModel: event.OutboundModel,
+				Provider:      event.Provider,
+				InputTokens:  event.InputTokens,
+				OutputTokens: event.OutputTokens,
+				Cost:         event.CostUSD,
+				PromptPreview: event.PromptPreview,
+				ResponsePreview: event.ResponsePreview,
+				BillingMode:  event.BillingMode,
+			}
+			if event.CachedTokens > 0 {
+				entry.CachedTokens = &event.CachedTokens
 			}
 			for _, s := range event.Signals {
 				entry.Signals = append(entry.Signals, audit.SignalEntry{

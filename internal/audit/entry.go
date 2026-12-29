@@ -2,7 +2,7 @@ package audit
 
 import "time"
 
-// Entry represents a single audited tool call.
+// Entry represents a single audited tool or model call.
 type Entry struct {
 	Timestamp      time.Time      `json:"timestamp"`
 	RequestID      string         `json:"requestId"`
@@ -36,6 +36,25 @@ type Entry struct {
 	ConsentPhase      string         `json:"consentPhase,omitempty"`      // requested (elicitation sent), granted (user accepted), denied (user declined)
 	CallType          string         `json:"callType,omitempty"`          // "tool" (default), "model" — distinguishes MCP tool calls from LLM model calls
 	OutcomeStatus     string         `json:"outcomeStatus,omitempty"`     // SUCCESS, FAILURE, ERROR, or "" (not applicable — blocked/deferred calls)
+
+	// Framework metadata (Phase 1: multi-framework audit display)
+	FrameworkType string `json:"frameworkType,omitempty"` // "claude-code", "openai", "ollama", "n8n", "langchain"
+	ContextID     string `json:"contextId,omitempty"`     // grouping key: system hash, turn ID, DAG node, agent step
+	GroupingType  string `json:"groupingType,omitempty"`  // "conversation_turn", "dag_node", "agent_step"
+	IsSystemCall  bool   `json:"isSystemCall,omitempty"`  // true for internal retries, cache checks, background ops
+	RetrySequence int    `json:"retrySequence,omitempty"` // 0=first, 1+=retry, -1=not applicable
+
+	// LLM-specific fields (populated for CallType="model")
+	Model              string `json:"model,omitempty"`              // requested model name
+	OutboundModel      string `json:"outboundModel,omitempty"`      // mapped/deployment model (if different)
+	Provider           string `json:"provider,omitempty"`           // "anthropic", "openai", "ollama" (for LLM calls)
+	InputTokens        int    `json:"inputTokens,omitempty"`
+	OutputTokens       int    `json:"outputTokens,omitempty"`
+	CachedTokens       *int   `json:"cachedTokens,omitempty"`       // nil if unsupported
+	Cost               float64 `json:"cost,omitempty"`              // computed cost for this call
+	PromptPreview      string `json:"promptPreview,omitempty"`      // first 200 chars of last user message
+	ResponsePreview    string `json:"responsePreview,omitempty"`    // first 200 chars of response
+	BillingMode        string `json:"billingMode,omitempty"`        // "subscription-passthrough", "api-key"
 }
 
 // SignalEntry is a signal attached to an audit entry.

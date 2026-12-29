@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,6 +41,12 @@ type ModelCallEvent struct {
 	Signals        []SignalEntry
 	OutcomeStatus  string
 	BillingMode    string // "subscription-passthrough" or "api-key"
+	// Phase 1: Framework metadata for multi-framework audit display
+	FrameworkType string // "claude-code", "openai", "ollama"
+	ContextID     string // grouping key
+	GroupingType  string // "conversation_turn"
+	IsSystemCall  bool   // true for internal retries/cache checks
+	RetrySequence int    // 0=first, 1+=retry
 }
 
 // EventCallback is called after each model call with the event details.
@@ -344,7 +351,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			if streamOutbound != resolved.Model {
 				streamOutboundForAudit = streamOutbound
 			}
-			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals, streamOutboundForAudit)
+			handleStream(w, r, deps, resolved, &req, requestID, agentID, identitySource, start, signals, streamOutboundForAudit, body)
 			return
 		}
 
@@ -471,6 +478,9 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
+		// Phase 1: Extract framework metadata for multi-framework audit display
+		frameworkType, contextID, groupingType, isSystemCall, retrySeq := extractOpenAIFrameworkMetadata(body)
+
 		// Emit event for audit + SSE
 		if deps.OnModelCall != nil {
 			event := ModelCallEvent{
@@ -487,6 +497,12 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				Signals:        signals,
 				OutcomeStatus:  "SUCCESS",
 				BillingMode:    "api-key", // OpenAI path always injects gateway credentials
+				// Phase 1: Framework metadata
+				FrameworkType: frameworkType,
+				ContextID:     contextID,
+				GroupingType:  groupingType,
+				IsSystemCall:  isSystemCall,
+				RetrySequence: retrySeq,
 			}
 			if resp.Usage != nil {
 				event.InputTokens = resp.Usage.PromptTokens
@@ -509,7 +525,20 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 	})
 }
 
-func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry, outboundModel ...string) {
+func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, resolved *ResolveResult, req *ChatCompletionRequest, requestID, agentID, identitySource string, start time.Time, signals []SignalEntry, outboundModel ...interface{}) {
+	// Extract outbound model and body from varargs
+	var streamOutbound string
+	var requestBody []byte
+	if len(outboundModel) > 0 {
+		if s, ok := outboundModel[0].(string); ok {
+			streamOutbound = s
+		}
+	}
+	if len(outboundModel) > 1 {
+		if b, ok := outboundModel[1].([]byte); ok {
+			requestBody = b
+		}
+	}
 	// Set SSE headers before first write
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -556,10 +585,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 
 	// Calculate cost from accumulated usage
 	var costUSD float64
-	outboundForAudit := ""
-	if len(outboundModel) > 0 {
-		outboundForAudit = outboundModel[0]
-	}
+	outboundForAudit := streamOutbound
 	usageRecord := &ModelUsageRecord{
 		Timestamp:      start,
 		RequestID:      requestID,
@@ -587,6 +613,15 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 		}
 	}
 
+	// Phase 1: Extract framework metadata for multi-framework audit display
+	frameworkType, contextID, groupingType, isSystemCall, retrySeq := func() (string, string, string, bool, int) {
+		if len(requestBody) > 0 {
+			frameworkType, contextID, groupingType, isSystemCall, retrySeq := extractOpenAIFrameworkMetadata(requestBody)
+			return frameworkType, contextID, groupingType, isSystemCall, retrySeq
+		}
+		return "openai", "", "conversation_turn", false, 0
+	}()
+
 	if deps.OnModelCall != nil {
 		event := ModelCallEvent{
 			Timestamp:      start.UTC(),
@@ -602,6 +637,12 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			Signals:        signals,
 			OutcomeStatus:  "SUCCESS",
 			BillingMode:    "api-key", // OpenAI path always injects gateway credentials
+			// Phase 1: Framework metadata
+			FrameworkType: frameworkType,
+			ContextID:     contextID,
+			GroupingType:  groupingType,
+			IsSystemCall:  isSystemCall,
+			RetrySequence: retrySeq,
 		}
 		if usage != nil {
 			event.InputTokens = usage.PromptTokens
@@ -693,4 +734,27 @@ func writeError(w http.ResponseWriter, status int, message string) {
 			"type":    "invalid_request_error",
 		},
 	})
+}
+
+// extractOpenAIFrameworkMetadata extracts framework context from OpenAI request body for multi-framework audit display.
+// Returns: frameworkType, contextID, groupingType, isSystemCall, retrySequence.
+// This is a local implementation to avoid import cycles. The full context is extracted in the wiring layer (main.go).
+func extractOpenAIFrameworkMetadata(body []byte) (string, string, string, bool, int) {
+	var req struct {
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return "openai", "", "conversation_turn", false, 0
+	}
+
+	// Generate simple context ID: hash of message roles/count
+	hash := sha256.New()
+	for _, msg := range req.Messages {
+		hash.Write([]byte(msg.Role))
+	}
+	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
+
+	return "openai", contextID, "conversation_turn", false, 0 // isSystemCall=false, retrySeq=0
 }

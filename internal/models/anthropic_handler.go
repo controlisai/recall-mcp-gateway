@@ -3,6 +3,7 @@ package models
 import (
 	"bufio"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -379,6 +380,10 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			outcomeStatus = "ERROR"
 		}
 
+		// Phase 1: Extract framework metadata for consolidated audit display
+		frameworkType := "claude-code"
+		contextID, groupingType, isSystemCall, retrySeq := extractAnthropicFrameworkMetadataLocal(body)
+
 		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
 			latencyMs:       latencyMs,
 			costUSD:         costUSD,
@@ -389,6 +394,11 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			billingMode:     billingMode,
 			promptPreview:   promptPreview,
 			responsePreview: responsePreview,
+			frameworkType:   frameworkType,
+			contextID:       contextID,
+			groupingType:    groupingType,
+			isSystemCall:    isSystemCall,
+			retrySequence:   retrySeq,
 		})
 	})
 }
@@ -927,6 +937,12 @@ type anthropicAuditData struct {
 	billingMode     string
 	promptPreview   string
 	responsePreview string
+	// Phase 1: Framework metadata for multi-framework audit display
+	frameworkType   string // "claude-code"
+	contextID       string // grouping key (system hash + turn)
+	groupingType    string // "conversation_turn"
+	isSystemCall    bool   // true for internal retries/cache checks
+	retrySequence   int    // 0=first, 1+=retry, -1=not applicable
 }
 
 func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model, decision, reason, identitySource string, start time.Time, data *anthropicAuditData) {
@@ -952,6 +968,12 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 		event.Signals = data.signals
 		event.PromptPreview = data.promptPreview
 		event.ResponsePreview = data.responsePreview
+		// Phase 1: Pass framework metadata through event
+		event.FrameworkType = data.frameworkType
+		event.ContextID = data.contextID
+		event.GroupingType = data.groupingType
+		event.IsSystemCall = data.isSystemCall
+		event.RetrySequence = data.retrySequence
 		if data.usage != nil {
 			event.InputTokens = data.usage.PromptTokens
 			event.OutputTokens = data.usage.CompletionTokens
@@ -963,4 +985,28 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 	slog.Debug("anthropic passthrough", "component", "models",
 		"agent", agentID, "model", model, "decision", decision,
 		"identity", identitySource, "latency", event.LatencyMs)
+}
+
+// extractAnthropicFrameworkMetadataLocal extracts framework context from the request body for multi-framework audit display.
+// Returns: contextID (hash), groupingType, isSystemCall (internal), retrySequence.
+// This is a local implementation to avoid import cycles. The full context is extracted in the wiring layer (main.go).
+func extractAnthropicFrameworkMetadataLocal(body []byte) (string, string, bool, int) {
+	var req struct {
+		System   json.RawMessage `json:"system"`
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return "", "conversation_turn", false, 0
+	}
+
+	// Generate simple context ID: hash of system + current input
+	hash := sha256.New()
+	if len(req.System) > 0 {
+		hash.Write(req.System[:min(len(req.System), 1024)])
+	}
+	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
+
+	return contextID, "conversation_turn", false, 0 // isSystemCall=false (first call), retrySeq=0
 }
