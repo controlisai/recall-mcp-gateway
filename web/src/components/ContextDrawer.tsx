@@ -39,7 +39,7 @@ export function ContextDrawer({ collapsed, onToggle, onAgentClick, onToolClick }
         overflow: 'hidden',
       }}
     >
-      <div className="flex flex-col gap-6 p-3 overflow-y-auto flex-1 min-h-0">
+      <div className="flex flex-col gap-2 p-3 flex-1 min-h-0">
         {/* Top Agents */}
         <DrawerSection title="Top Agents" timeRange={timeRange}>
           <TopAgents onAgentClick={onAgentClick} />
@@ -63,13 +63,15 @@ function DrawerSection({ title, children, timeRange }: {
   title: string; children: React.ReactNode; timeRange?: string
 }) {
   return (
-    <div>
-      <div className="flex items-center justify-between mb-1">
+    <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex items-center justify-between mb-1 shrink-0">
         <span className="text-sm font-semibold text-foreground">{title}</span>
         {timeRange && <span className="text-[11px] text-muted-foreground">Last {timeRange}</span>}
       </div>
-      <div className="border-b border-border mb-2.5" />
-      {children}
+      <div className="border-b border-border mb-2 shrink-0" />
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {children}
+      </div>
     </div>
   )
 }
