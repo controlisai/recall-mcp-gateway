@@ -17,6 +17,14 @@ const defaultAnthropicUpstream = "https://api.anthropic.com"
 // recallKeyHeader mirrors proxy.RecallKeyHeader to avoid import cycle.
 const recallKeyHeader = "X-Recall-Key"
 
+// min returns the minimum of two integers
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 // anthropicUpstreamClient is a reusable HTTP client for proxying requests to Anthropic.
 // DisableCompression: true means we receive raw bytes from Anthropic without Go's
 // automatic decompression. This allows us to forward the original Content-Encoding
@@ -64,9 +72,11 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		// 1. Read raw body (preserve for passthrough)
 		body, err := io.ReadAll(io.LimitReader(r.Body, 10*1024*1024)) // 10MB limit
 		if err != nil {
+			slog.Error("failed to read request body", "component", "anthropic_handler", "error", err)
 			anthropicError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body")
 			return
 		}
+		slog.Debug("raw request body read", "component", "anthropic_handler", "body_size_bytes", len(body), "body_prefix", string(body[:min(len(body), 500)]))
 
 		// 2. Determine auth mode
 		agentID, identitySource, isPassthrough := resolveAnthropicAuth(r, deps)
@@ -86,18 +96,53 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 
 		// 3. Lightweight body inspection (extract model + stream flag, preserve raw body)
+		// System can be string (old API) or array of content blocks (new API with cache_control).
+		// Use json.RawMessage to preserve exact format for passthrough.
 		var inspect struct {
 			Model    string            `json:"model"`
 			Stream   bool              `json:"stream"`
 			Messages []json.RawMessage `json:"messages"`
+			System   json.RawMessage   `json:"system"` // preserves format: string or array
 		}
 		if err := json.Unmarshal(body, &inspect); err != nil {
+			slog.Error("json unmarshal failed", "component", "anthropic_handler", "error", err, "body_size", len(body), "body", string(body))
 			anthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON in request body")
 			return
 		}
+		hasSystem := len(inspect.System) > 0
+		slog.Debug("json unmarshal success", "component", "anthropic_handler", "model", inspect.Model, "stream", inspect.Stream, "message_count", len(inspect.Messages), "has_system", hasSystem)
 		if inspect.Model == "" {
 			anthropicError(w, http.StatusBadRequest, "invalid_request_error", "model is required")
 			return
+		}
+
+		// DEBUG: Log endpoint and request structure
+		slog.Info("=== ENDPOINT: /v1/messages (Anthropic Native) ===",
+			"component", "anthropic_handler",
+			"agent_id", agentID,
+			"model", inspect.Model,
+			"message_count", len(inspect.Messages),
+			"stream", inspect.Stream,
+		)
+		for i, rawMsg := range inspect.Messages {
+			var msgInspect struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			}
+			json.Unmarshal(rawMsg, &msgInspect)
+			contentPreview := ""
+			if msgInspect.Content != "" && len(msgInspect.Content) > 100 {
+				contentPreview = msgInspect.Content[:100] + "..."
+			} else {
+				contentPreview = msgInspect.Content
+			}
+			slog.Info("message in request",
+				"component", "anthropic_handler",
+				"index", i,
+				"role", msgInspect.Role,
+				"content_len", len(msgInspect.Content),
+				"content_preview", contentPreview,
+			)
 		}
 
 		// 4. Session tracking — cache session→agent for both modes
@@ -169,16 +214,46 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 
 		// 9. PII scan on messages (both modes) — user messages only
+		// Anthropic spec: system prompt is top-level field, messages[] contains conversation.
+		// If top-level system field exists: skip it, only scan messages[].
+		// If no top-level system field (Claude Code): system is embedded as large initial "user" messages.
+		//   Use size heuristic to skip system context (>1000 chars at conversation start).
+		const systemPromptLenThreshold = 1000 // system prompts are typically >1000 chars
 		var signals []SignalEntry
 		if deps.Scanner != nil {
-			for _, rawMsg := range inspect.Messages {
+			slog.Info("scanning messages",
+				"component", "anthropic_handler",
+				"total_messages", len(inspect.Messages),
+				"has_top_level_system", hasSystem,
+				"system_bytes", len(inspect.System),
+			)
+			seenActualUserMessage := false
+			for i, rawMsg := range inspect.Messages {
 				// In Anthropic format, system is a top-level field — messages[] only has user/assistant.
 				// Scan user messages only; skip assistant turns (prior context).
 				var rolePeek struct{ Role string `json:"role"` }
 				if json.Unmarshal(rawMsg, &rolePeek) != nil || rolePeek.Role != "user" {
+					slog.Info("skipping message", "component", "anthropic_handler", "index", i, "role", rolePeek.Role)
 					continue
 				}
 				text := extractAnthropicMessageText(rawMsg)
+				textLen := len(text)
+
+				// If top-level system field exists: Claude Code sent proper Anthropic format.
+				// In this case, all messages are conversation (no system prompt to skip).
+				// If no top-level system: Claude Code embedded system as large "user" message.
+				// Use size heuristic to skip it.
+				if !hasSystem && !seenActualUserMessage && textLen > systemPromptLenThreshold {
+					slog.Info("skipping embedded system prompt", "component", "anthropic_handler", "index", i, "text_len", textLen)
+					continue
+				}
+
+				// Mark that we've seen an actual user message (from here on, scan all user messages)
+				if textLen <= systemPromptLenThreshold {
+					seenActualUserMessage = true
+				}
+
+				slog.Info("scanning user message", "component", "anthropic_handler", "index", i, "text_len", textLen)
 				if text != "" {
 					signals = append(signals, deps.Scanner.ScanText(text)...)
 				}

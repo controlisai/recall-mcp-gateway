@@ -152,14 +152,39 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		// Parse request body
 		body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20)) // 10MB limit
 		if err != nil {
+			slog.Error("failed to read request body", "component", "models.handler", "error", err)
 			writeError(w, http.StatusBadRequest, "failed to read request body")
 			return
 		}
+		slog.Debug("raw request body read", "component", "models.handler", "body_size_bytes", len(body))
 
 		var req ChatCompletionRequest
 		if err := json.Unmarshal(body, &req); err != nil {
+			slog.Error("json unmarshal failed", "component", "models.handler", "error", err, "body_size", len(body), "body", string(body))
 			writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 			return
+		}
+		slog.Debug("json unmarshal success", "component", "models.handler", "model", req.Model, "message_count", len(req.Messages))
+
+		// DEBUG: Log endpoint and request structure
+		slog.Info("=== ENDPOINT: /v1/chat/completions (OpenAI) ===",
+			"component", "models.handler",
+			"agent_id", agentID,
+			"model", req.Model,
+			"message_count", len(req.Messages),
+		)
+		for i, msg := range req.Messages {
+			contentPreview := string(msg.Content)
+			if len(contentPreview) > 100 {
+				contentPreview = contentPreview[:100] + "..."
+			}
+			slog.Info("message in request",
+				"component", "models.handler",
+				"index", i,
+				"role", msg.Role,
+				"content_len", len(msg.Content),
+				"content_preview", contentPreview,
+			)
 		}
 
 		// Default model resolution: agent default → global default → error

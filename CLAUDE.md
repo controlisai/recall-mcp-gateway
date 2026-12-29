@@ -694,6 +694,58 @@ Detail panels and content areas follow these layout rules:
 
 **Model list filtering:** `GET /v1/models` returns aliases (grouped under `owned_by: "aliases"`) + provider `allowed_models`. Pricing table models are only included for provider types where NO provider of that type has explicit `allowed_models` configured. Discovery endpoint (`/admin/v1/providers/{name}/discover`) injects credentials from the pool for live API discovery.
 
+## Passthrough Mode Invariant
+
+**Passthrough mode is a transparent proxy.** Request payloads are NEVER mutated, only inspected for governance.
+
+This is a hard rule:
+- **Request body:** forwarded exactly as received in its native format (string or array content blocks)
+- **Request headers:** gateway-consumed headers are dropped (`X-Recall-Key`, etc.), all business headers forward unchanged
+- **Compression:** client's `Accept-Encoding` and upstream's `Content-Encoding` flow through unchanged (no decompression in the middle except for internal event parsing)
+- **Governance inspection:** all feature work (audit, PII scanning, rules, budget, model access) is **read-only parsing** — zero mutation of what's forwarded
+- **Example:** If Claude Code sends `system` as an array of content blocks, it arrives at Anthropic as an array of blocks, unchanged
+
+When adding new features to passthrough handlers:
+1. Use `json.RawMessage` to preserve payload format
+2. Parse a copy for governance decision-making (never modify original)
+3. Forward the original bytes unchanged
+4. Emit audit signals and decisions without altering the request
+
+This ensures:
+- Future Anthropic API evolutions don't break the gateway (we're not reformatting)
+- Developer's exact payload reaches their auth'd upstream
+- Forensics and debugging remain unambiguous ("what did we really send?")
+
+---
+
+## Audit Display & Governance Signals
+
+**Signal scoping rule:** Governance signals (PII, credentials, SQL injection, etc.) MUST be scoped to the message that triggered them, NOT accumulated across the entire conversation.
+
+**Current input detection:**
+- **Conversation-based (Claude, OpenAI, Ollama):** Last message with `role == "user"` in messages array
+- **DAG-based (n8n):** Node output in current execution context
+- **Agent-based (LangChain):** Agent input field (depends on agent type)
+
+**Audit entry emission:**
+When emitting an audit event, always include:
+- `IsFromCurrentInput` flag on each signal (true = fresh user message, false = history/system)
+- `ExecutionContext` metadata (which provider? conversation or DAG? is this an internal retry?)
+- `IsInternal` flag (true = retry/optimization, false = new user input)
+
+**Dashboard display (Option A - Grouped Feed):**
+1. Group calls by user input session (last message count where user message was added)
+2. Collapse system context and conversation history (grey, 50% opacity)
+3. Expand current turn calls (normal contrast)
+4. Show signals ONLY on entries where `IsFromCurrentInput == true`
+5. Redact sensitive content in prompt preview (show "here is my ssn ___" not full SSN)
+6. Display token counts separately per call (don't merge)
+7. Show cache visibility (native for Claude, nil for others)
+
+**Detailed plan:** See `docs/plan-audit-display-abstraction.md`
+
+---
+
 ## Agent Authentication
 
 **Gateway auth header:** `X-Recall-Key` — single custom header for all gateway identity, all paths. Value is the raw token (no `Bearer ` prefix). `Authorization` is reserved for upstream/passthrough auth.
