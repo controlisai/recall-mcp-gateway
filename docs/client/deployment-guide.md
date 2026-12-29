@@ -538,16 +538,16 @@ The gateway supports three agent authentication methods simultaneously. It detec
 **Claude Code (CLI):**
 ```bash
 # Without auth (anonymous — for local development)
-claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp
+claude mcp add --transport http recall-proxy http://localhost:8090/mcp
 
 # With token auth
-claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "X-Recall-Key: rp_your_token_here"
+claude mcp add --transport http -H "X-Recall-Key: rp_your_token_here" \
+  recall-proxy http://localhost:8090/mcp
 
 # To update (remove + re-add)
 claude mcp remove recall-proxy
-claude mcp add recall-proxy --transport http --url http://localhost:8090/mcp \
-  --header "X-Recall-Key: rp_new_token"
+claude mcp add --transport http -H "X-Recall-Key: rp_new_token" \
+  recall-proxy http://localhost:8090/mcp
 ```
 
 **Claude Desktop / Cursor / Windsurf** (`mcp.json` or equivalent):
