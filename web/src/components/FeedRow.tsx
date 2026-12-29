@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import { Cpu } from 'lucide-react'
 import type { Entry } from '@/lib/types'
+import { shouldShowSignals, getCallLabel } from '@/lib/audit-grouping'
 import { FeedDetail } from './FeedDetail'
 import { Badge } from '@/components/ui/badge'
 
@@ -157,6 +158,22 @@ function safetyBadges(signals: Entry['signals']) {
   )
 }
 
+function callLabelBadge(entry: Entry) {
+  if (!entry.callType || entry.callType !== 'model') return null
+  const label = getCallLabel(entry)
+  if (label === 'User message') return null
+  const color = label === 'Internal' ? 'var(--muted)' : 'var(--amber)'
+  return (
+    <span style={{
+      fontSize: '10px', fontWeight: 600, padding: '1px 5px', borderRadius: '3px',
+      background: `color-mix(in srgb, ${color} 15%, transparent)`,
+      color, marginLeft: '4px', fontFamily: MONO,
+    }}>
+      {label}
+    </span>
+  )
+}
+
 function eraBadge(era: string | undefined) {
   if (!era) return null
   const color = era === 'modern' ? 'var(--green)' : 'var(--amber)'
@@ -304,7 +321,8 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
           {eraBadge(entry.protocolEra)}
           {identityBadge(entry.identitySource)}
           {decisionBadge(entry)}
-          {safetyBadges(entry.signals)}
+          {shouldShowSignals(entry) && safetyBadges(entry.signals)}
+          {callLabelBadge(entry)}
         </div>
 
         {/* Agent / server line */}
@@ -370,8 +388,17 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
           </div>
         )}
 
-        {/* Signal chips */}
-        <SignalChips signals={entry.signals} />
+        {/* Signal chips — scoped to current user message only */}
+        {shouldShowSignals(entry) ? (
+          <SignalChips signals={entry.signals} />
+        ) : entry.signals && entry.signals.length > 0 ? (
+          <div style={{
+            fontSize: '10px', color: 'var(--muted)', fontStyle: 'italic',
+            marginTop: '3px', fontFamily: MONO,
+          }}>
+            (signals from prior turns)
+          </div>
+        ) : null}
 
         {/* Expanded detail */}
         {expanded && <FeedDetail entry={entry} showSensitive={showSensitive} />}

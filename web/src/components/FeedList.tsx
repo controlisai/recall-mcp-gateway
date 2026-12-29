@@ -13,6 +13,8 @@ interface FlowGroup {
   id: string
   agent: string
   entries: Entry[]
+  contextId?: string    // set when group formed by contextId
+  turnLabel?: string    // "Turn: {truncated prompt}" for contextId groups
 }
 
 function isSystemEntry(e: Entry): boolean {
@@ -20,11 +22,42 @@ function isSystemEntry(e: Entry): boolean {
 }
 
 function buildFlowGroups(entries: Entry[]): FlowGroup[] {
-  const groups: FlowGroup[] = []
-  let current: FlowGroup | null = null
+  // Two-pass grouping: contextId first, then legacy time-window fallback
+  const contextBuckets = new Map<string, Entry[]>()
+  const legacy: Entry[] = []
 
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]
+  for (const e of entries) {
+    if (e.contextId) {
+      const bucket = contextBuckets.get(e.contextId)
+      if (bucket) bucket.push(e)
+      else contextBuckets.set(e.contextId, [e])
+    } else {
+      legacy.push(e)
+    }
+  }
+
+  const groups: FlowGroup[] = []
+
+  // Pass 1: contextId-based groups
+  for (const [ctxId, bucket] of contextBuckets) {
+    const primary = bucket.find(e => !e.isSystemCall && (e.retrySequence == null || e.retrySequence === 0)) || bucket[0]
+    const preview = primary.promptPreview
+    const turnLabel = preview
+      ? (preview.length > 50 ? preview.slice(0, 50) + '...' : preview)
+      : `Turn ${ctxId.slice(-8)}`
+    groups.push({
+      id: `ctx-${ctxId}`,
+      agent: primary.agentId,
+      entries: bucket,
+      contextId: ctxId,
+      turnLabel,
+    })
+  }
+
+  // Pass 2: legacy time-window + agent grouping (for entries without contextId)
+  let current: FlowGroup | null = null
+  for (let i = 0; i < legacy.length; i++) {
+    const e = legacy[i]
     if (
       !isSystemEntry(e) && current && !isSystemEntry(current.entries[0]) &&
       e.agentId === current.agent
@@ -36,9 +69,12 @@ function buildFlowGroups(entries: Entry[]): FlowGroup[] {
         continue
       }
     }
-    current = { id: `flow-${i}`, agent: e.agentId, entries: [e] }
+    current = { id: `flow-${groups.length + i}`, agent: e.agentId, entries: [e] }
     groups.push(current)
   }
+
+  // Sort all groups by first entry timestamp (newest first, matching feed order)
+  groups.sort((a, b) => b.entries[0].timestamp.localeCompare(a.entries[0].timestamp))
 
   return groups
 }
@@ -240,7 +276,10 @@ function FlowGroupRow({
               fontSize: '11px', fontWeight: 600, color: 'var(--accent)',
               fontFamily: MONO,
             }}>
-              Flow: {group.entries.length} calls
+              {group.contextId
+                ? <>Turn: &quot;{group.turnLabel}&quot; <span style={{ fontWeight: 400, color: 'var(--muted)' }}>({group.entries.length} calls)</span></>
+                : <>Flow: {group.entries.length} calls</>
+              }
             </span>
             <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
               {group.agent}

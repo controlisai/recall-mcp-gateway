@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import type { Entry } from '@/lib/types'
+import { shouldShowSignals, getCallLabel } from '@/lib/audit-grouping'
 import { Button } from '@/components/ui/button'
 import { fetchCallDiff, type CallDiff } from '@/lib/api'
 
@@ -203,6 +204,8 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
         {entry.identitySource && <> · Identity: {entry.identitySource}</>}
         {entry.protocolEra && <> · Era: {entry.protocolEra}</>}
         {entry.traceId && <> · Trace: {entry.traceId.slice(0, 16)}</>}
+        {entry.callType === 'model' && <> · Role: {getCallLabel(entry)}</>}
+        {entry.contextId && <> · Context: {entry.contextId.slice(-8)}</>}
       </div>
 
       {/* Governance section */}
@@ -231,19 +234,29 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
         )}
       </Section>
 
-      {/* Signal details */}
+      {/* Signal details — scoped to current user message only */}
       {entry.signals && entry.signals.length > 0 && (
-        <Section label="Signals">
-          {entry.signals.map((s, i) => (
-            <div key={i} className="mb-0.5">
-              <span style={{ color: s.severity === 'critical' ? 'var(--red)' : 'var(--amber)' }}>
-                {s.name}
-              </span>
-              <span className="text-muted-foreground"> [{s.severity}] </span>
-              <span className="text-muted-foreground/70">{s.message}</span>
+        shouldShowSignals(entry) ? (
+          <Section label="Signals">
+            {entry.signals.map((s, i) => (
+              <div key={i} className="mb-0.5">
+                <span style={{ color: s.severity === 'critical' ? 'var(--red)' : 'var(--amber)' }}>
+                  {s.name}
+                </span>
+                <span className="text-muted-foreground"> [{s.severity}] </span>
+                <span className="text-muted-foreground/70">{s.message}</span>
+              </div>
+            ))}
+          </Section>
+        ) : (
+          <Section label="Signals">
+            <div className="text-muted-foreground italic text-[11px]">
+              {entry.signals.length} signal(s) suppressed — from prior conversation turns.
+              {entry.isSystemCall && ' This is an internal/system call.'}
+              {entry.retrySequence != null && entry.retrySequence > 0 && ` This is retry #${entry.retrySequence}.`}
             </div>
-          ))}
-        </Section>
+          </Section>
+        )
       )}
 
       {/* Action buttons */}
