@@ -1,11 +1,13 @@
-import { useState, useCallback, useEffect } from 'react'
-import { Search, Download, ChevronRight } from 'lucide-react'
+import { useState, useCallback, useEffect, useMemo } from 'react'
+import { Search, Download, ChevronRight, Layers, List } from 'lucide-react'
 import { fetchConsolidatedAudit, type ConsolidatedAuditParams } from '@/lib/api'
 import type { Entry, PaginationCursor } from '@/lib/types'
+import { groupEntriesByTurn } from '@/lib/audit-grouping'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { SortableTableHeader, TableRow, CellPrimary, CellSecondary } from '@/components/ui/data-table'
+import { AuditGroupedView } from './audit/AuditGroupedView'
 
 // Consolidated audit table with Phase 1 framework metadata
 const AUDIT_TEMPLATE = '100px 100px 100px 80px 80px 80px 1fr 100px 80px 80px'
@@ -35,16 +37,22 @@ function rangeToISO(range: TimeRange): string {
   return new Date(Date.now() - ms[range]).toISOString()
 }
 
+type ViewMode = 'grouped' | 'flat'
+
 export function AuditHistory() {
   const [agent, setAgent] = useState('')
   const [framework, setFramework] = useState('')
   const [callType, setCallType] = useState('')
   const [signal, setSignal] = useState('')
   const [range, setRange] = useState<TimeRange>('24h')
+  const [viewMode, setViewMode] = useState<ViewMode>('grouped')
   const [results, setResults] = useState<Entry[] | null>(null)
   const [cursor, setCursor] = useState<PaginationCursor | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Client-side grouping by contextId
+  const groups = useMemo(() => groupEntriesByTurn(results || []), [results])
 
   const runSearch = useCallback(async () => {
     setLoading(true)
@@ -175,12 +183,32 @@ export function AuditHistory() {
         {results !== null && (
           <span className="text-[13px] text-muted-foreground">
             {results.length} entries
+            {viewMode === 'grouped' && groups.length > 0 && ` · ${groups.length} turns`}
           </span>
         )}
 
         {results && results.length > 0 && (
           <>
             <div className="flex-1" />
+            {/* View mode toggle */}
+            <div className="flex items-center border border-border rounded-md overflow-hidden">
+              <button
+                onClick={() => setViewMode('grouped')}
+                className={`flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer ${viewMode === 'grouped' ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                title="Grouped view"
+              >
+                <Layers size={12} />
+                Grouped
+              </button>
+              <button
+                onClick={() => setViewMode('flat')}
+                className={`flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer border-l border-border ${viewMode === 'flat' ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                title="Flat table view"
+              >
+                <List size={12} />
+                Flat
+              </button>
+            </div>
             <Button variant="outline" size="sm" onClick={exportCSV} className="gap-1">
               <Download size={12} />
               Export
@@ -235,7 +263,7 @@ export function AuditHistory() {
         </div>
       )}
 
-      {/* Results table */}
+      {/* Results */}
       <div className="flex-1 min-h-0 flex flex-col">
         {results === null ? (
           <div className="p-5">
@@ -249,6 +277,8 @@ export function AuditHistory() {
               No results found
             </div>
           </div>
+        ) : viewMode === 'grouped' ? (
+          <AuditGroupedView groups={groups} cursor={cursor} onLoadMore={loadNext} loading={loading} />
         ) : (
           <>
             <div className="flex-1 min-h-0 overflow-auto">
