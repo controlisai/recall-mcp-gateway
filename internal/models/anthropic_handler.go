@@ -3,7 +3,6 @@ package models
 import (
 	"bufio"
 	"compress/gzip"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/controlisai/recall-mcp-gateway/internal/audit/framework"
 )
 
 const defaultAnthropicUpstream = "https://api.anthropic.com"
@@ -360,9 +361,13 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 
 		// Phase 1: Extract framework metadata for consolidated audit display
-		frameworkType := "claude-code"
-		contextID, groupingType, isSystemCall, _ := extractAnthropicFrameworkMetadataLocal(body)
-		retrySeq := trackRetrySequence(agentID, contextID)
+		// Detect agent framework from client signals (provider is set separately)
+		frameworkType := "unknown"
+		if r.Header.Get("X-Claude-Code-Session-Id") != "" {
+			frameworkType = "claude-code"
+		}
+		fctx := framework.ParseAnthropicContext(body)
+		retrySeq := trackRetrySequence(agentID, fctx.ContextID)
 
 		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
 			latencyMs:       latencyMs,
@@ -375,9 +380,9 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			promptPreview:   promptPreview,
 			responsePreview: responsePreview,
 			frameworkType:   frameworkType,
-			contextID:       contextID,
-			groupingType:    groupingType,
-			isSystemCall:    isSystemCall,
+			contextID:       fctx.ContextID,
+			groupingType:    fctx.GroupingType,
+			isSystemCall:    fctx.IsSystemCall,
 			retrySequence:   retrySeq,
 		})
 	})
@@ -965,43 +970,6 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 	slog.Debug("anthropic passthrough", "component", "models",
 		"agent", agentID, "model", model, "decision", decision,
 		"identity", identitySource, "latency", event.LatencyMs)
-}
-
-// extractAnthropicFrameworkMetadataLocal extracts framework context from the request body for multi-framework audit display.
-// Returns: contextID (hash), groupingType, isSystemCall (internal), retrySequence.
-// contextID is derived from system prompt + last user message text, so all calls within
-// the same conversation turn (same user input) share the same contextID.
-// isSystemCall is true when the last user message is unchanged from a previous call
-// (indicates an internal retry or cache check, not new user input).
-func extractAnthropicFrameworkMetadataLocal(body []byte) (string, string, bool, int) {
-	var req struct {
-		System   json.RawMessage   `json:"system"`
-		Messages []json.RawMessage `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		return "", "conversation_turn", false, 0
-	}
-
-	// Find the last user message text for contextID hashing
-	lastUserText := extractLastUserMessage(req.Messages, 0)
-
-	// Generate contextID: hash of system prompt + last user message
-	// This groups all calls within the same conversation turn together
-	hash := sha256.New()
-	if len(req.System) > 0 {
-		hash.Write(req.System[:min(len(req.System), 1024)])
-	}
-	if lastUserText != "" {
-		hash.Write([]byte(lastUserText[:min(len(lastUserText), 512)]))
-	}
-	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
-
-	// If no user messages at all, this is a system/internal call
-	if lastUserText == "" {
-		return contextID, "conversation_turn", true, 0
-	}
-
-	return contextID, "conversation_turn", false, 0
 }
 
 // trackRetrySequence detects if this call is a retry within the same conversation turn.

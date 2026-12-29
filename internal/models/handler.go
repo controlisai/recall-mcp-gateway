@@ -2,7 +2,6 @@ package models
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/controlisai/recall-mcp-gateway/internal/audit/framework"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 )
 
@@ -41,8 +41,8 @@ type ModelCallEvent struct {
 	Signals        []SignalEntry
 	OutcomeStatus  string
 	BillingMode    string // "subscription-passthrough" or "api-key"
-	// Phase 1: Framework metadata for multi-framework audit display
-	FrameworkType string // "claude-code", "openai", "ollama"
+	// Phase 1: Framework metadata — agent client identity (not provider)
+	FrameworkType string // "claude-code", "n8n", "langchain", "unknown"
 	ContextID     string // grouping key
 	GroupingType  string // "conversation_turn"
 	IsSystemCall  bool   // true for internal retries/cache checks
@@ -479,7 +479,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 		}
 
 		// Phase 1: Extract framework metadata for multi-framework audit display
-		frameworkType, contextID, groupingType, isSystemCall, retrySeq := extractOpenAIFrameworkMetadata(body)
+		frameworkType, contextID, groupingType, isSystemCall, retrySeq := parseOpenAIFrameworkContext(body)
 
 		// Emit event for audit + SSE
 		if deps.OnModelCall != nil {
@@ -616,10 +616,9 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 	// Phase 1: Extract framework metadata for multi-framework audit display
 	frameworkType, contextID, groupingType, isSystemCall, retrySeq := func() (string, string, string, bool, int) {
 		if len(requestBody) > 0 {
-			frameworkType, contextID, groupingType, isSystemCall, retrySeq := extractOpenAIFrameworkMetadata(requestBody)
-			return frameworkType, contextID, groupingType, isSystemCall, retrySeq
+			return parseOpenAIFrameworkContext(requestBody)
 		}
-		return "openai", "", "conversation_turn", false, 0
+		return "unknown", "", "conversation_turn", false, 0
 	}()
 
 	if deps.OnModelCall != nil {
@@ -736,25 +735,10 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	})
 }
 
-// extractOpenAIFrameworkMetadata extracts framework context from OpenAI request body for multi-framework audit display.
-// Returns: frameworkType, contextID, groupingType, isSystemCall, retrySequence.
-// This is a local implementation to avoid import cycles. The full context is extracted in the wiring layer (main.go).
-func extractOpenAIFrameworkMetadata(body []byte) (string, string, string, bool, int) {
-	var req struct {
-		Messages []struct {
-			Role string `json:"role"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		return "openai", "", "conversation_turn", false, 0
-	}
-
-	// Generate simple context ID: hash of message roles/count
-	hash := sha256.New()
-	for _, msg := range req.Messages {
-		hash.Write([]byte(msg.Role))
-	}
-	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
-
-	return "openai", contextID, "conversation_turn", false, 0 // isSystemCall=false, retrySeq=0
+// parseOpenAIFrameworkContext extracts framework context from OpenAI request body
+// using the canonical framework.ParseOpenAIContext() implementation.
+// Returns "unknown" as framework — provider identity is set separately via resolved.Provider.Name.
+func parseOpenAIFrameworkContext(body []byte) (string, string, string, bool, int) {
+	fctx := framework.ParseOpenAIContext(body)
+	return "unknown", fctx.ContextID, fctx.GroupingType, fctx.IsSystemCall, 0
 }

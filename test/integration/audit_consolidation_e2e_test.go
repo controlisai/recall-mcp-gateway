@@ -36,7 +36,7 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 			RequestID:     fmt.Sprintf("req-anth-%d", i+1),
 			AgentID:       "claude-code",
 			Tool:          fmt.Sprintf("tool_%d", i+1),
-			FrameworkType: "anthropic",
+			FrameworkType: "claude-code",
 			CallType:      "tool",
 			ContextID:     contextID,
 			GroupingType:  "conversation_turn",
@@ -51,7 +51,7 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 			RequestID:     fmt.Sprintf("req-oai-%d", i+1),
 			AgentID:       "agent-2",
 			Tool:          "chat",
-			FrameworkType: "openai",
+			FrameworkType: "unknown",
 			CallType:      "model",
 			ContextID:     fmt.Sprintf("ctx-turn%d", i+2),
 			GroupingType:  "conversation_turn",
@@ -109,9 +109,9 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 		}
 	})
 
-	// Test 2: Filter by framework
-	t.Run("filter_by_framework_anthropic", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/admin/v1/audit/entries?framework=anthropic", nil)
+	// Test 2: Filter by framework (claude-code)
+	t.Run("filter_by_framework_claude_code", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/admin/v1/audit/entries?framework=claude-code", nil)
 		req.Header.Set("X-Recall-Key", "admin-secret")
 		w := httptest.NewRecorder()
 
@@ -123,12 +123,12 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 		}
 
 		if len(result.Entries) != 5 {
-			t.Errorf("expected 5 Anthropic entries, got %d", len(result.Entries))
+			t.Errorf("expected 5 claude-code entries, got %d", len(result.Entries))
 		}
 
 		for _, e := range result.Entries {
-			if e.FrameworkType != "anthropic" {
-				t.Errorf("got framework %s, want anthropic", e.FrameworkType)
+			if e.FrameworkType != "claude-code" {
+				t.Errorf("got framework %s, want claude-code", e.FrameworkType)
 			}
 		}
 	})
@@ -183,7 +183,7 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 
 	// Test 5: Combined filters (framework + callType)
 	t.Run("combined_filters", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/admin/v1/audit/entries?framework=anthropic&callType=tool", nil)
+		req := httptest.NewRequest("GET", "/admin/v1/audit/entries?framework=claude-code&callType=tool", nil)
 		req.Header.Set("X-Recall-Key", "admin-secret")
 		w := httptest.NewRecorder()
 
@@ -195,11 +195,11 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 		}
 
 		if len(result.Entries) != 5 {
-			t.Errorf("expected 5 Anthropic tool calls, got %d", len(result.Entries))
+			t.Errorf("expected 5 claude-code tool calls, got %d", len(result.Entries))
 		}
 
 		for _, e := range result.Entries {
-			if e.FrameworkType != "anthropic" || e.CallType != "tool" {
+			if e.FrameworkType != "claude-code" || e.CallType != "tool" {
 				t.Errorf("unexpected filtering: %s/%s", e.FrameworkType, e.CallType)
 			}
 		}
@@ -280,7 +280,7 @@ func TestConsolidation_EndToEndFlow(t *testing.T) {
 
 	// Test 8: Different context IDs indicate different turns
 	t.Run("context_id_groups_turns", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/admin/v1/audit/entries?framework=anthropic&limit=100", nil)
+		req := httptest.NewRequest("GET", "/admin/v1/audit/entries?framework=claude-code&limit=100", nil)
 		req.Header.Set("X-Recall-Key", "admin-secret")
 		w := httptest.NewRecorder()
 

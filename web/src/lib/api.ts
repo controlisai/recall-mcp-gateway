@@ -498,7 +498,8 @@ export function fetchAuditSearch(params: AuditSearchParams) {
 }
 
 export interface ConsolidatedAuditParams {
-  framework?: string    // "anthropic", "openai", "ollama", etc.
+  framework?: string    // agent client: "claude-code", "n8n", "langchain", "unknown"
+  provider?: string     // LLM provider: "openai", "anthropic", "ollama"
   agent?: string        // filter by agent ID
   signal?: string       // filter by signal name
   callType?: string     // "tool" or "model"
@@ -511,6 +512,7 @@ export interface ConsolidatedAuditParams {
 export function fetchConsolidatedAudit(params: ConsolidatedAuditParams) {
   const qs = new URLSearchParams()
   if (params.framework) qs.set('framework', params.framework)
+  if (params.provider) qs.set('provider', params.provider)
   if (params.agent) qs.set('agent', params.agent)
   if (params.signal) qs.set('signal', params.signal)
   if (params.callType) qs.set('callType', params.callType)

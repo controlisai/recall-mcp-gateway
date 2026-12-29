@@ -97,7 +97,7 @@ func TestConsolidationValidation_InvalidFramework(t *testing.T) {
 	}{
 		{
 			name:         "valid framework",
-			query:        "?framework=anthropic",
+			query:        "?framework=claude-code",
 			expectStatus: http.StatusOK,
 		},
 		{
@@ -201,7 +201,7 @@ func TestConsolidationFiltering_AllParams(t *testing.T) {
 	store.Log(audit.Entry{
 		Tool:          "query_db",
 		Decision:      "allow",
-		FrameworkType: "anthropic",
+		FrameworkType: "claude-code",
 		CallType:      "tool",
 		AgentID:       "agent-1",
 		Signals:       []audit.SignalEntry{{Name: "pii_detected"}},
@@ -209,7 +209,7 @@ func TestConsolidationFiltering_AllParams(t *testing.T) {
 	store.Log(audit.Entry{
 		Tool:          "chat",
 		Decision:      "allow",
-		FrameworkType: "openai",
+		FrameworkType: "unknown",
 		CallType:      "model",
 		AgentID:       "agent-2",
 	})
@@ -223,7 +223,7 @@ func TestConsolidationFiltering_AllParams(t *testing.T) {
 	}{
 		{
 			name:        "filter by framework",
-			query:       "?framework=anthropic",
+			query:       "?framework=claude-code",
 			expectCount: 1,
 		},
 		{
@@ -243,7 +243,7 @@ func TestConsolidationFiltering_AllParams(t *testing.T) {
 		},
 		{
 			name:        "combine filters",
-			query:       "?framework=anthropic&callType=tool&agent=agent-1",
+			query:       "?framework=claude-code&callType=tool&agent=agent-1",
 			expectCount: 1,
 		},
 	}
@@ -282,7 +282,7 @@ func TestConsolidationResponse_ValidJSON(t *testing.T) {
 	store.Log(audit.Entry{
 		Tool:          "test",
 		Decision:      "allow",
-		FrameworkType: "anthropic",
+		FrameworkType: "claude-code",
 	})
 
 	handler := admin.NewConsolidationHandler(store, nil)

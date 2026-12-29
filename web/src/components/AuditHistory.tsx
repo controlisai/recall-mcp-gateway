@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react'
 import { Search, Download, ChevronRight, Layers, List } from 'lucide-react'
 import { fetchConsolidatedAudit, type ConsolidatedAuditParams } from '@/lib/api'
 import type { Entry, PaginationCursor } from '@/lib/types'
+import { KnownFrameworks, KnownProviders } from '@/lib/types'
 import { groupEntriesByTurn } from '@/lib/audit-grouping'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -10,11 +11,12 @@ import { SortableTableHeader, TableRow, CellPrimary, CellSecondary } from '@/com
 import { AuditGroupedView } from './audit/AuditGroupedView'
 
 // Consolidated audit table with Phase 1 framework metadata
-const AUDIT_TEMPLATE = '1fr 1fr 1fr 0.7fr 1.5fr 0.8fr 1.3fr 0.7fr 0.7fr 0.8fr'
+const AUDIT_TEMPLATE = '1fr 1fr 0.8fr 0.8fr 0.7fr 1.5fr 0.8fr 1.3fr 0.7fr 0.7fr 0.8fr'
 const AUDIT_COLS = [
   { key: 'timestamp', label: 'Time' },
   { key: 'agentId', label: 'Agent' },
   { key: 'frameworkType', label: 'Framework' },
+  { key: 'provider', label: 'Provider' },
   { key: 'callType', label: 'Type' },
   { key: 'tool', label: 'Tool/Model' },
   { key: 'decision', label: 'Decision' },
@@ -42,6 +44,7 @@ type ViewMode = 'grouped' | 'flat'
 export function AuditHistory() {
   const [agent, setAgent] = useState('')
   const [framework, setFramework] = useState('')
+  const [provider, setProvider] = useState('')
   const [callType, setCallType] = useState('')
   const [signal, setSignal] = useState('')
   const [range, setRange] = useState<TimeRange>('24h')
@@ -64,6 +67,7 @@ export function AuditHistory() {
       }
       if (agent) params.agent = agent
       if (framework) params.framework = framework
+      if (provider) params.provider = provider
       if (callType) params.callType = callType
       if (signal) params.signal = signal
       if (range !== '30d') {
@@ -79,7 +83,7 @@ export function AuditHistory() {
     } finally {
       setLoading(false)
     }
-  }, [agent, framework, callType, signal, range])
+  }, [agent, framework, provider, callType, signal, range])
 
   const loadNext = useCallback(async () => {
     if (!cursor) return
@@ -91,6 +95,7 @@ export function AuditHistory() {
       }
       if (agent) params.agent = agent
       if (framework) params.framework = framework
+      if (provider) params.provider = provider
       if (callType) params.callType = callType
       if (signal) params.signal = signal
 
@@ -103,15 +108,15 @@ export function AuditHistory() {
     } finally {
       setLoading(false)
     }
-  }, [agent, framework, callType, signal, cursor])
+  }, [agent, framework, provider, callType, signal, cursor])
 
   useEffect(() => { runSearch() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportCSV = useCallback(() => {
     if (!results || results.length === 0) return
-    const headers = ['timestamp', 'agent', 'framework', 'callType', 'tool', 'decision', 'signals', 'inputTokens', 'outputTokens', 'cost', 'contextId']
+    const headers = ['timestamp', 'agent', 'framework', 'provider', 'callType', 'tool', 'decision', 'signals', 'inputTokens', 'outputTokens', 'cost', 'contextId']
     const rows = results.map(e => [
-      e.timestamp, e.agentId, e.frameworkType || '', e.callType || 'tool', e.tool, e.decision,
+      e.timestamp, e.agentId, e.frameworkType || '', e.provider || '', e.callType || 'tool', e.tool, e.decision,
       (e.signals || []).map(s => s.name).join(';'),
       String(e.inputTokens || 0), String(e.outputTokens || 0), String(e.cost || 0),
       e.contextId || '',
@@ -139,12 +144,21 @@ export function AuditHistory() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="__all__">All frameworks</SelectItem>
-            <SelectItem value="anthropic">Anthropic</SelectItem>
-            <SelectItem value="openai">OpenAI</SelectItem>
-            <SelectItem value="ollama">Ollama</SelectItem>
-            <SelectItem value="claude-code">Claude Code</SelectItem>
-            <SelectItem value="n8n">n8n</SelectItem>
-            <SelectItem value="langchain">LangChain</SelectItem>
+            {KnownFrameworks.map(f => (
+              <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={provider || '__all__'} onValueChange={v => setProvider(v === '__all__' ? '' : v)}>
+          <SelectTrigger className="h-8 w-auto min-w-[110px] text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all__">All providers</SelectItem>
+            {KnownProviders.map(p => (
+              <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
+            ))}
           </SelectContent>
         </Select>
 
@@ -220,11 +234,13 @@ export function AuditHistory() {
       {/* Stats bar */}
       {results !== null && results.length > 0 && (() => {
         const frameworks: Record<string, number> = {}
+        const providers: Record<string, number> = {}
         const callTypes: Record<string, number> = {}
         let totalTokens = 0
         let totalCost = 0
         for (const e of results) {
           frameworks[e.frameworkType || 'unknown'] = (frameworks[e.frameworkType || 'unknown'] || 0) + 1
+          if (e.provider) providers[e.provider] = (providers[e.provider] || 0) + 1
           callTypes[e.callType || 'tool'] = (callTypes[e.callType || 'tool'] || 0) + 1
           totalTokens += (e.inputTokens || 0) + (e.outputTokens || 0)
           totalCost += e.cost || 0
@@ -242,6 +258,16 @@ export function AuditHistory() {
                 </span>
               ))}
             </span>
+            {Object.keys(providers).length > 0 && (
+              <span className="flex gap-1.5 items-center">
+                Providers:
+                {Object.entries(providers).map(([p, c]) => (
+                  <span key={p} className="text-xs px-1.5 py-0.5 rounded font-medium bg-background border border-border">
+                    {p}({c})
+                  </span>
+                ))}
+              </span>
+            )}
             <span className="flex gap-1.5 items-center">
               Types:
               {Object.entries(callTypes).map(([t, c]) => (
@@ -333,7 +359,8 @@ function ConsolidatedAuditRow({ entry }: { entry: Entry }) {
     <TableRow template={AUDIT_TEMPLATE}>
       <CellSecondary className="font-mono text-xs">{time}</CellSecondary>
       <CellPrimary className="text-xs">{entry.agentId}</CellPrimary>
-      <CellSecondary className="text-xs">{entry.frameworkType || 'calls'}</CellSecondary>
+      <CellSecondary className="text-xs">{entry.frameworkType || 'unknown'}</CellSecondary>
+      <CellSecondary className="text-xs">{entry.provider || '—'}</CellSecondary>
       <CellSecondary className="text-xs">{entry.callType || 'tool'}</CellSecondary>
       <CellPrimary className="font-mono text-xs">{entry.tool}{entry.model && ` (${entry.model})`}</CellPrimary>
       <span>

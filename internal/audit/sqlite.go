@@ -244,6 +244,10 @@ func migrateSchema(db *sql.DB) {
 		{28, "ALTER TABLE audit ADD COLUMN billing_mode TEXT DEFAULT ''"},
 		{29, "CREATE INDEX IF NOT EXISTS idx_audit_framework ON audit(framework_type)"},
 		{30, "CREATE INDEX IF NOT EXISTS idx_audit_context_id ON audit(context_id)"},
+		// Migration 31: Separate provider identity from framework identity.
+		// framework_type should only hold agent framework values (claude-code, n8n, langchain, unknown),
+		// not provider values (openai, anthropic, ollama). Provider is already in the 'provider' column.
+		{31, "UPDATE audit SET framework_type = 'unknown' WHERE framework_type IN ('openai', 'anthropic', 'ollama')"},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)

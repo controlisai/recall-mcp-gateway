@@ -38,8 +38,8 @@ export interface Entry {
   consentPhase?: string
   callType?: string    // "tool" (default) or "model"
   outcomeStatus?: string // SUCCESS | FAILURE | ERROR | ""
-  // Phase 1: Framework metadata
-  frameworkType?: string    // "anthropic", "openai", "ollama", "claude-code", "n8n", "langchain"
+  // Framework metadata — agent client identity (provider is in the 'provider' field)
+  frameworkType?: string    // "claude-code", "n8n", "langchain", "unknown"
   contextId?: string        // Conversation turn / execution context ID
   groupingType?: string     // "conversation_turn", "dag_node", "agent_input", etc.
   isSystemCall?: boolean    // true for system prompts, false for user messages
@@ -150,6 +150,23 @@ export interface EntryMessage {
 }
 
 export type SSEMessage = InitMessage | EntryMessage
+
+// KnownProviders identifies which LLM API was called (the model backend).
+// Keep in sync with internal/audit/entry.go KnownProviders.
+export const KnownProviders = [
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'ollama', label: 'Ollama' },
+] as const
+
+// KnownFrameworks identifies which agent client/orchestrator made the call (the caller).
+// Keep in sync with internal/audit/entry.go KnownFrameworks.
+export const KnownFrameworks = [
+  { value: 'claude-code', label: 'Claude Code' },
+  { value: 'n8n', label: 'n8n' },
+  { value: 'langchain', label: 'LangChain' },
+  { value: 'unknown', label: 'Unknown' },
+] as const
 
 /** Sidebar page routing */
 export type PageId = 'activity' | 'insights' | 'servers' | 'models' | 'agents' | 'rules' | 'settings' | 'docs'

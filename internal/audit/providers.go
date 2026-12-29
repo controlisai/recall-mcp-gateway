@@ -23,7 +23,7 @@ type requestData struct {
 type AnthropicContextProvider struct{}
 
 func (p *AnthropicContextProvider) Framework() string {
-	return "anthropic"
+	return "unknown"
 }
 
 // DetectCurrentInput finds the last user message in the messages array.
@@ -55,7 +55,7 @@ func (p *AnthropicContextProvider) ParseContext(request, response []byte) (*Exec
 	}
 
 	ctx := &ExecutionContext{
-		Framework:    "anthropic",
+		Framework:    "unknown",
 		GroupingType: "conversation_turn",
 	}
 
@@ -181,7 +181,7 @@ func (p *AnthropicContextProvider) generateContextID(systemCtx, currentInput *Me
 type OpenAIContextProvider struct{}
 
 func (p *OpenAIContextProvider) Framework() string {
-	return "openai"
+	return "unknown"
 }
 
 // DetectCurrentInput finds the last user message.
@@ -212,7 +212,7 @@ func (p *OpenAIContextProvider) ParseContext(request, response []byte) (*Executi
 	}
 
 	ctx := &ExecutionContext{
-		Framework:    "openai",
+		Framework:    "unknown",
 		GroupingType: "conversation_turn",
 	}
 
@@ -335,8 +335,8 @@ func (p *OpenAIContextProvider) generateContextID(systemCtx, currentInput *Messa
 }
 
 // extractTextFromContent handles both string and []ContentPart formats.
-// Canonical implementation: supports strings and arrays of content blocks (text/image/etc).
-// Also used by anthropic_handler.go via this same logic.
+// Note: a copy of this function exists in audit/framework/context.go for use by the
+// models package (avoids import cycle). Keep algorithms in sync.
 func extractTextFromContent(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
