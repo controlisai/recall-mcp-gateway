@@ -89,8 +89,14 @@ export function TurnGroupCard({ group, defaultExpanded = true }: TurnGroupProps)
       {expanded && (
         <>
           {/* Placeholder sections (collapsed, greyed) */}
-          <CollapsedPlaceholder label="System Context" />
-          <CollapsedPlaceholder label="Conversation History" />
+          <CollapsedPlaceholder
+            label="System Context"
+            detail="System prompt content (tool definitions, instructions) is not stored in audit to minimize storage. Future: opt-in system prompt capture for debugging."
+          />
+          <CollapsedPlaceholder
+            label="Conversation History"
+            detail="Prior assistant/user exchanges before this turn are not stored in audit. Future: opt-in conversation context capture with configurable depth."
+          />
 
           {/* Call cards */}
           <div className="px-4 pb-3 pt-2 space-y-2">

@@ -45,7 +45,7 @@ export function AuditHistory() {
   const [callType, setCallType] = useState('')
   const [signal, setSignal] = useState('')
   const [range, setRange] = useState<TimeRange>('24h')
-  const [viewMode, setViewMode] = useState<ViewMode>('grouped')
+  const [viewMode, setViewMode] = useState<ViewMode>('flat')
   const [results, setResults] = useState<Entry[] | null>(null)
   const [cursor, setCursor] = useState<PaginationCursor | undefined>(undefined)
   const [loading, setLoading] = useState(false)
