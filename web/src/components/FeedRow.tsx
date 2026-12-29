@@ -275,7 +275,7 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
 
   return (
     <div
-      className="feed-row-hover"
+      className={expanded ? '' : 'feed-row-hover'}
       onClick={() => setExpanded(!expanded)}
       style={{
         position: 'relative',
