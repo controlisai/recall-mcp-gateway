@@ -1,5 +1,4 @@
-import { useRef, useMemo, useCallback, useState, useEffect, memo } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { useMemo, useState, useEffect, memo } from 'react'
 import { useFeedStore } from '@/stores/feed-store'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { FeedRow } from './FeedRow'
@@ -152,7 +151,7 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
             filters.showSystem || filters.showToolsList || filters.showModelInfrastructure
           } />
         ) : (
-          <VirtualFeedList
+          <SimpleFeedList
             flowGroups={flowGroups}
             toolCategories={toolCategories}
             showSensitive={filters.showSensitive}
@@ -164,7 +163,7 @@ export function FeedList({ searchOverride, onAgentClick }: FeedListProps) {
   )
 }
 
-const VirtualFeedList = memo(function VirtualFeedList({
+const SimpleFeedList = memo(function SimpleFeedList({
   flowGroups,
   toolCategories,
   showSensitive,
@@ -175,55 +174,27 @@ const VirtualFeedList = memo(function VirtualFeedList({
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
 }) {
-  const parentRef = useRef<HTMLDivElement>(null)
-
-  const virtualizer = useVirtualizer({
-    count: flowGroups.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: useCallback(() => 64, []),
-    overscan: 15,
-  })
-
   return (
-    <div ref={parentRef} style={{ height: '100%', overflow: 'auto' }}>
-      <div style={{
-        height: `${virtualizer.getTotalSize()}px`,
-        width: '100%', position: 'relative',
-      }}>
-        {virtualizer.getVirtualItems().map(virtualRow => {
-          const group = flowGroups[virtualRow.index]
-          const remeasure = () => virtualizer.measure()
-          return (
-            <div
-              key={group.id}
-              data-index={virtualRow.index}
-              ref={virtualizer.measureElement}
-              style={{
-                position: 'absolute', top: 0, left: 0, width: '100%',
-                transform: `translateY(${virtualRow.start}px)`,
-              }}
-            >
-              {group.entries.length === 1 ? (
-                <FeedRow
-                  entry={group.entries[0]}
-                  category={toolCategories.get(group.entries[0].tool)}
-                  showSensitive={showSensitive}
-                  onAgentClick={onAgentClick}
-                  onHeightChange={remeasure}
-                />
-              ) : (
-                <FlowGroupRow
-                  group={group}
-                  toolCategories={toolCategories}
-                  showSensitive={showSensitive}
-                  onAgentClick={onAgentClick}
-                  onHeightChange={remeasure}
-                />
-              )}
-            </div>
-          )
-        })}
-      </div>
+    <div style={{ height: '100%', overflow: 'auto' }}>
+      {flowGroups.map(group => (
+        <div key={group.id}>
+          {group.entries.length === 1 ? (
+            <FeedRow
+              entry={group.entries[0]}
+              category={toolCategories.get(group.entries[0].tool)}
+              showSensitive={showSensitive}
+              onAgentClick={onAgentClick}
+            />
+          ) : (
+            <FlowGroupRow
+              group={group}
+              toolCategories={toolCategories}
+              showSensitive={showSensitive}
+              onAgentClick={onAgentClick}
+            />
+          )}
+        </div>
+      ))}
     </div>
   )
 })
@@ -233,19 +204,13 @@ function FlowGroupRow({
   toolCategories,
   showSensitive,
   onAgentClick,
-  onHeightChange,
 }: {
   group: FlowGroup
   toolCategories: Map<string, string>
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
-  onHeightChange?: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const toggleExpanded = () => {
-    setExpanded(!expanded)
-    if (onHeightChange) requestAnimationFrame(onHeightChange)
-  }
   const hasErrors = group.entries.some(e => e.isError || e.decision === 'block')
   const totalLatency = group.entries.reduce((sum, e) => sum + (e.latencyMs || 0), 0)
   const toolChain = group.entries.map(e => e.tool).join(' → ')
@@ -254,7 +219,7 @@ function FlowGroupRow({
     <div>
       {/* Flow header */}
       <div
-        onClick={toggleExpanded}
+        onClick={() => setExpanded(!expanded)}
         style={{
           position: 'relative',
           display: 'grid', gridTemplateColumns: '10px 1fr auto',
@@ -321,7 +286,6 @@ function FlowGroupRow({
           showSensitive={showSensitive}
           isFlowChild
           onAgentClick={onAgentClick}
-          onHeightChange={onHeightChange}
         />
       ))}
     </div>
