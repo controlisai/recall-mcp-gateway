@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +33,14 @@ func min(a, b int) int {
 // automatic decompression. This allows us to forward the original Content-Encoding
 // header and compressed/uncompressed bytes as-is to downstream clients, acting as
 // a true transparent proxy.
+// agentTurnTracker tracks the last contextID per agent for retry detection.
+// Key: agentID, Value: contextID of last call.
+var agentTurnTracker sync.Map
+
+// agentRetryCounter tracks retry sequence per (agent, contextID).
+// Key: "agentID:contextID", Value: *int32 (atomic counter).
+var agentRetryCounter sync.Map
+
 var anthropicUpstreamClient = &http.Client{
 	Timeout: 1800 * time.Second, // 30min for extended thinking
 	Transport: &http.Transport{
@@ -214,50 +224,19 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			}
 		}
 
-		// 9. PII scan on messages (both modes) — user messages only
-		// Anthropic spec: system prompt is top-level field, messages[] contains conversation.
-		// If top-level system field exists: skip it, only scan messages[].
-		// If no top-level system field (Claude Code): system is embedded as large initial "user" messages.
-		//   Use size heuristic to skip system context (>1000 chars at conversation start).
-		const systemPromptLenThreshold = 1000 // system prompts are typically >1000 chars
+		// 9. PII scan — scan ONLY the LAST user message (current input), not conversation history.
+		// This prevents cumulative signal duplication where signals from prior turns
+		// (e.g., SSN mentioned 3 turns ago) appear on every subsequent call.
 		var signals []SignalEntry
 		if deps.Scanner != nil {
-			slog.Info("scanning messages",
-				"component", "anthropic_handler",
-				"total_messages", len(inspect.Messages),
-				"has_top_level_system", hasSystem,
-				"system_bytes", len(inspect.System),
-			)
-			seenActualUserMessage := false
-			for i, rawMsg := range inspect.Messages {
-				// In Anthropic format, system is a top-level field — messages[] only has user/assistant.
-				// Scan user messages only; skip assistant turns (prior context).
-				var rolePeek struct{ Role string `json:"role"` }
-				if json.Unmarshal(rawMsg, &rolePeek) != nil || rolePeek.Role != "user" {
-					slog.Info("skipping message", "component", "anthropic_handler", "index", i, "role", rolePeek.Role)
-					continue
-				}
-				text := extractAnthropicMessageText(rawMsg)
-				textLen := len(text)
-
-				// If top-level system field exists: Claude Code sent proper Anthropic format.
-				// In this case, all messages are conversation (no system prompt to skip).
-				// If no top-level system: Claude Code embedded system as large "user" message.
-				// Use size heuristic to skip it.
-				if !hasSystem && !seenActualUserMessage && textLen > systemPromptLenThreshold {
-					slog.Info("skipping embedded system prompt", "component", "anthropic_handler", "index", i, "text_len", textLen)
-					continue
-				}
-
-				// Mark that we've seen an actual user message (from here on, scan all user messages)
-				if textLen <= systemPromptLenThreshold {
-					seenActualUserMessage = true
-				}
-
-				slog.Info("scanning user message", "component", "anthropic_handler", "index", i, "text_len", textLen)
-				if text != "" {
-					signals = append(signals, deps.Scanner.ScanText(text)...)
-				}
+			lastUserText := extractLastUserMessage(inspect.Messages, 0) // 0 = no truncation
+			if lastUserText != "" {
+				slog.Info("scanning last user message",
+					"component", "anthropic_handler",
+					"total_messages", len(inspect.Messages),
+					"last_user_text_len", len(lastUserText),
+				)
+				signals = deps.Scanner.ScanText(lastUserText)
 			}
 		}
 
@@ -382,7 +361,8 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 
 		// Phase 1: Extract framework metadata for consolidated audit display
 		frameworkType := "claude-code"
-		contextID, groupingType, isSystemCall, retrySeq := extractAnthropicFrameworkMetadataLocal(body)
+		contextID, groupingType, isSystemCall, _ := extractAnthropicFrameworkMetadataLocal(body)
+		retrySeq := trackRetrySequence(agentID, contextID)
 
 		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
 			latencyMs:       latencyMs,
@@ -618,7 +598,7 @@ func extractLastUserMessage(msgs []json.RawMessage, limit int) string {
 		var msg struct{ Role string `json:"role"` }
 		if json.Unmarshal(msgs[i], &msg) == nil && msg.Role == "user" {
 			text := extractAnthropicMessageText(msgs[i])
-			if len(text) > limit {
+			if limit > 0 && len(text) > limit {
 				return text[:limit] + "…"
 			}
 			return text
@@ -989,24 +969,59 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 
 // extractAnthropicFrameworkMetadataLocal extracts framework context from the request body for multi-framework audit display.
 // Returns: contextID (hash), groupingType, isSystemCall (internal), retrySequence.
-// This is a local implementation to avoid import cycles. The full context is extracted in the wiring layer (main.go).
+// contextID is derived from system prompt + last user message text, so all calls within
+// the same conversation turn (same user input) share the same contextID.
+// isSystemCall is true when the last user message is unchanged from a previous call
+// (indicates an internal retry or cache check, not new user input).
 func extractAnthropicFrameworkMetadataLocal(body []byte) (string, string, bool, int) {
 	var req struct {
-		System   json.RawMessage `json:"system"`
-		Messages []struct {
-			Role string `json:"role"`
-		} `json:"messages"`
+		System   json.RawMessage   `json:"system"`
+		Messages []json.RawMessage `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return "", "conversation_turn", false, 0
 	}
 
-	// Generate simple context ID: hash of system + current input
+	// Find the last user message text for contextID hashing
+	lastUserText := extractLastUserMessage(req.Messages, 0)
+
+	// Generate contextID: hash of system prompt + last user message
+	// This groups all calls within the same conversation turn together
 	hash := sha256.New()
 	if len(req.System) > 0 {
 		hash.Write(req.System[:min(len(req.System), 1024)])
 	}
+	if lastUserText != "" {
+		hash.Write([]byte(lastUserText[:min(len(lastUserText), 512)]))
+	}
 	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
 
-	return contextID, "conversation_turn", false, 0 // isSystemCall=false (first call), retrySeq=0
+	// If no user messages at all, this is a system/internal call
+	if lastUserText == "" {
+		return contextID, "conversation_turn", true, 0
+	}
+
+	return contextID, "conversation_turn", false, 0
+}
+
+// trackRetrySequence detects if this call is a retry within the same conversation turn.
+// Returns retrySequence: 0 = first call in turn, 1+ = retry number.
+// Uses agentTurnTracker to compare current contextID with the agent's last call.
+func trackRetrySequence(agentID, contextID string) int {
+	retryKey := agentID + ":" + contextID
+
+	// Check if this is the same turn as the last call
+	prevCtx, existed := agentTurnTracker.Swap(agentID, contextID)
+
+	if existed && prevCtx.(string) == contextID {
+		// Same turn — increment retry counter
+		counterVal, _ := agentRetryCounter.LoadOrStore(retryKey, new(int32))
+		counter := counterVal.(*int32)
+		seq := int(atomic.AddInt32(counter, 1))
+		return seq
+	}
+
+	// New turn — reset retry counter
+	agentRetryCounter.Store(retryKey, new(int32))
+	return 0
 }
