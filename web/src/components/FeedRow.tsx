@@ -250,14 +250,6 @@ interface FeedRowProps {
   onAgentClick?: (agentId: string) => void
 }
 
-function navigateToRule(tool: string, server: string, action: string, agent?: string, isModel?: boolean) {
-  sessionStorage.setItem('prefillRule', JSON.stringify({
-    tool, server, action, reason: '', agent,
-    rule_type: isModel ? 'model' : 'mcp',
-  }))
-  window.location.hash = 'rules'
-}
-
 export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, showSensitive, onAgentClick }: FeedRowProps) {
   const [expanded, setExpanded] = useState(false)
 
@@ -275,7 +267,7 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
 
   return (
     <div
-      className={expanded ? '' : 'feed-row-hover'}
+      className=""
       onClick={() => setExpanded(!expanded)}
       style={{
         position: 'relative',
@@ -429,55 +421,10 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
       </div>
 
       {/* Hover actions (hidden when detail expanded) */}
-      {!expanded && <HoverActions entry={entry} />}
+      {/* Hover actions removed — same actions available in expanded detail panel */}
     </div>
   )
 })
 
-function HoverActions({ entry }: { entry: Entry }) {
-  if (entry.agentId === 'system') return null
-  const isModel = isModelCall(entry)
-
-  return (
-    <div
-      className="feed-hover-actions"
-      onClick={e => e.stopPropagation()}
-      style={{
-        display: 'none', gap: '4px', position: 'absolute', right: '8px', top: '6px',
-        background: 'var(--surface)', padding: '2px 4px', borderRadius: '4px',
-        border: '1px solid var(--border)',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.2)', zIndex: 5,
-      }}
-    >
-      <HoverBtn label="block" danger onClick={() => navigateToRule(entry.tool, entry.server, 'block', entry.agentId, isModel)} />
-      <HoverBtn label="rate limit" onClick={() => navigateToRule(entry.tool, entry.server, 'rate_limit', entry.agentId, isModel)} />
-      {!isModel && <HoverBtn label="inspect" onClick={() => navigateToRule(entry.tool, entry.server, 'require_approval', entry.agentId, false)} />}
-    </div>
-  )
-}
-
-function HoverBtn({ label, danger, onClick }: { label: string; danger?: boolean; onClick?: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        fontSize: '10px', fontWeight: 500, color: 'var(--muted)',
-        background: 'transparent', border: '1px solid var(--border)',
-        padding: '2px 7px', borderRadius: '3px', cursor: 'pointer',
-        whiteSpace: 'nowrap', transition: 'all 0.1s',
-      }}
-      onMouseEnter={e => {
-        const el = e.currentTarget
-        el.style.color = danger ? 'var(--red)' : 'var(--text)'
-        el.style.borderColor = danger ? 'var(--red)' : 'var(--muted)'
-      }}
-      onMouseLeave={e => {
-        const el = e.currentTarget
-        el.style.color = 'var(--muted)'
-        el.style.borderColor = 'var(--border)'
-      }}
-    >
-      {label}
-    </button>
-  )
-}
+// HoverActions removed — "Add block rule", "Add approval rule", "Add rate limit"
+// buttons are available inside the expanded detail panel (FeedDetail.tsx).
