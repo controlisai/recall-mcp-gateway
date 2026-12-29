@@ -38,6 +38,36 @@ export interface Entry {
   consentPhase?: string
   callType?: string    // "tool" (default) or "model"
   outcomeStatus?: string // SUCCESS | FAILURE | ERROR | ""
+  // Phase 1: Framework metadata
+  frameworkType?: string    // "anthropic", "openai", "ollama", "claude-code", "n8n", "langchain"
+  contextId?: string        // Conversation turn / execution context ID
+  groupingType?: string     // "conversation_turn", "dag_node", "agent_input", etc.
+  isSystemCall?: boolean    // true for system prompts, false for user messages
+  retrySequence?: number    // Sequence number for multi-round trips (MRTP)
+  // Phase 1: LLM-specific fields
+  model?: string            // Model name (e.g., "gpt-4", "claude-3-sonnet")
+  outboundModel?: string    // Actual model used if downgraded
+  provider?: string         // Provider name (e.g., "openai", "anthropic")
+  inputTokens?: number      // Prompt tokens
+  outputTokens?: number     // Completion tokens
+  cachedTokens?: number     // Cached tokens
+  cost?: number             // Cost in USD
+  promptPreview?: string    // Redacted prompt preview
+  responsePreview?: string  // Redacted response preview
+  billingMode?: string      // "api-key", "subscription-passthrough", etc.
+}
+
+export interface PaginationCursor {
+  timestamp: string
+  source?: string
+  totalOffset?: number
+  sources?: Record<string, number>
+}
+
+export interface ConsolidatedResult {
+  entries: Entry[]
+  nextCursor?: PaginationCursor
+  total: number
 }
 
 export interface ConnectionEvent {
