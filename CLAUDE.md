@@ -718,31 +718,43 @@ This ensures:
 
 ---
 
-## Audit Display & Governance Signals
+## Audit Display & Governance Signals (Shipped)
 
-**Signal scoping rule:** Governance signals (PII, credentials, SQL injection, etc.) MUST be scoped to the message that triggered them, NOT accumulated across the entire conversation.
+**Signal scoping rule:** PII scanner scans ONLY the last user message in the conversation, not all messages. Eliminates signal duplication from prior turns. Implementation in `anthropic_handler.go` uses `extractLastUserMessage(inspect.Messages, 0)`.
 
 **Current input detection:**
 - **Conversation-based (Claude, OpenAI, Ollama):** Last message with `role == "user"` in messages array
-- **DAG-based (n8n):** Node output in current execution context
-- **Agent-based (LangChain):** Agent input field (depends on agent type)
+- **DAG-based (n8n):** Node output in current execution context (Phase 3)
+- **Agent-based (LangChain):** Agent input field (Phase 3)
 
-**Audit entry emission:**
-When emitting an audit event, always include:
-- `IsFromCurrentInput` flag on each signal (true = fresh user message, false = history/system)
-- `ExecutionContext` metadata (which provider? conversation or DAG? is this an internal retry?)
-- `IsInternal` flag (true = retry/optimization, false = new user input)
+**Framework metadata on every audit entry:**
+- `contextId` — hash of system prompt + last user message (groups calls by conversation turn)
+- `retrySequence` — 0 for first call, 1+ for retries within same turn (per-agent sync.Map tracker)
+- `isSystemCall` — true when no user messages in request
+- `frameworkType` — "claude-code", "openai", "ollama", etc.
+- `promptPreview` / `responsePreview` — first 200 chars, redacted by backend
 
-**Dashboard display (Option A - Grouped Feed):**
-1. Group calls by user input session (last message count where user message was added)
-2. Collapse system context and conversation history (grey, 50% opacity)
-3. Expand current turn calls (normal contrast)
-4. Show signals ONLY on entries where `IsFromCurrentInput == true`
-5. Redact sensitive content in prompt preview (show "here is my ssn ___" not full SSN)
-6. Display token counts separately per call (don't merge)
-7. Show cache visibility (native for Claude, nil for others)
+**Live feed display (Option A - Shipped):**
+1. `shouldShowSignals(entry)` gates signal rendering — signals hidden on retries/internal calls
+2. `buildFlowGroups()` groups by contextId (falls back to 10s time-window for entries without contextId)
+3. `callLabelBadge()` shows "Internal" or "Retry #N" badge on model calls
+4. FlowGroupRow header shows "Turn: {prompt preview}" for contextId groups
+5. FeedDetail shows "Role: User message/Internal/Retry #N" and "Context: {contextId}" in metadata
+6. Hover action buttons removed from list view — available in expanded detail panel only
+
+**Audit History display (Shipped):**
+1. Grouped view: TurnGroupCard → CollapsedPlaceholder (System Context, History) → CallCards
+2. Flat view toggle: [Grouped] [Flat] view mode
+3. Consolidation endpoint: `GET /admin/v1/audit/entries` with framework/callType/signal/agent filtering, cursor pagination
+4. CSV export with framework metadata (always flat regardless of view mode)
+
+**Shared utilities** (`web/src/lib/audit-grouping.ts`):
+- `groupEntriesByTurn()` — client-side grouping by contextId
+- `shouldShowSignals()` — checks isSystemCall and retrySequence
+- `getCallLabel()` — returns "User message" / "Internal" / "Retry #N"
 
 **Detailed plan:** See `docs/plan-audit-display-abstraction.md`
+**Next phases:** Ollama (Phase 2), n8n + LangChain (Phase 3), Dashboard Enhancements (Phase 4)
 
 ---
 
