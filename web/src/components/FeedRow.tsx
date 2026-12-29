@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useState, useCallback } from 'react'
 import { Cpu } from 'lucide-react'
 import type { Entry } from '@/lib/types'
 import { shouldShowSignals, getCallLabel } from '@/lib/audit-grouping'
@@ -248,10 +248,17 @@ interface FeedRowProps {
   isFlowChild?: boolean
   showSensitive?: boolean
   onAgentClick?: (agentId: string) => void
+  onHeightChange?: () => void
 }
 
-export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, showSensitive, onAgentClick }: FeedRowProps) {
+export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, showSensitive, onAgentClick, onHeightChange }: FeedRowProps) {
   const [expanded, setExpanded] = useState(false)
+
+  const toggleExpanded = useCallback(() => {
+    setExpanded(prev => !prev)
+    // Trigger virtualizer re-measure after DOM update
+    if (onHeightChange) requestAnimationFrame(onHeightChange)
+  }, [onHeightChange])
 
   const isSystem = entry.agentId === 'system' || entry.tool === '(server-lifecycle)'
   const isModel = isModelCall(entry)
@@ -268,7 +275,7 @@ export const FeedRow = memo(function FeedRow({ entry, category, isFlowChild, sho
   return (
     <div
       className=""
-      onClick={() => setExpanded(!expanded)}
+      onClick={toggleExpanded}
       style={{
         position: 'relative',
         display: 'grid',

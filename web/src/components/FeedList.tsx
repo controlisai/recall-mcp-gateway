@@ -192,6 +192,7 @@ const VirtualFeedList = memo(function VirtualFeedList({
       }}>
         {virtualizer.getVirtualItems().map(virtualRow => {
           const group = flowGroups[virtualRow.index]
+          const remeasure = () => virtualizer.measure()
           return (
             <div
               key={group.id}
@@ -208,6 +209,7 @@ const VirtualFeedList = memo(function VirtualFeedList({
                   category={toolCategories.get(group.entries[0].tool)}
                   showSensitive={showSensitive}
                   onAgentClick={onAgentClick}
+                  onHeightChange={remeasure}
                 />
               ) : (
                 <FlowGroupRow
@@ -215,6 +217,7 @@ const VirtualFeedList = memo(function VirtualFeedList({
                   toolCategories={toolCategories}
                   showSensitive={showSensitive}
                   onAgentClick={onAgentClick}
+                  onHeightChange={remeasure}
                 />
               )}
             </div>
@@ -230,13 +233,19 @@ function FlowGroupRow({
   toolCategories,
   showSensitive,
   onAgentClick,
+  onHeightChange,
 }: {
   group: FlowGroup
   toolCategories: Map<string, string>
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
+  onHeightChange?: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const toggleExpanded = () => {
+    setExpanded(!expanded)
+    if (onHeightChange) requestAnimationFrame(onHeightChange)
+  }
   const hasErrors = group.entries.some(e => e.isError || e.decision === 'block')
   const totalLatency = group.entries.reduce((sum, e) => sum + (e.latencyMs || 0), 0)
   const toolChain = group.entries.map(e => e.tool).join(' → ')
@@ -245,7 +254,7 @@ function FlowGroupRow({
     <div>
       {/* Flow header */}
       <div
-        onClick={() => setExpanded(!expanded)}
+        onClick={toggleExpanded}
         style={{
           position: 'relative',
           display: 'grid', gridTemplateColumns: '10px 1fr auto',
@@ -312,6 +321,7 @@ function FlowGroupRow({
           showSensitive={showSensitive}
           isFlowChild
           onAgentClick={onAgentClick}
+          onHeightChange={onHeightChange}
         />
       ))}
     </div>
