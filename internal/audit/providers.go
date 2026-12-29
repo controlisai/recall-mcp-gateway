@@ -335,7 +335,13 @@ func (p *OpenAIContextProvider) generateContextID(systemCtx, currentInput *Messa
 }
 
 // extractTextFromContent handles both string and []ContentPart formats.
+// Canonical implementation: supports strings and arrays of content blocks (text/image/etc).
+// Also used by anthropic_handler.go via this same logic.
 func extractTextFromContent(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+
 	// Try string first
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -350,7 +356,10 @@ func extractTextFromContent(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &parts) == nil {
 		var result string
 		for _, p := range parts {
-			if p.Type == "text" {
+			if p.Type == "text" && p.Text != "" {
+				if result != "" {
+					result += " "
+				}
 				result += p.Text
 			}
 		}

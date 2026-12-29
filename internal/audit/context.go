@@ -88,8 +88,10 @@ type FrameworkSearchFilter struct {
 
 // PaginationCursor encodes position for merged cursor-based pagination across multiple sources.
 type PaginationCursor struct {
-	Timestamp   time.Time `json:"timestamp"`
-	Source      string    `json:"source"`      // "claude-code" or "calls"
-	Offset      int       `json:"offset"`      // position within source
-	TotalOffset int       `json:"totalOffset"` // global position for counting
+	Timestamp   time.Time      `json:"timestamp"`
+	Source      string         `json:"source"`      // legacy: single source, kept for backward compat
+	Offset      int            `json:"offset"`      // legacy: position within single source
+	TotalOffset int            `json:"totalOffset"` // global position for counting
+	// Multi-source tracking (new, for framework consolidation)
+	Sources     map[string]int `json:"sources,omitempty"` // "claude-code" -> offset, "calls" -> offset
 }

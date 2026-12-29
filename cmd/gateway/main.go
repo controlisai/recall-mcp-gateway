@@ -1325,6 +1325,10 @@ func main() {
 		}).RegisterRoutes(mux)
 	}
 
+	// Consolidation handler for unified audit feed across frameworks (Phase 1)
+	consolidationHandler := admin.NewConsolidationHandler(auditor, slog.Default())
+	mux.Handle("/admin/v1/audit/entries", consolidationHandler)
+
 	// Insights handler — after model proxy setup so modelRegistry and providerCircuits are available
 	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
 		Tracker: tracker, Profiler: proxyServer.Profiler(),
@@ -1377,6 +1381,10 @@ func main() {
 		// Wire dashboard session validation into admin handlers
 		approvalHandlers.SessionValidator = dash.IsValidSession
 		rulesHandlers.SetSessionValidator(dash.IsValidSession)
+		consolidationHandler.SetAuth(cfg.Proxy.Approval.AdminKey, dash.IsValidSession)
+	} else {
+		// No dashboard: consolidation handler uses adminKey only
+		consolidationHandler.SetAuth(cfg.Proxy.Approval.AdminKey, nil)
 	}
 
 	// Parse body size limit
