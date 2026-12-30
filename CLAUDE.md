@@ -28,6 +28,8 @@ internal/
   models/                    Model proxy — OpenAI-compatible /v1/chat/completions +
                              Anthropic-native /v1/messages passthrough for Claude Code.
                              Provider adapters (OpenAI, Anthropic, Ollama), registry, cost calc.
+                             UsageSummary includes cached tokens, errors, latency, status breakdown.
+                             ModelUsageErrorBreakdown categorizes errors from model_usage table.
     openai/                  OpenAI adapter (passthrough + response parsing)
     anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
     ollama/                  Ollama adapter (OpenAI-compat passthrough)
