@@ -114,6 +114,7 @@ export interface ServerConfig {
     caCert?: string
     issuer?: string
     insecureSkipVerify?: boolean
+    additionalHeaders?: Record<string, string>
   }
   serverType?: string
   mcpHeaderMode?: string

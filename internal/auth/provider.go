@@ -55,9 +55,10 @@ type Config struct {
 	Scopes       []string          `yaml:"scopes,omitempty" json:"scopes,omitempty"`              // OAuth scopes
 	ClientCert   string            `yaml:"client_cert,omitempty" json:"clientCert,omitempty"`     // mTLS client certificate path
 	ClientKey    string            `yaml:"client_key,omitempty" json:"clientKey,omitempty"`       // mTLS client private key path
-	CACert             string `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // CA cert for server verification (file path, inline PEM, or ${ENV_VAR})
-	Issuer             string `yaml:"issuer,omitempty" json:"issuer,omitempty"`              // expected JWT issuer for iss validation (oauth_client_credentials)
-	InsecureSkipVerify bool   // disable upstream TLS certificate verification
+	CACert             string            `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // CA cert for server verification (file path, inline PEM, or ${ENV_VAR})
+	Issuer             string            `yaml:"issuer,omitempty" json:"issuer,omitempty"`              // expected JWT issuer for iss validation (oauth_client_credentials)
+	AdditionalHeaders  map[string]string // extra secret headers sent alongside any auth type
+	InsecureSkipVerify bool              // disable upstream TLS certificate verification
 }
 
 // NewProvider creates an auth provider from config.
@@ -141,6 +142,16 @@ func NewProvider(cfg *Config) (Provider, error) {
 
 	default:
 		return nil, fmt.Errorf("auth: unsupported type %q", cfg.Type)
+	}
+
+	// Wrap with additional secret headers if configured (Layer 2).
+	// Goes before TLS wrap so the wrapper chain is: TLS → headerMerge → base provider.
+	if len(cfg.AdditionalHeaders) > 0 {
+		expanded := make(map[string]string, len(cfg.AdditionalHeaders))
+		for k, v := range cfg.AdditionalHeaders {
+			expanded[k] = ExpandEnv(v)
+		}
+		p = &headerMergeWrapper{Provider: p, extra: expanded}
 	}
 
 	// Wrap non-TransportProvider with custom TLS if skip-verify or CA cert is configured.
@@ -228,6 +239,24 @@ type tlsTransportWrapper struct {
 }
 
 func (w *tlsTransportWrapper) HTTPClient() *http.Client { return w.client }
+
+// headerMergeWrapper merges additional secret headers into the base provider's headers.
+// Layer 2 (extra secrets) is applied first, then Layer 3 (auth-specific) wins on conflict.
+type headerMergeWrapper struct {
+	Provider
+	extra map[string]string // env-expanded at construction time
+}
+
+func (w *headerMergeWrapper) Headers(ctx context.Context) map[string]string {
+	m := make(map[string]string, len(w.extra))
+	for k, v := range w.extra {
+		m[k] = v // Layer 2: additional secret headers
+	}
+	for k, v := range w.Provider.Headers(ctx) {
+		m[k] = v // Layer 3: auth-specific headers win on conflict
+	}
+	return m
+}
 
 // ExpandEnv replaces ${VAR} patterns in s with environment variable values.
 // Only ${VAR} syntax is supported (not $VAR). Unknown variables resolve to empty string.

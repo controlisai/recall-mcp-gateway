@@ -20,7 +20,7 @@ Our add-server form has 5 fields (name, transport, URL, server type, auth). Bifr
 
 | # | Feature | Backend | UI | Status |
 |---|---|---|---|---|
-| **P1-1** | Static headers in add/edit form | `ServerConfig.Headers` exists | Not exposed in form | Not started |
+| **P1-1** | Three-layer header system | 3 layers: metadata + extra secrets + auth | Form + merge + redact | **SHIPPED** |
 | **P1-2** | URL env var expansion | Auth fields support `${VAR}`, URL doesn't | N/A (backend fix) | Not started |
 | **P1-3** | mcpHeaderMode dropdown | 3 modes supported (passthrough/generate/managed) | Form state exists but no control rendered | Not started |
 | **P1-4** | Server config detail display | All data available via API | Config tab shows only transport + era + tool count | Not started |
@@ -221,13 +221,16 @@ cd web && npx tsc --noEmit
 
 ---
 
-## P1-1: Static Headers in Form
+## P1-1: Three-Layer Header System
 
-**Status:** Not started — spec pending
+**Status:** SHIPPED (feat/optimization)
 
-**Problem:** `ServerConfig.Headers` (non-auth headers sent with every request) is a backend feature not exposed in the add/edit form. Users who need headers like `X-Tenant-Id` can't set them via dashboard.
+**Solution:** Three-layer header merge with distinct security treatment:
+- Layer 1: `ServerConfig.Headers` — non-auth metadata, plaintext in API, logged in audit
+- Layer 2: `ServerAuthConfig.AdditionalHeaders` — extra secret headers, redacted, works with any auth type
+- Layer 3: Auth-specific (Bearer/OAuth/mTLS/Headers provider) — handled by existing auth system
 
-**Direction:** Add a key-value editor in the form below auth. Similar to Bifrost's "Headers" section. Separate from auth headers.
+`headerMergeWrapper` in `auth/provider.go` merges Layer 2 into provider. `buildMergedHeaderFunc` in `client.go` merges Layer 1 underneath. Auth wins on conflict. Legacy backward compat: `cfg.Headers` without `cfg.Auth` still creates HeadersProvider (legacy YAML configs).
 
 ---
 

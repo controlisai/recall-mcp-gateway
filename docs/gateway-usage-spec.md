@@ -49,6 +49,12 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 
 **Server config fields:** `name` (required), `description` (optional, shown in dashboard list + config tab), `url`, `transport` (http/sse/stdio), `command`+`args`+`env` (stdio), `auth`, `serverType`, `mcpHeaderMode`, `toolAnnotations`.
 
+**Server headers** (3 layers, all sent on every request):
+- `headers: {...}` (top-level, non-auth) — metadata like `X-Tenant-Id`. NOT redacted. Only active as metadata when `auth` block is present (otherwise treated as legacy auth headers).
+- `auth.additionalHeaders: {...}` — extra secret headers alongside any auth type. Redacted to `"****"` in GET responses.
+- Auth-specific headers (Bearer, OAuth, etc.) — handled by the auth provider.
+Layer 1 (metadata) → Layer 2 (extra secrets) → Layer 3 (auth-specific, wins on conflict).
+
 **Server TLS config** (on `auth` object, works with all auth types):
 - `insecureSkipVerify: true` — skip TLS certificate verification (dev/staging only)
 - `caCert: "..."` — CA certificate for private PKI (inline PEM, file path, or `${ENV_VAR}`)

@@ -62,8 +62,9 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 		if tp, ok := provider.(auth.TransportProvider); ok {
 			opts = append(opts, transport.WithHTTPBasicClient(tp.HTTPClient()))
 		}
-		if provider.Name() != "none" {
-			opts = append(opts, transport.WithHTTPHeaderFunc(provider.Headers))
+		headerFunc := buildMergedHeaderFunc(cfg, provider)
+		if headerFunc != nil {
+			opts = append(opts, transport.WithHTTPHeaderFunc(headerFunc))
 		}
 		mcpClient, err = client.NewStreamableHttpClient(cfg.URL, opts...)
 		if err != nil {
@@ -157,8 +158,9 @@ func newSSEClient(ctx context.Context, cfg config.ServerConfig, provider auth.Pr
 	if tp, ok := provider.(auth.TransportProvider); ok {
 		sseOpts = append(sseOpts, transport.WithHTTPClient(tp.HTTPClient()))
 	}
-	if provider.Name() != "none" {
-		sseOpts = append(sseOpts, transport.WithHeaderFunc(provider.Headers))
+	headerFunc := buildMergedHeaderFunc(cfg, provider)
+	if headerFunc != nil {
+		sseOpts = append(sseOpts, transport.WithHeaderFunc(headerFunc))
 	}
 	c, err := client.NewSSEMCPClient(cfg.URL, sseOpts...)
 	if err != nil {
@@ -428,12 +430,11 @@ func newOAuthClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthCo
 }
 
 // buildAuthProvider creates an auth provider from server config.
-// Priority: structured Auth config > legacy Headers map > none.
+// Priority: structured Auth config > legacy Headers map (when no Auth) > none.
+// When both Auth and Headers are set, Auth handles authentication and Headers
+// become non-auth metadata (merged separately via buildMergedHeaderFunc).
 func buildAuthProvider(cfg config.ServerConfig) (auth.Provider, error) {
 	if cfg.Auth != nil {
-		if len(cfg.Headers) > 0 {
-			slog.Warn("both auth and headers configured; using auth (headers ignored)", "component", "client", "server", cfg.Name)
-		}
 		return auth.NewProvider(&auth.Config{
 			Type:               cfg.Auth.Type,
 			Token:              cfg.Auth.Token,
@@ -447,10 +448,12 @@ func buildAuthProvider(cfg config.ServerConfig) (auth.Provider, error) {
 			ClientCert:         cfg.Auth.ClientCert,
 			ClientKey:          cfg.Auth.ClientKey,
 			CACert:             cfg.Auth.CACert,
+			AdditionalHeaders:  cfg.Auth.AdditionalHeaders,
 			InsecureSkipVerify: cfg.Auth.InsecureSkipVerify,
 		})
 	}
 	// Backward compat: legacy headers map → HeadersProvider with env var expansion
+	// Only when no Auth block is configured — preserves existing YAML configs.
 	if len(cfg.Headers) > 0 {
 		expanded := make(map[string]string, len(cfg.Headers))
 		for k, v := range cfg.Headers {
@@ -459,6 +462,42 @@ func buildAuthProvider(cfg config.ServerConfig) (auth.Provider, error) {
 		return auth.NewProvider(&auth.Config{Type: "headers", Headers: expanded})
 	}
 	return &auth.NoneProvider{}, nil
+}
+
+// buildMergedHeaderFunc creates a header function that merges all 3 layers:
+// Layer 1 (non-auth metadata from cfg.Headers) → Layer 2+3 (auth provider headers).
+// Auth headers win on key collision. Returns nil if no headers to inject.
+func buildMergedHeaderFunc(cfg config.ServerConfig, provider auth.Provider) func(context.Context) map[string]string {
+	hasAuthHeaders := provider.Name() != "none"
+	// When Auth is configured, cfg.Headers become Layer 1 metadata (not legacy auth fallback)
+	hasMetadata := cfg.Auth != nil && len(cfg.Headers) > 0
+
+	if !hasAuthHeaders && !hasMetadata {
+		return nil
+	}
+
+	// Pre-expand metadata headers once at construction time
+	var metadata map[string]string
+	if hasMetadata {
+		metadata = make(map[string]string, len(cfg.Headers))
+		for k, v := range cfg.Headers {
+			metadata[k] = auth.ExpandEnv(v)
+		}
+		slog.Info("non-auth metadata headers configured", "component", "client", "server", cfg.Name, "count", len(metadata))
+	}
+
+	return func(ctx context.Context) map[string]string {
+		m := make(map[string]string)
+		// Layer 1: non-auth metadata (lowest priority)
+		for k, v := range metadata {
+			m[k] = v
+		}
+		// Layers 2+3: auth headers (additional secrets + auth-specific, win on conflict)
+		for k, v := range provider.Headers(ctx) {
+			m[k] = v
+		}
+		return m
+	}
 }
 
 func envSlice(env map[string]string) []string {

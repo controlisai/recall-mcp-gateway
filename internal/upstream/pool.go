@@ -911,6 +911,19 @@ func mergeAuth(existing *config.ServerConfig, newAuth *config.ServerAuthConfig) 
 		old.ClientKey = newAuth.ClientKey
 	}
 	old.CACert = newAuth.CACert // unconditional — empty string clears the CA cert
+	if newAuth.AdditionalHeaders != nil {
+		// Skip if all values are redacted placeholders (from GET config response)
+		hasRedacted := false
+		for _, v := range newAuth.AdditionalHeaders {
+			if v == "****" {
+				hasRedacted = true
+				break
+			}
+		}
+		if !hasRedacted {
+			old.AdditionalHeaders = newAuth.AdditionalHeaders
+		}
+	}
 	old.InsecureSkipVerify = newAuth.InsecureSkipVerify
 }
 

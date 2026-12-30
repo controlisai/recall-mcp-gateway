@@ -52,7 +52,13 @@ Interfaces: `Provider` (Headers/Name), `TransportProvider` (HTTPClient), `Refres
 
 **TLS configuration:** `InsecureSkipVerify bool` and `CACert string` on `ServerAuthConfig`. Both work with ALL auth types. `NewProvider()` handles TLS wrapping internally — `wrapTLSTransport()` builds a `tls.Config` with skip-verify and/or custom `RootCAs`. For mTLS, both flags are set directly on the mTLS `tls.Config`. `loadCACert()` supports inline PEM (`-----BEGIN...`), file path, and env var expansion (`${VAR}`). Skip-verify takes precedence over CA cert (CA is not loaded when skip-verify is on, with a warning log). Dashboard: amber warning for skip-verify, emerald indicator for custom CA.
 
-**Transport + headers coexistence:** `client.go` passes both `WithHTTPBasicClient` and `WithHTTPHeaderFunc` to mcp-go when both apply. mcp-go applies headerFunc to the request object first, then calls `httpClient.Do()`. This means custom transports (mTLS, insecure TLS, custom CA) and auth headers (bearer, oauth) work together.
+**Three-layer header system:** Headers flow through 3 layers with priority:
+- **Layer 1 (metadata):** `ServerConfig.Headers` — non-secret metadata (X-Tenant-Id, etc.). NOT redacted. Merged in `buildMergedHeaderFunc()` in `client.go`. Only active when `cfg.Auth` is set (otherwise legacy fallback treats them as auth headers).
+- **Layer 2 (extra secrets):** `ServerAuthConfig.AdditionalHeaders` — secret headers alongside any auth type. Redacted in API. Merged via `headerMergeWrapper` in `auth/provider.go` (wraps base provider before TLS wrap).
+- **Layer 3 (auth-specific):** Bearer token, OAuth, mTLS, etc. — handled by existing auth providers.
+Merge order: Layer 1 (base) → Layer 2 → Layer 3 (wins on conflict). All 3 layers reach the upstream request via a single `WithHTTPHeaderFunc` closure.
+
+**Transport + headers coexistence:** `client.go` passes both `WithHTTPBasicClient` and `WithHTTPHeaderFunc` to mcp-go when both apply. mcp-go applies headerFunc to the request object first, then calls `httpClient.Do()`. This means custom transports (mTLS, insecure TLS, custom CA) and all header layers work together.
 
 ## Auth & Security Features
 

@@ -131,6 +131,8 @@ interface AddServerFormState {
   mcpHeaderMode: string
   insecureSkipVerify: boolean
   caCert: string
+  additionalAuthHeaders: string
+  serverHeaders: string
 }
 
 interface ServerTemplate {
@@ -165,6 +167,8 @@ const emptyForm: AddServerFormState = {
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
   insecureSkipVerify: false,
   caCert: '',
+  additionalAuthHeaders: '',
+  serverHeaders: '',
 }
 
 export function ServersList() {
@@ -246,6 +250,8 @@ export function ServersList() {
         mtlsCa: cfg.auth?.caCert || '',
         insecureSkipVerify: cfg.auth?.insecureSkipVerify || false,
         caCert: cfg.auth?.caCert || '',
+        additionalAuthHeaders: cfg.auth?.additionalHeaders ? Object.entries(cfg.auth.additionalHeaders).map(([k, v]) => `${k}: ${v}`).join('\n') : '',
+        serverHeaders: cfg.headers ? Object.entries(cfg.headers).map(([k, v]) => `${k}: ${v}`).join('\n') : '',
       })
       setEditingServer(name)
       setShowForm(true)
@@ -328,6 +334,22 @@ export function ServersList() {
       if (form.insecureSkipVerify) cfg.auth.insecureSkipVerify = true
       // Always send caCert (empty string clears it on the backend)
       if (!form.insecureSkipVerify) cfg.auth.caCert = form.caCert.trim()
+      // Additional auth headers (secrets, redacted)
+      if (form.additionalAuthHeaders.trim()) {
+        cfg.auth.additionalHeaders = {}
+        for (const line of form.additionalAuthHeaders.split('\n')) {
+          const colon = line.indexOf(':')
+          if (colon > 0) cfg.auth.additionalHeaders[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
+        }
+      }
+    }
+    // Non-auth metadata headers (plaintext, not secrets)
+    if (form.serverHeaders.trim()) {
+      cfg.headers = {}
+      for (const line of form.serverHeaders.split('\n')) {
+        const colon = line.indexOf(':')
+        if (colon > 0) cfg.headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
+      }
     }
     return cfg
   }
@@ -1019,6 +1041,40 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
             </div>
           </>
         )}
+
+        {/* Additional Auth Headers — secrets, redacted in API (Layer 2) */}
+        {form.authType !== 'none' && (
+          <div className="space-y-2 pt-2">
+            <Label className="text-xs font-medium">Additional Auth Headers <span className="font-normal text-muted-foreground">(optional, secrets)</span></Label>
+            <textarea
+              value={form.additionalAuthHeaders}
+              onChange={e => setForm(f => ({ ...f, additionalAuthHeaders: e.target.value }))}
+              placeholder={"x-internal-key: sk-secret-value\nx-custom-auth: token123"}
+              rows={2}
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs font-mono resize-y min-h-[48px] placeholder:text-muted-foreground/50"
+            />
+            <p className="text-xs text-muted-foreground">
+              Secret headers sent alongside {form.authType} auth. Values are redacted in API responses.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Additional Headers — non-secret metadata (Layer 1) */}
+      <div className="px-6 pb-4">
+        <div className="text-xs font-semibold text-muted-foreground mb-3">Additional Headers</div>
+        <div className="space-y-2">
+          <textarea
+            value={form.serverHeaders}
+            onChange={e => setForm(f => ({ ...f, serverHeaders: e.target.value }))}
+            placeholder={"X-Tenant-Id: acme-corp\nX-Environment: production"}
+            rows={2}
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs font-mono resize-y min-h-[48px] placeholder:text-muted-foreground/50"
+          />
+          <p className="text-xs text-muted-foreground">
+            Non-secret metadata headers sent with every request. Visible in API responses and audit logs.
+          </p>
+        </div>
       </div>
 
       {/* Footer */}

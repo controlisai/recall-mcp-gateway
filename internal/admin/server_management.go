@@ -318,6 +318,13 @@ func redactConfig(cfg config.ServerConfig) config.ServerConfig {
 		}
 		authCopy.Headers = masked
 	}
+	if len(authCopy.AdditionalHeaders) > 0 {
+		masked := make(map[string]string, len(authCopy.AdditionalHeaders))
+		for k := range authCopy.AdditionalHeaders {
+			masked[k] = "****"
+		}
+		authCopy.AdditionalHeaders = masked
+	}
 	redacted.Auth = &authCopy
 	return redacted
 }
