@@ -60,6 +60,8 @@ Merge order: Layer 1 (base) → Layer 2 → Layer 3 (wins on conflict). All 3 la
 
 **Transport + headers coexistence:** `client.go` passes both `WithHTTPBasicClient` and `WithHTTPHeaderFunc` to mcp-go when both apply. mcp-go applies headerFunc to the request object first, then calls `httpClient.Do()`. This means custom transports (mTLS, insecure TLS, custom CA) and all header layers work together.
 
+**Env var expansion (`${VAR}` syntax):** Expanded at `NewClient()` time (runtime), never written back to `pool.configs[]`. This preserves templates in DB/API responses and allows fresh DNS resolution on reconnect. Expanded fields: `URL` (all transports), `Command` and `Args` (stdio), `Env` values (stdio subprocess), all auth fields. Uses `auth.ExpandEnv()` which only handles `${VAR}` syntax (not bare `$VAR`).
+
 ## Auth & Security Features
 
 - External AS JWT validation (RS256/ES256, JWKS cache with stale fallback, full claim validation: aud/iss/exp/nbf/sub/act/may_act)

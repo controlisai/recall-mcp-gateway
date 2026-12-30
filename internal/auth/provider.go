@@ -117,7 +117,7 @@ func NewProvider(cfg *Config) (Provider, error) {
 			ClientID:       clientID,
 			ClientSecret:   clientSecret,
 			Scopes:         cfg.Scopes,
-			ExpectedIssuer: cfg.Issuer,
+			ExpectedIssuer: ExpandEnv(cfg.Issuer),
 		})
 
 	case "mtls":

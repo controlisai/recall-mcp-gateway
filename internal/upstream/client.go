@@ -41,7 +41,12 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 	switch cfg.Transport {
 	case "stdio":
 		env := envSlice(cfg.Env)
-		mcpClient, err = client.NewStdioMCPClient(cfg.Command, env, cfg.Args...)
+		cmd := auth.ExpandEnv(cfg.Command)
+		expandedArgs := make([]string, len(cfg.Args))
+		for i, a := range cfg.Args {
+			expandedArgs[i] = auth.ExpandEnv(a)
+		}
+		mcpClient, err = client.NewStdioMCPClient(cmd, env, expandedArgs...)
 		if err != nil {
 			return nil, fmt.Errorf("stdio client for %s: %w", cfg.Name, err)
 		}
@@ -66,7 +71,8 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 		if headerFunc != nil {
 			opts = append(opts, transport.WithHTTPHeaderFunc(headerFunc))
 		}
-		mcpClient, err = client.NewStreamableHttpClient(cfg.URL, opts...)
+		url := auth.ExpandEnv(cfg.URL)
+		mcpClient, err = client.NewStreamableHttpClient(url, opts...)
 		if err != nil {
 			// Check if this is actually an OAuth server
 			if needsOAuth(err) && oauth != nil {
@@ -162,7 +168,8 @@ func newSSEClient(ctx context.Context, cfg config.ServerConfig, provider auth.Pr
 	if headerFunc != nil {
 		sseOpts = append(sseOpts, transport.WithHeaderFunc(headerFunc))
 	}
-	c, err := client.NewSSEMCPClient(cfg.URL, sseOpts...)
+	url := auth.ExpandEnv(cfg.URL)
+	c, err := client.NewSSEMCPClient(url, sseOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +396,8 @@ func (c *Client) RefreshTools(ctx context.Context) error {
 }
 
 func newOAuthClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnector) (*Client, error) {
-	mcpClient, err := oauth.Connect(ctx, cfg.Name, cfg.URL)
+	url := auth.ExpandEnv(cfg.URL)
+	mcpClient, err := oauth.Connect(ctx, cfg.Name, url)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +415,7 @@ func newOAuthClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthCo
 			tokenStore := NewFileTokenStore(cfg.Name)
 			tokenStore.SaveToken(ctx, nil) // clear the stale token
 			// Retry — Connect will now trigger the browser flow since no token exists
-			mcpClient2, err2 := oauth.Connect(ctx, cfg.Name, cfg.URL)
+			mcpClient2, err2 := oauth.Connect(ctx, cfg.Name, url)
 			if err2 != nil {
 				return nil, fmt.Errorf("oauth re-auth for %s: %w", cfg.Name, err2)
 			}
@@ -506,7 +514,7 @@ func envSlice(env map[string]string) []string {
 	}
 	result := make([]string, 0, len(env))
 	for k, v := range env {
-		result = append(result, fmt.Sprintf("%s=%s", k, v))
+		result = append(result, fmt.Sprintf("%s=%s", k, auth.ExpandEnv(v)))
 	}
 	return result
 }

@@ -21,7 +21,7 @@ Our add-server form has 5 fields (name, transport, URL, server type, auth). Bifr
 | # | Feature | Backend | UI | Status |
 |---|---|---|---|---|
 | **P1-1** | Three-layer header system | 3 layers: metadata + extra secrets + auth | Form + merge + redact | **SHIPPED** |
-| **P1-2** | URL env var expansion | Auth fields support `${VAR}`, URL doesn't | N/A (backend fix) | Not started |
+| **P1-2** | Env var expansion (URL, Command, Args, Env) | Runtime expansion in `NewClient()` | N/A (backend only) | **SHIPPED** |
 | **P1-3** | mcpHeaderMode dropdown | 3 modes supported (passthrough/generate/managed) | Form state exists but no control rendered | Not started |
 | **P1-4** | Server config detail display | All data available via API | Config tab shows only transport + era + tool count | Not started |
 
@@ -234,13 +234,13 @@ cd web && npx tsc --noEmit
 
 ---
 
-## P1-2: URL Env Var Expansion
+## P1-2: Env Var Expansion for Server Config Fields
 
-**Status:** Not started — spec pending
+**Status:** SHIPPED (feat/optimization)
 
-**Problem:** Auth fields support `${VAR}` expansion but `ServerConfig.URL` does not. Breaks container deployments.
+**Solution:** Runtime expansion at `NewClient()` time using `auth.ExpandEnv()`. Never writes back to `pool.configs[]` — templates preserved in DB and API responses. Expanded fields: `URL` (HTTP, SSE, OAuth paths), `Command` (stdio), `Args` elements (stdio), `Env` values (stdio subprocess), `Issuer` (OAuth).
 
-**Direction:** Add `cfg.URL` to `expandSecrets()` in config.go. One-line fix.
+**Key design decision:** NOT expanded at parse time (`expandSecrets`) because: (1) resolved secrets would leak through `GET /admin/v1/servers/config` which only redacts `Auth.*` fields, (2) dynamic DNS failover via env var rotation wouldn't work, (3) DB would store environment-specific resolved values.
 
 ---
 

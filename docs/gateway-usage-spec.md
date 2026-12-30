@@ -47,7 +47,7 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 - `GET /admin/v1/servers/schema-changes/{name}` — tool schema change history
 - `GET /admin/v1/servers/correlations/{name}` — cross-agent correlation
 
-**Server config fields:** `name` (required), `description` (optional, shown in dashboard list + config tab), `url`, `transport` (http/sse/stdio), `command`+`args`+`env` (stdio), `auth`, `serverType`, `mcpHeaderMode`, `toolAnnotations`.
+**Server config fields:** `name` (required), `description` (optional), `url`, `transport` (http/sse/stdio), `command`+`args`+`env` (stdio), `auth`, `serverType`, `mcpHeaderMode`, `toolAnnotations`. All string fields support `${ENV_VAR}` expansion (resolved at connection time, templates preserved in DB/API).
 
 **Server headers** (3 layers, all sent on every request):
 - `headers: {...}` (top-level, non-auth) — metadata like `X-Tenant-Id`. NOT redacted. Only active as metadata when `auth` block is present (otherwise treated as legacy auth headers).
