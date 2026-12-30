@@ -52,6 +52,8 @@ type ServerStatus struct {
 	Events             []ConnectionEvent `json:"events,omitempty"`
 	ServerEra          string            `json:"server_era,omitempty"`           // modern or legacy
 	lastKnownTools     []mcp.Tool        // preserved across idle close for registry
+	lastKnownResources []mcp.Resource    // preserved across idle close for API
+	lastKnownPrompts   []mcp.Prompt     // preserved across idle close for API
 	HeaderAnnotations  int               `json:"header_annotations,omitempty"`   // count of x-mcp-header annotated tools
 	AuthType           string            `json:"auth_type,omitempty"`            // none, bearer, basic, headers, oauth_client_credentials, mtls
 	InsecureSkipVerify bool              `json:"insecure_skip_verify,omitempty"` // TLS verification disabled
@@ -964,21 +966,31 @@ func (p *Pool) SchemaChanges(serverName string) []SchemaChange {
 }
 
 // ServerResources returns the discovered resources for a named server.
+// Falls back to last-known resources if the connection is idle-closed.
 func (p *Pool) ServerResources(name string) []mcp.Resource {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if c, ok := p.clients[name]; ok && c != nil {
 		return c.Resources
 	}
+	// Fallback: preserved from last connection
+	if s, ok := p.statuses[name]; ok {
+		return s.lastKnownResources
+	}
 	return nil
 }
 
 // ServerPrompts returns the discovered prompts for a named server.
+// Falls back to last-known prompts if the connection is idle-closed.
 func (p *Pool) ServerPrompts(name string) []mcp.Prompt {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if c, ok := p.clients[name]; ok && c != nil {
 		return c.Prompts
+	}
+	// Fallback: preserved from last connection
+	if s, ok := p.statuses[name]; ok {
+		return s.lastKnownPrompts
 	}
 	return nil
 }
@@ -1093,9 +1105,11 @@ func (p *Pool) startClientSubscription(c *Client) {
 		s.SupportsElicitation = caps.Elicitation != nil
 		s.SupportsCompletions = caps.Completions != nil
 
-		// Counts
+		// Counts + preserve across idle close
 		s.ResourceCount = len(c.Resources)
 		s.PromptCount = len(c.Prompts)
+		s.lastKnownResources = c.Resources
+		s.lastKnownPrompts = c.Prompts
 	}
 	p.mu.Unlock()
 
