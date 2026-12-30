@@ -597,17 +597,28 @@ func extractAnthropicMessageText(rawMsg json.RawMessage) string {
 	return ""
 }
 
-// extractLastUserMessage finds the last user-role message and returns first `limit` chars
+// extractLastUserMessage finds the last user-role message and returns first `limit` chars.
+// Skips synthetic messages injected by Claude Code (system-reminder, local-command) since
+// those are framework scaffolding, not actual user input.
 func extractLastUserMessage(msgs []json.RawMessage, limit int) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		var msg struct{ Role string `json:"role"` }
-		if json.Unmarshal(msgs[i], &msg) == nil && msg.Role == "user" {
-			text := extractAnthropicMessageText(msgs[i])
-			if limit > 0 && len(text) > limit {
-				return text[:limit] + "…"
-			}
-			return text
+		if json.Unmarshal(msgs[i], &msg) != nil || msg.Role != "user" {
+			continue
 		}
+		text := extractAnthropicMessageText(msgs[i])
+		trimmed := strings.TrimSpace(text)
+		// Skip Claude Code injected blocks that aren't real user input
+		if strings.HasPrefix(trimmed, "<system-reminder>") ||
+			strings.HasPrefix(trimmed, "<local-command") ||
+			strings.HasPrefix(trimmed, "<command-name>") ||
+			strings.HasPrefix(trimmed, "<task-notification>") {
+			continue
+		}
+		if limit > 0 && len(text) > limit {
+			return text[:limit] + "…"
+		}
+		return text
 	}
 	return ""
 }

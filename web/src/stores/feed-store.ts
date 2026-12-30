@@ -48,7 +48,13 @@ export const useFeedStore = create<FeedState>((set) => ({
 
   addEntry: (entry) =>
     set((state) => {
-      const entries = [entry, ...state.entries].slice(0, MAX_ENTRIES)
+      // Insert in timestamp-sorted position (newest first) instead of blind prepend.
+      // Handles out-of-order SSE delivery (slow LLM calls finishing after fast tool calls).
+      const prev = state.entries
+      const ts = entry.timestamp || ''
+      let insertAt = 0
+      while (insertAt < prev.length && prev[insertAt].timestamp >= ts) insertAt++
+      const entries = [...prev.slice(0, insertAt), entry, ...prev.slice(insertAt)].slice(0, MAX_ENTRIES)
       const totalCount = state.totalCount + 1
       const blocked = entry.decision === 'block' || entry.decision === 'rate_limited'
       const blockedCount = state.blockedCount + (blocked ? 1 : 0)

@@ -39,6 +39,8 @@ function buildFlowGroups(entries: Entry[]): FlowGroup[] {
 
   // Pass 1: contextId-based groups
   for (const [ctxId, bucket] of contextBuckets) {
+    // Sort bucket by timestamp (oldest first) for consistent ordering within a turn
+    bucket.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
     const primary = bucket.find(e => !e.isSystemCall && (e.retrySequence == null || e.retrySequence === 0)) || bucket[0]
     const preview = primary.promptPreview
     const turnLabel = preview
@@ -72,8 +74,12 @@ function buildFlowGroups(entries: Entry[]): FlowGroup[] {
     groups.push(current)
   }
 
-  // Sort all groups by first entry timestamp (newest first, matching feed order)
-  groups.sort((a, b) => b.entries[0].timestamp.localeCompare(a.entries[0].timestamp))
+  // Sort groups by latest entry timestamp (most recently active group first)
+  groups.sort((a, b) => {
+    const aLatest = a.entries[a.entries.length - 1].timestamp
+    const bLatest = b.entries[b.entries.length - 1].timestamp
+    return bLatest.localeCompare(aLatest)
+  })
 
   return groups
 }
