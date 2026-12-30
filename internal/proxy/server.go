@@ -1453,14 +1453,11 @@ func isUnknownToolError(err error) bool {
 	return strings.Contains(msg, "unknown tool") || strings.Contains(msg, "-32602")
 }
 
-// containsHeaderError detects upstream errors related to missing or invalid Mcp-Param-* headers.
+// containsHeaderError detects upstream errors specifically related to Mcp-Param-* headers.
+// Only matches errors that explicitly mention "mcp-param" to avoid false positives from
+// unrelated header errors (e.g., "content-type header missing").
 func containsHeaderError(msg string) bool {
-	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "mcp-param") {
-		return true
-	}
-	return strings.Contains(lower, "header") &&
-		(strings.Contains(lower, "missing") || strings.Contains(lower, "required") || strings.Contains(lower, "invalid"))
+	return strings.Contains(strings.ToLower(msg), "mcp-param")
 }
 
 func resultPreview(result *mcp.CallToolResult) string {

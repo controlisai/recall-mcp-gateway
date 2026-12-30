@@ -14,7 +14,7 @@
 //   Name: header-test
 //   Transport: http
 //   URL: http://localhost:3002/mcp
-//   MCP Header Mode: generate (or managed, or passthrough to compare)
+//   Mcp-Param-* headers are forwarded from the agent (passthrough)
 //
 
 const http = require("http");
@@ -266,5 +266,5 @@ server.listen(PORT, () => {
     }
   }
   console.log(`\nAdd to gateway: name=header-test, transport=http, url=http://localhost:${PORT}/mcp`);
-  console.log("Then test with different MCP Header Mode settings.\n");
+  console.log("Mcp-Param-* headers are forwarded from the agent to upstream.\n");
 });

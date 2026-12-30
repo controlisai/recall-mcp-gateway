@@ -137,6 +137,7 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 8. **Transport + headers coexist** — `WithHTTPBasicClient` and `WithHTTPHeaderFunc` are orthogonal in mcp-go; always pass both when needed
 9. **Recommend decoupled from models** — `Completer` interface in recommend/, adapter wired in main.go
 10. **Context extraction via leaf package** — `audit/framework/` has zero internal deps, avoids import cycle audit→store→models
+11. **Mcp-Param header passthrough** — agent's `Mcp-Param-*` headers forwarded to upstream unchanged. Gateway detects x-mcp-header annotations for observability but never re-generates or rewrites headers. `mcpHeaderMode` removed (was no-op)
 
 ## Module Path
 
