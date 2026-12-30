@@ -74,12 +74,15 @@ function buildFlowGroups(entries: Entry[]): FlowGroup[] {
     groups.push(current)
   }
 
-  // Sort groups by latest entry timestamp (most recently active group first)
-  groups.sort((a, b) => {
-    const aLatest = a.entries[a.entries.length - 1].timestamp
-    const bLatest = b.entries[b.entries.length - 1].timestamp
-    return bLatest.localeCompare(aLatest)
-  })
+  // Sort groups by newest entry timestamp (most recently active group first)
+  const newestTs = (g: FlowGroup) => {
+    let max = g.entries[0]?.timestamp || ''
+    for (const e of g.entries) {
+      if (e.timestamp > max) max = e.timestamp
+    }
+    return max
+  }
+  groups.sort((a, b) => newestTs(b).localeCompare(newestTs(a)))
 
   return groups
 }
