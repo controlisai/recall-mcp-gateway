@@ -1150,3 +1150,29 @@ export function fetchServerCorrelations(serverName: string) {
 export function fetchDecisionQualitySummary() {
   return apiFetch<DecisionQualitySummary>('/admin/v1/evals/decision-quality-summary')
 }
+
+// --- Server Resources and Prompts ---
+
+export interface McpResource {
+  uri: string
+  name: string
+  title?: string
+  description?: string
+  mimeType?: string
+  size?: number
+}
+
+export interface McpPrompt {
+  name: string
+  title?: string
+  description?: string
+  arguments?: Array<{ name: string; title?: string; description?: string; required?: boolean }>
+}
+
+export function fetchServerResources(name: string) {
+  return apiFetch<{ resources: McpResource[] }>(`/admin/v1/servers/resources/${encodeURIComponent(name)}`)
+}
+
+export function fetchServerPrompts(name: string) {
+  return apiFetch<{ prompts: McpPrompt[] }>(`/admin/v1/servers/prompts/${encodeURIComponent(name)}`)
+}

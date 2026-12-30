@@ -93,6 +93,23 @@ export interface Server {
   insecure_skip_verify?: boolean
   has_ca_cert?: boolean
   transport?: string
+  // Server identity fields (reported by upstream MCP server at connection time)
+  server_self_name?: string
+  server_version?: string
+  server_title?: string
+  server_description?: string
+  server_website_url?: string
+  server_instructions?: string
+  protocol_version?: string
+  // Capability flags
+  supports_resources?: boolean
+  supports_prompts?: boolean
+  supports_logging?: boolean
+  supports_elicitation?: boolean
+  supports_completions?: boolean
+  // Resource/prompt counts
+  resource_count?: number
+  prompt_count?: number
   events?: ConnectionEvent[]
 }
 

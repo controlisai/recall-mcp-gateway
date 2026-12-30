@@ -401,6 +401,50 @@ func (h *Handler) buildInitMessage() map[string]any {
 		if len(s.Events) > 0 {
 			srv["events"] = s.Events
 		}
+		// Server-reported identity
+		if s.ServerSelfName != "" {
+			srv["server_self_name"] = s.ServerSelfName
+		}
+		if s.ServerVersion != "" {
+			srv["server_version"] = s.ServerVersion
+		}
+		if s.ServerTitle != "" {
+			srv["server_title"] = s.ServerTitle
+		}
+		if s.ServerDescription != "" {
+			srv["server_description"] = s.ServerDescription
+		}
+		if s.ServerWebsiteURL != "" {
+			srv["server_website_url"] = s.ServerWebsiteURL
+		}
+		if s.ServerInstructions != "" {
+			srv["server_instructions"] = s.ServerInstructions
+		}
+		if s.ProtocolVersion != "" {
+			srv["protocol_version"] = s.ProtocolVersion
+		}
+		// Capabilities
+		if s.SupportsResources {
+			srv["supports_resources"] = true
+		}
+		if s.SupportsPrompts {
+			srv["supports_prompts"] = true
+		}
+		if s.SupportsLogging {
+			srv["supports_logging"] = true
+		}
+		if s.SupportsElicitation {
+			srv["supports_elicitation"] = true
+		}
+		if s.SupportsCompletions {
+			srv["supports_completions"] = true
+		}
+		if s.ResourceCount > 0 {
+			srv["resource_count"] = s.ResourceCount
+		}
+		if s.PromptCount > 0 {
+			srv["prompt_count"] = s.PromptCount
+		}
 		servers[i] = srv
 	}
 

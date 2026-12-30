@@ -25,10 +25,14 @@ import {
   fetchRulesConfig,
   createRule,
   deleteRule,
+  fetchServerResources,
+  fetchServerPrompts,
   type ServerConfig,
   type AgentConfig,
   type RuleEntry,
   type BaselineEntry,
+  type McpResource,
+  type McpPrompt,
 } from '@/lib/api'
 import ServerOperations from './ServerOpsCards'
 
@@ -564,6 +568,10 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
   const [popupPos, setPopupPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null)
+  const [showResourcesSheet, setShowResourcesSheet] = useState(false)
+  const [resources, setResources] = useState<McpResource[]>([])
+  const [showPromptsSheet, setShowPromptsSheet] = useState(false)
+  const [prompts, setPrompts] = useState<McpPrompt[]>([])
   const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
   // Fetch full server config on selection or after edit (sub-ms — reads from in-memory pool)
@@ -769,6 +777,126 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
           </div>
           </div>
 
+          {/* Row 2: Server Info + Capabilities — 2-column layout */}
+          <div className="grid grid-cols-2 gap-8 mb-7">
+            {/* Server Info — left column */}
+            <div>
+              <SectionHeader title="Server Info" description="Reported by the MCP server at connection time." />
+              <div className="divide-y divide-border/50">
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Name</span>
+                  <span className="font-mono text-foreground">{server.server_self_name || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Version</span>
+                  <span className="font-mono text-foreground">{server.server_version || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Title</span>
+                  <span className="font-mono text-foreground">{server.server_title || '—'}</span>
+                </div>
+                <div className="flex items-start justify-between py-2 text-xs gap-4">
+                  <span className="text-muted-foreground shrink-0">Description</span>
+                  <span className="font-mono text-foreground text-right">{server.server_description || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Website</span>
+                  {server.server_website_url
+                    ? <a href={server.server_website_url} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline font-mono text-xs truncate max-w-[65%]">{server.server_website_url}</a>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+                <div className="flex items-start justify-between py-2 text-xs gap-4">
+                  <span className="text-muted-foreground shrink-0">Instructions</span>
+                  {server.server_instructions ? (
+                    server.server_instructions.length > 100 ? (
+                      <details className="text-right">
+                        <summary className="cursor-pointer text-blue-500 hover:underline">Show more</summary>
+                        <span className="font-mono text-foreground block mt-1 text-left whitespace-pre-wrap">{server.server_instructions}</span>
+                      </details>
+                    ) : (
+                      <span className="font-mono text-foreground text-right">{server.server_instructions}</span>
+                    )
+                  ) : (
+                    <span className="font-mono text-muted-foreground">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Capabilities — right column */}
+            <div>
+              <SectionHeader title="Capabilities" description="MCP protocol features supported by this server." />
+              <div className="divide-y divide-border/50">
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Protocol</span>
+                  <span className="font-mono text-foreground">{server.protocol_version || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Tools</span>
+                  <span className="font-mono text-emerald-500">✓ {tools.length} tools</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Resources</span>
+                  {server.supports_resources ? (
+                    <span className="flex items-center gap-1">
+                      <span className="font-mono text-emerald-500">✓ {server.resource_count ?? 0} resources</span>
+                      <button
+                        onClick={() => {
+                          fetchServerResources(server.name)
+                            .then(r => { setResources(r.resources || []); setShowResourcesSheet(true) })
+                            .catch(() => { setResources([]); setShowResourcesSheet(true) })
+                        }}
+                        className="text-xs text-blue-500 hover:underline cursor-pointer ml-1"
+                      >View</button>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-muted-foreground">— not supported</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Prompts</span>
+                  {server.supports_prompts ? (
+                    <span className="flex items-center gap-1">
+                      <span className="font-mono text-emerald-500">✓ {server.prompt_count ?? 0} prompts</span>
+                      <button
+                        onClick={() => {
+                          fetchServerPrompts(server.name)
+                            .then(p => { setPrompts(p.prompts || []); setShowPromptsSheet(true) })
+                            .catch(() => { setPrompts([]); setShowPromptsSheet(true) })
+                        }}
+                        className="text-xs text-blue-500 hover:underline cursor-pointer ml-1"
+                      >View</button>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-muted-foreground">— not supported</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Logging</span>
+                  {server.supports_logging
+                    ? <span className="font-mono text-emerald-500">✓ supported</span>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Elicitation</span>
+                  {server.supports_elicitation
+                    ? <span className="font-mono text-emerald-500">✓ supported</span>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Completions</span>
+                  {server.supports_completions
+                    ? <span className="font-mono text-emerald-500">✓ supported</span>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Tools grouped by risk */}
           <div className="mb-5">
             <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk tier. Click a tool to manage governance." />
@@ -852,6 +980,56 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
               }}
             />
           )}
+
+          {/* Resources sheet */}
+          <Sheet open={showResourcesSheet} onOpenChange={open => { if (!open) setShowResourcesSheet(false) }}>
+            <SheetContent side="right" className="sm:max-w-xl overflow-y-auto p-0">
+              <SheetHeader className="px-6 pt-6 pb-4">
+                <SheetTitle>Resources — {server.name}</SheetTitle>
+                <SheetDescription>{resources.length} resource{resources.length !== 1 ? 's' : ''} discovered from upstream server.</SheetDescription>
+              </SheetHeader>
+              <div className="px-6 pb-6">
+                <div className="divide-y divide-border/50">
+                  {resources.map(r => (
+                    <div key={r.uri} className="py-3">
+                      <div className="font-mono text-xs text-foreground break-all">{r.uri}</div>
+                      <div className="text-xs text-muted-foreground mt-1">
+                        {r.name}{r.mimeType ? ` · ${r.mimeType}` : ''}{r.size != null ? ` · ${(r.size / 1024).toFixed(1)} KB` : ''}
+                      </div>
+                      {r.description && <div className="text-xs text-muted-foreground mt-0.5">{r.description}</div>}
+                    </div>
+                  ))}
+                  {resources.length === 0 && <div className="py-4 text-xs text-muted-foreground">No resources found.</div>}
+                </div>
+              </div>
+            </SheetContent>
+          </Sheet>
+
+          {/* Prompts sheet */}
+          <Sheet open={showPromptsSheet} onOpenChange={open => { if (!open) setShowPromptsSheet(false) }}>
+            <SheetContent side="right" className="sm:max-w-xl overflow-y-auto p-0">
+              <SheetHeader className="px-6 pt-6 pb-4">
+                <SheetTitle>Prompts — {server.name}</SheetTitle>
+                <SheetDescription>{prompts.length} prompt template{prompts.length !== 1 ? 's' : ''} discovered from upstream server.</SheetDescription>
+              </SheetHeader>
+              <div className="px-6 pb-6">
+                <div className="divide-y divide-border/50">
+                  {prompts.map(p => (
+                    <div key={p.name} className="py-3">
+                      <div className="font-mono text-xs font-medium text-foreground">{p.name}</div>
+                      {p.description && <div className="text-xs text-muted-foreground mt-0.5">{p.description}</div>}
+                      {p.arguments && p.arguments.length > 0 && (
+                        <div className="text-xs text-muted-foreground mt-1">
+                          Args: {p.arguments.map(a => `${a.name}${a.required ? '' : '?'}`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {prompts.length === 0 && <div className="py-4 text-xs text-muted-foreground">No prompts found.</div>}
+                </div>
+              </div>
+            </SheetContent>
+          </Sheet>
         </>
       )}
 

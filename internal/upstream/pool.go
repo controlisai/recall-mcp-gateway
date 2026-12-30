@@ -57,6 +57,26 @@ type ServerStatus struct {
 	InsecureSkipVerify bool              `json:"insecure_skip_verify,omitempty"` // TLS verification disabled
 	HasCACert          bool              `json:"has_ca_cert,omitempty"`          // custom CA certificate configured
 	Transport          string            `json:"transport,omitempty"`            // http, sse, stdio
+
+	// Server-reported identity (from initialize/discover)
+	ServerSelfName     string `json:"server_self_name,omitempty"`
+	ServerVersion      string `json:"server_version,omitempty"`
+	ServerTitle        string `json:"server_title,omitempty"`
+	ServerDescription  string `json:"server_description,omitempty"`
+	ServerWebsiteURL   string `json:"server_website_url,omitempty"`
+	ServerInstructions string `json:"server_instructions,omitempty"`
+	ProtocolVersion    string `json:"protocol_version,omitempty"`
+
+	// Capability flags
+	SupportsResources   bool `json:"supports_resources,omitempty"`
+	SupportsPrompts     bool `json:"supports_prompts,omitempty"`
+	SupportsLogging     bool `json:"supports_logging,omitempty"`
+	SupportsElicitation bool `json:"supports_elicitation,omitempty"`
+	SupportsCompletions bool `json:"supports_completions,omitempty"`
+
+	// Counts
+	ResourceCount int `json:"resource_count,omitempty"`
+	PromptCount   int `json:"prompt_count,omitempty"`
 }
 
 // Pool manages connections to multiple upstream MCP servers.
@@ -943,6 +963,26 @@ func (p *Pool) SchemaChanges(serverName string) []SchemaChange {
 	return result
 }
 
+// ServerResources returns the discovered resources for a named server.
+func (p *Pool) ServerResources(name string) []mcp.Resource {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if c, ok := p.clients[name]; ok && c != nil {
+		return c.Resources
+	}
+	return nil
+}
+
+// ServerPrompts returns the discovered prompts for a named server.
+func (p *Pool) ServerPrompts(name string) []mcp.Prompt {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if c, ok := p.clients[name]; ok && c != nil {
+		return c.Prompts
+	}
+	return nil
+}
+
 // Close shuts down all upstream connections with graceful drain.
 // Stops health check and idle checker, waits for in-flight calls (up to 10s), then closes.
 func (p *Pool) Close() {
@@ -1030,11 +1070,32 @@ func (p *Pool) startClientSubscription(c *Client) {
 			"annotated_tools", len(c.HeaderMap))
 	}
 
-	// Update server status with era and header annotation count.
+	// Update server status with server-reported metadata and capabilities.
 	p.mu.Lock()
 	if s, ok := p.statuses[c.ServerName]; ok {
 		s.ServerEra = c.ServerEra
 		s.HeaderAnnotations = len(c.HeaderMap)
+		s.ProtocolVersion = c.ProtocolVersion
+
+		// Server identity
+		s.ServerSelfName = c.ServerInfo.Name
+		s.ServerVersion = c.ServerInfo.Version
+		s.ServerTitle = c.ServerInfo.Title
+		s.ServerDescription = c.ServerInfo.Description
+		s.ServerWebsiteURL = c.ServerInfo.WebsiteURL
+		s.ServerInstructions = c.ServerInstructions
+
+		// Capabilities
+		caps := c.mcpClient.GetServerCapabilities()
+		s.SupportsResources = caps.Resources != nil
+		s.SupportsPrompts = caps.Prompts != nil
+		s.SupportsLogging = caps.Logging != nil
+		s.SupportsElicitation = caps.Elicitation != nil
+		s.SupportsCompletions = caps.Completions != nil
+
+		// Counts
+		s.ResourceCount = len(c.Resources)
+		s.PromptCount = len(c.Prompts)
 	}
 	p.mu.Unlock()
 

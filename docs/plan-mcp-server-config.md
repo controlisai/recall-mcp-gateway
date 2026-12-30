@@ -25,15 +25,15 @@ Our add-server form has 5 fields (name, transport, URL, server type, auth). Bifr
 | **P1-3** | mcpHeaderMode dropdown | ~~removed — violated passthrough principle~~ | Removed | Removed |
 | **P1-4** | Server config detail display | Fetched via `GET /admin/v1/servers/config` | Full connection details in Config tab | **SHIPPED** |
 
-### P2 — Nice-to-have (not planned)
+### P2 — Won't do
 
 | # | Feature | Decision |
 |---|---|---|
-| P2-1 | Per-server endpoint slug | Architecture choice — we multiplex through `/mcp` |
-| P2-2 | OpenAPI spec import | Niche — most MCP servers aren't OpenAPI-generated |
-| P2-3 | Protocol version pinning | Auto-detect works; pinning is a workaround for broken servers |
-| P2-4 | Persistent connection toggle | We have idle cleanup + auto-reconnect already |
-| P2-5 | Health check toggle | We have background health pings; per-server toggle is minor |
+| P2-1 | Per-server endpoint slug | Won't do — multiplexing through single `/mcp` is simpler for agents and better for governance |
+| P2-2 | OpenAPI spec import | Won't do — MCP ecosystem is native-first, not OpenAPI wrappers |
+| P2-3 | Protocol version pinning | Won't do — auto-detect works, pinning is a rare-edge workaround |
+| P2-4 | Persistent connection toggle | Won't do — idle cleanup + auto-reconnect is the right default |
+| P2-5 | Health check toggle | Won't do — minor UX, revisit if demand appears |
 
 ---
 

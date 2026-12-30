@@ -28,6 +28,13 @@ type Client struct {
 	HeaderMap        detect.ToolHeaderMap // x-mcp-header annotations per tool (parsed from schemas)
 	OnToolsChanged   func()              // callback when upstream sends notifications/tools/list_changed
 	stopListen       func()              // stops the upstream subscriptions/listen stream
+
+	// Server-reported metadata (from initialize/discover response)
+	ServerInfo         mcp.Implementation // server's self-reported name, version, title, description, websiteUrl
+	ServerInstructions string             // server's usage instructions
+	ProtocolVersion    string             // exact version string e.g. "2026-07-28"
+	Resources          []mcp.Resource     // discovered resources (fetched at connect time if supported)
+	Prompts            []mcp.Prompt       // discovered prompts (fetched at connect time if supported)
 }
 
 // NewClient creates and initializes an MCP client connection for the given server config.
@@ -151,6 +158,10 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 		mcpClient.Close()
 		return nil, fmt.Errorf("list tools for %s: %w", cfg.Name, err)
 	}
+
+	// Discover resources and prompts (non-fatal — doesn't block connection)
+	c.fetchResources(ctx)
+	c.fetchPrompts(ctx)
 
 	return c, nil
 }
@@ -279,7 +290,15 @@ func (c *Client) initialize(ctx context.Context) error {
 	} else {
 		c.ServerEra = "legacy"
 	}
-	slog.Debug("upstream era detected", "component", "client", "server", c.ServerName, "era", c.ServerEra, "version", result.ProtocolVersion)
+
+	// Capture server-reported metadata
+	c.ServerInfo = result.ServerInfo
+	c.ServerInstructions = result.Instructions
+	c.ProtocolVersion = result.ProtocolVersion
+
+	slog.Debug("upstream initialized", "component", "client", "server", c.ServerName,
+		"era", c.ServerEra, "version", result.ProtocolVersion,
+		"serverName", result.ServerInfo.Name, "serverVersion", result.ServerInfo.Version)
 
 	return nil
 }
@@ -306,6 +325,42 @@ func (c *Client) fetchTools(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// fetchResources discovers resources from the upstream server if the server supports them.
+// Non-fatal — errors are logged but don't block the connection.
+func (c *Client) fetchResources(ctx context.Context) {
+	caps := c.mcpClient.GetServerCapabilities()
+	if caps.Resources == nil {
+		return // server doesn't support resources
+	}
+	result, err := c.mcpClient.ListResources(ctx, mcp.ListResourcesRequest{})
+	if err != nil {
+		slog.Warn("failed to list resources from upstream", "component", "client", "server", c.ServerName, "error", err)
+		return
+	}
+	c.Resources = result.Resources
+	if len(c.Resources) > 0 {
+		slog.Info("resources discovered", "component", "client", "server", c.ServerName, "count", len(c.Resources))
+	}
+}
+
+// fetchPrompts discovers prompt templates from the upstream server if the server supports them.
+// Non-fatal — errors are logged but don't block the connection.
+func (c *Client) fetchPrompts(ctx context.Context) {
+	caps := c.mcpClient.GetServerCapabilities()
+	if caps.Prompts == nil {
+		return // server doesn't support prompts
+	}
+	result, err := c.mcpClient.ListPrompts(ctx, mcp.ListPromptsRequest{})
+	if err != nil {
+		slog.Warn("failed to list prompts from upstream", "component", "client", "server", c.ServerName, "error", err)
+		return
+	}
+	c.Prompts = result.Prompts
+	if len(c.Prompts) > 0 {
+		slog.Info("prompts discovered", "component", "client", "server", c.ServerName, "count", len(c.Prompts))
+	}
 }
 
 // ToolsFresh returns true if the cached tool list is still within its TTL.
