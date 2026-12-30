@@ -63,8 +63,18 @@ auth_server:
 
 servers: []
   # - name: my-database
+  #   description: "Query application database"
   #   transport: http
-  #   url: http://host.docker.internal:3000/mcp
+  #   url: "https://${MCP_HOST:-host.docker.internal}:3000/mcp"  # ${VAR} expanded at connect time
+  #   auth:
+  #     type: bearer
+  #     token: "${MCP_API_TOKEN}"
+  #     # insecure_skip_verify: true        # for self-signed certs (dev only)
+  #     # ca_cert: "/etc/ssl/certs/ca.pem"  # or inline PEM for private CA
+  #     # additional_headers:               # extra secret headers alongside auth
+  #     #   x-internal-key: "${INTERNAL_KEY}"
+  #   # headers:                            # non-secret metadata (X-Tenant-Id, etc.)
+  #   #   X-Environment: production
 
 agents: []
   # - id: my-agent
