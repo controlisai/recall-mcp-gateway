@@ -228,6 +228,7 @@ func (g *GatewayDB) createSchema() error {
 
 	CREATE TABLE IF NOT EXISTS servers (
 		name TEXT PRIMARY KEY,
+		description TEXT DEFAULT '',
 		transport TEXT NOT NULL DEFAULT 'http',
 		url TEXT DEFAULT '',
 		command TEXT DEFAULT '',
@@ -350,6 +351,7 @@ func (g *GatewayDB) createSchema() error {
 
 	// Phase 3A: Add outcome_status to audit table.
 	g.addColumnIfMissing("audit", "outcome_status", "TEXT DEFAULT ''")
+	g.addColumnIfMissing("servers", "description", "TEXT DEFAULT ''")
 
 	// Phase 3A: Create agent_compliance_scores table.
 	g.db.Exec(`CREATE TABLE IF NOT EXISTS agent_compliance_scores (

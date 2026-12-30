@@ -47,6 +47,8 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 - `GET /admin/v1/servers/schema-changes/{name}` — tool schema change history
 - `GET /admin/v1/servers/correlations/{name}` — cross-agent correlation
 
+**Server config fields:** `name` (required), `description` (optional, shown in dashboard list + config tab), `url`, `transport` (http/sse/stdio), `command`+`args`+`env` (stdio), `auth`, `serverType`, `mcpHeaderMode`, `toolAnnotations`.
+
 **Server TLS config** (on `auth` object, works with all auth types):
 - `insecureSkipVerify: true` — skip TLS certificate verification (dev/staging only)
 - `caCert: "..."` — CA certificate for private PKI (inline PEM, file path, or `${ENV_VAR}`)

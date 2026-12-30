@@ -109,6 +109,7 @@ function toolIsGoverned(
 
 interface AddServerFormState {
   name: string
+  description: string
   transport: 'http' | 'sse' | 'stdio'
   url: string
   command: string
@@ -158,7 +159,7 @@ const SERVER_TEMPLATES: ServerTemplate[] = [
 ]
 
 const emptyForm: AddServerFormState = {
-  name: '', transport: 'http', url: '', command: '', args: '', envVars: '',
+  name: '', description: '', transport: 'http', url: '', command: '', args: '', envVars: '',
   serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '', mcpHeaderMode: '',
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
@@ -223,6 +224,7 @@ export function ServersList() {
       const cfg = await fetchServerConfig(name)
       setForm({
         name: cfg.name,
+        description: cfg.description || '',
         transport: (cfg.transport as 'http' | 'sse' | 'stdio') || 'http',
         url: cfg.url || '',
         command: cfg.command || '',
@@ -283,6 +285,7 @@ export function ServersList() {
 
   const buildConfig = (): ServerConfig => {
     const cfg: ServerConfig & { server_type?: string } = { name: form.name }
+    if (form.description.trim()) cfg.description = form.description.trim()
     if (form.serverType) cfg.server_type = form.serverType
     if (form.transport === 'http' || form.transport === 'sse') {
       cfg.transport = form.transport
@@ -434,7 +437,7 @@ export function ServersList() {
                     isSelected ? "bg-muted/50" : "hover:bg-muted/30"
                   )}
                 >
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex items-center gap-2 mb-0.5">
                     <span style={{
                       width: '6px', height: '6px', borderRadius: '50%',
                       background: sColor, flexShrink: 0,
@@ -443,6 +446,9 @@ export function ServersList() {
                       {server.name}
                     </span>
                   </div>
+                  {server.description && (
+                    <div className="text-[11px] text-muted-foreground truncate ml-4 mb-0.5">{server.description}</div>
+                  )}
                   <div className="flex items-center gap-2 ml-4">
                     <span className="text-[11px] text-muted-foreground">
                       {server.tool_count} {server.tool_count === 1 ? 'tool' : 'tools'}
@@ -595,6 +601,12 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
           <div className="mb-7">
             <SectionHeader title="Server Identity" description="Connection settings for this upstream server." />
             <div className="divide-y divide-border/50">
+              {server.description && (
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Description</span>
+                  <span className="text-foreground">{server.description}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Transport</span>
                 <span className="font-mono text-foreground">{server.transport || (server.status === 'connected' ? 'http' : '—')}</span>
@@ -784,6 +796,15 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
             className={cn("font-mono text-xs h-9", editingServer && "opacity-50")}
             onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
             placeholder="e.g., github-mcp"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label className="text-xs font-medium">Description <span className="font-normal text-muted-foreground">(optional)</span></Label>
+          <Input
+            value={form.description}
+            className="text-xs h-9"
+            onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+            placeholder="e.g., Read-write access to project knowledge graph"
           />
         </div>
         <div className="grid grid-cols-2 gap-4">

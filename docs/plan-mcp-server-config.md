@@ -14,7 +14,7 @@ Our add-server form has 5 fields (name, transport, URL, server type, auth). Bifr
 |---|---|---|---|---|
 | **P0-1** | Skip TLS verification | Not implemented | Not implemented | **SPEC READY** |
 | **P0-2** | CA certificate for non-mTLS connections | mTLS auth only (`ca_cert`) | mTLS form only | Not started |
-| **P0-3** | Server description field | Not in `ServerConfig` | Not in form or display | Not started |
+| **P0-3** | Server description field | `ServerConfig.Description` | Form + list + config tab | **SHIPPED** |
 
 ### P1 — Surface existing backend capabilities
 
@@ -215,11 +215,9 @@ cd web && npx tsc --noEmit
 
 ## P0-3: Server Description Field
 
-**Status:** Not started — spec pending
+**Status:** SHIPPED (feat/optimization)
 
-**Problem:** With 10+ servers, admins need context about what each server does. No `description` field on `ServerConfig`.
-
-**Direction:** Add `Description string` to `ServerConfig`. DB migration to add `description TEXT DEFAULT ''` column. Display in server list and detail header. Simple.
+**Solution:** `Description string` on `ServerConfig`. DB column via `addColumnIfMissing`. Flows through `ServerStatus` → SSE init → dashboard. Shown as subtitle in server list panel + row in Config tab. Optional text input in add/edit form after server name.
 
 ---
 

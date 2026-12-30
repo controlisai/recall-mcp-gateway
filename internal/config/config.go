@@ -176,6 +176,7 @@ type AuditConfig struct {
 // ServerConfig defines an upstream MCP server.
 type ServerConfig struct {
 	Name        string            `yaml:"name" json:"name"`
+	Description string            `yaml:"description,omitempty" json:"description,omitempty"`
 	URL         string            `yaml:"url,omitempty" json:"url,omitempty"`
 	Transport   string            `yaml:"transport" json:"transport"`
 	Command     string            `yaml:"command,omitempty" json:"command,omitempty"`

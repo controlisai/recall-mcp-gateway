@@ -10,7 +10,7 @@ import (
 
 // LoadServers returns all servers from the servers table.
 func (g *GatewayDB) LoadServers() ([]config.ServerConfig, error) {
-	rows, err := g.db.Query(`SELECT name, transport, url, command, args, env, headers,
+	rows, err := g.db.Query(`SELECT name, COALESCE(description,''), transport, url, command, args, env, headers,
 		cost_per_call, auth, server_type, mcp_header_mode, tool_annotations
 		FROM servers ORDER BY name`)
 	if err != nil {
@@ -25,7 +25,7 @@ func (g *GatewayDB) LoadServers() ([]config.ServerConfig, error) {
 			argsJSON, envJSON, headersJSON, authJSON    string
 			annotJSON                                   string
 		)
-		if err := rows.Scan(&s.Name, &s.Transport, &s.URL, &s.Command,
+		if err := rows.Scan(&s.Name, &s.Description, &s.Transport, &s.URL, &s.Command,
 			&argsJSON, &envJSON, &headersJSON,
 			&s.CostPerCall, &authJSON, &s.ServerType, &s.McpHeaderMode, &annotJSON); err != nil {
 			return nil, fmt.Errorf("scan server: %w", err)
@@ -65,22 +65,22 @@ func (g *GatewayDB) SaveServer(s config.ServerConfig) error {
 	annotJSON, _ := json.Marshal(s.ToolAnnotations)
 	now := time.Now().UTC().Format(time.RFC3339)
 
-	args := []any{s.Name, s.Transport, s.URL, s.Command,
+	args := []any{s.Name, s.Description, s.Transport, s.URL, s.Command,
 		string(argsJSON), string(envJSON), string(headersJSON),
 		s.CostPerCall, string(authJSON), s.ServerType, s.McpHeaderMode, string(annotJSON), now}
 	_, err := ExecDialect(g.db,
 		`INSERT OR REPLACE INTO servers
-			(name, transport, url, command, args, env, headers,
+			(name, description, transport, url, command, args, env, headers,
 			 cost_per_call, auth, server_type, mcp_header_mode, tool_annotations, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO servers
-			(name, transport, url, command, args, env, headers,
+			(name, description, transport, url, command, args, env, headers,
 			 cost_per_call, auth, server_type, mcp_header_mode, tool_annotations, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 			ON CONFLICT (name) DO UPDATE SET
-			transport=$2, url=$3, command=$4, args=$5, env=$6, headers=$7,
-			cost_per_call=$8, auth=$9, server_type=$10, mcp_header_mode=$11,
-			tool_annotations=$12, updated_at=$13`,
+			description=$2, transport=$3, url=$4, command=$5, args=$6, env=$7, headers=$8,
+			cost_per_call=$9, auth=$10, server_type=$11, mcp_header_mode=$12,
+			tool_annotations=$13, updated_at=$14`,
 		args...)
 	if err != nil {
 		return fmt.Errorf("save server %s: %w", s.Name, err)
@@ -120,18 +120,18 @@ func (g *GatewayDB) SaveAllServers(servers []config.ServerConfig) error {
 		}
 		annotJSON, _ := json.Marshal(s.ToolAnnotations)
 
-		args := []any{s.Name, s.Transport, s.URL, s.Command,
+		args := []any{s.Name, s.Description, s.Transport, s.URL, s.Command,
 			string(argsJSON), string(envJSON), string(headersJSON),
 			s.CostPerCall, string(authJSON), s.ServerType, s.McpHeaderMode, string(annotJSON), now}
 		if _, err := ExecDialectTx(tx,
 			`INSERT INTO servers
-				(name, transport, url, command, args, env, headers,
+				(name, description, transport, url, command, args, env, headers,
 				 cost_per_call, auth, server_type, mcp_header_mode, tool_annotations, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			`INSERT INTO servers
-				(name, transport, url, command, args, env, headers,
+				(name, description, transport, url, command, args, env, headers,
 				 cost_per_call, auth, server_type, mcp_header_mode, tool_annotations, updated_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 			g.isPostgres, args...); err != nil {
 			return fmt.Errorf("insert server %s: %w", s.Name, err)
 		}

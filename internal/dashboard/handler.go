@@ -379,6 +379,9 @@ func (h *Handler) buildInitMessage() map[string]any {
 		if s.ServerEra != "" {
 			srv["server_era"] = s.ServerEra
 		}
+		if s.Description != "" {
+			srv["description"] = s.Description
+		}
 		if s.AuthType != "" {
 			srv["auth_type"] = s.AuthType
 		}

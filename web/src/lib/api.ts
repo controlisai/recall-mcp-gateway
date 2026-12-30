@@ -91,6 +91,7 @@ export interface AgentConfig {
 
 export interface ServerConfig {
   name: string
+  description?: string
   url?: string
   transport?: string
   command?: string

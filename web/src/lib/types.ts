@@ -78,6 +78,7 @@ export interface ConnectionEvent {
 
 export interface Server {
   name: string
+  description?: string
   status: string
   tool_count: number
   circuit_state: string

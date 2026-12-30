@@ -38,6 +38,7 @@ type ConnectionEvent struct {
 // ServerStatus tracks the health of an upstream MCP server connection.
 type ServerStatus struct {
 	Name            string            `json:"name"`
+	Description     string            `json:"description,omitempty"`
 	Status          string            `json:"status"` // connected, reconnecting, down, idle-closed
 	CircuitState    string            `json:"circuit_state,omitempty"` // closed, open, half_open
 	LastConnected   time.Time         `json:"last_connected,omitempty"`
@@ -623,9 +624,10 @@ func (p *Pool) Statuses() []ServerStatus {
 			ss.Events = make([]ConnectionEvent, len(evts)-start)
 			copy(ss.Events, evts[start:])
 		}
-		// Auth type from config
+		// Config metadata
 		for _, cfg := range p.configs {
 			if cfg.Name == s.Name {
+				ss.Description = cfg.Description
 				if cfg.Auth != nil && cfg.Auth.Type != "" {
 					ss.AuthType = cfg.Auth.Type
 				}
@@ -791,6 +793,9 @@ func (p *Pool) UpdateServer(ctx context.Context, name string, newCfg config.Serv
 
 	// Merge: only overwrite non-zero fields
 	merged := p.configs[idx]
+	if newCfg.Description != "" {
+		merged.Description = newCfg.Description
+	}
 	if newCfg.URL != "" {
 		merged.URL = newCfg.URL
 	}
