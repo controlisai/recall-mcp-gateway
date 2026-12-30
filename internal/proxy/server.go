@@ -755,25 +755,11 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 
 		// Layered session identity for cross-call grouping in the feed
 		if sid, ok := ctx.Value(claudeSessionIDKey).(string); ok && sid != "" {
-			entry.SessionID = sid // Priority 1: Claude Code session header on this request
-		} else if s.sessionStore != nil {
-			// Priority 1b: reverse lookup — find the Claude Code session for this agent
-			// (MCP tool calls don't carry the session header, but LLM calls established the mapping)
-			type reverseLookuper interface {
-				GetSessionByAgent(agentID string) (string, bool)
-			}
-			if rl, ok := s.sessionStore.(reverseLookuper); ok {
-				if sid, found := rl.GetSessionByAgent(entry.AgentID); found {
-					entry.SessionID = sid
-				}
-			}
-		}
-		if entry.SessionID == "" {
-			if entry.UserID != "" {
-				entry.SessionID = "user:" + entry.UserID // Priority 2: JWT sub
-			} else {
-				entry.SessionID = "agent:" + entry.AgentID // Priority 3: agent
-			}
+			entry.SessionID = sid // Priority 1: Claude Code session header
+		} else if entry.UserID != "" {
+			entry.SessionID = "user:" + entry.UserID // Priority 2: JWT sub
+		} else {
+			entry.SessionID = "agent:" + entry.AgentID // Priority 3: agent
 		}
 
 		// Span event for governance decision

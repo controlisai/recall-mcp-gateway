@@ -79,22 +79,6 @@ func (s *MemorySessionStore) Delete(sessionID string) {
 	delete(s.sessions, sessionID)
 }
 
-// GetSessionByAgent returns the most recently active session ID for a given agent.
-// Used to correlate MCP tool calls (which lack session header) with LLM calls that established the session.
-func (s *MemorySessionStore) GetSessionByAgent(agentID string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var bestID string
-	var bestTime time.Time
-	for id, e := range s.sessions {
-		if e.agentID == agentID && e.lastSeen.After(bestTime) {
-			bestID = id
-			bestTime = e.lastSeen
-		}
-	}
-	return bestID, bestID != ""
-}
-
 // Count returns the number of active sessions (for testing/metrics).
 func (s *MemorySessionStore) Count() int {
 	s.mu.RLock()
