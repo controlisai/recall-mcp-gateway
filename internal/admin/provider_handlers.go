@@ -67,7 +67,8 @@ type UsageStore interface {
 	QueryModelUsage(agentID, model, provider, from string, limit int) ([]models.ModelUsageRecord, error)
 	ModelUsageSummary(from string) (*models.UsageSummary, error)
 	ModelUsageSummaryFiltered(filter models.UsageFilter) (*models.UsageSummary, error)
-	ModelUsageTrend(from string) ([]models.UsageTrendPoint, error)
+	ModelUsageTrend(from string, provider string) ([]models.UsageTrendPoint, error)
+	ModelUsageErrorBreakdown(provider string, from string) (map[string]int64, error)
 }
 
 // ProviderHandlers provides HTTP handlers for provider management.
@@ -90,6 +91,7 @@ func (h *ProviderHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/models/usage", h.handleUsage)
 	mux.HandleFunc("/admin/v1/models/usage/summary", h.handleUsageSummary)
 	mux.HandleFunc("/admin/v1/models/usage/trend", h.handleUsageTrend)
+	mux.HandleFunc("/admin/v1/models/usage/errors", h.handleModelErrorBreakdown)
 	mux.HandleFunc("/admin/v1/models/config", h.handleModelConfig)
 	mux.HandleFunc("/admin/v1/models/budget/status", h.handleBudgetStatus)
 	mux.HandleFunc("/admin/v1/models/routing", h.handleRouting)
@@ -459,7 +461,8 @@ func (h *ProviderHandlers) handleUsageTrend(w http.ResponseWriter, r *http.Reque
 	}
 	from := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339)
 
-	trend, err := h.deps.Usage.ModelUsageTrend(from)
+	provider := r.URL.Query().Get("provider")
+	trend, err := h.deps.Usage.ModelUsageTrend(from, provider)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query trend"})
@@ -469,6 +472,28 @@ func (h *ProviderHandlers) handleUsageTrend(w http.ResponseWriter, r *http.Reque
 		trend = []models.UsageTrendPoint{}
 	}
 	json.NewEncoder(w).Encode(map[string]any{"trend": trend, "period": period})
+}
+
+// GET /admin/v1/models/usage/errors?provider=X&from=T — model error counts by category.
+func (h *ProviderHandlers) handleModelErrorBreakdown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	provider := q.Get("provider")
+	from := q.Get("from")
+	if from == "" {
+		from = time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+	}
+	categories, err := h.deps.Usage.ModelUsageErrorBreakdown(provider, from)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query error breakdown"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"categories": categories})
 }
 
 func (h *ProviderHandlers) handleAliases(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
+import { ActivityBar } from '@/components/ServerOpsCards'
 import {
   fetchProviders,
   addProvider,
@@ -28,6 +29,15 @@ import {
   fetchPricing,
   updatePricing,
   fetchModelUsageSummary,
+  fetchUsageTrend,
+  fetchModelErrorCategories,
+  fetchRecommendations,
+  applyRecommendation,
+  dismissRecommendation,
+  fetchRuleStats,
+  type UsageTrendPoint,
+  type Recommendation,
+  type RuleStatsResult,
   fetchRouting,
   bulkUpdateRouting,
   fetchProviderCredentials,
@@ -545,44 +555,147 @@ function ConfigRow({ label, value }: { label: string; value: React.ReactNode }) 
    Provider Operations (right panel, Operations tab)
    ═══════════════════════════════════════════════════════════════ */
 
+const errorCatColor: Record<string, string> = {
+  timeout: 'var(--amber)', auth_error: 'var(--red)', rate_limited: 'var(--amber)',
+  circuit_open: 'var(--red)', network: 'var(--purple)', provider_error: 'var(--primary)',
+}
+const errorCatLabel: Record<string, string> = {
+  timeout: 'Timeout', auth_error: 'Auth', rate_limited: 'Rate Limited',
+  circuit_open: 'Circuit', network: 'Network', provider_error: 'Provider',
+}
+const statusColor: Record<string, string> = {
+  success: 'var(--green)', error: 'var(--red)', blocked: 'var(--red)', rate_limited: 'var(--amber)',
+}
+
+function ProviderSectionGroupHeader({ title }: { title: string }) {
+  return (
+    <div className="flex items-center gap-3 mb-4">
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</span>
+      <div className="flex-1 h-px bg-border" />
+    </div>
+  )
+}
+
 function ProviderOperations({ provider, circuitState }: {
   provider: ProviderConfig
   circuitState?: string
 }) {
   const [providerSummary, setProviderSummary] = useState<ModelUsageSummary | null>(null)
+  const [prevSummary, setPrevSummary] = useState<ModelUsageSummary | null>(null)
+  const [trend, setTrend] = useState<UsageTrendPoint[] | null>(null)
+  const [errorCats, setErrorCats] = useState<Record<string, number> | null>(null)
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([])
+  const [ruleStats, setRuleStats] = useState<RuleStatsResult | null>(null)
+  const [showAgentsSheet, setShowAgentsSheet] = useState(false)
+  const [showModelsSheet, setShowModelsSheet] = useState(false)
 
   useEffect(() => {
-    fetchModelUsageSummary({ provider: provider.name })
-      .then(setProviderSummary)
-      .catch(() => setProviderSummary(null))
+    const now = Date.now()
+    const from24h = new Date(now - 24 * 60 * 60 * 1000).toISOString()
+    const from48h = new Date(now - 48 * 60 * 60 * 1000).toISOString()
+
+    fetchModelUsageSummary({ provider: provider.name }).then(setProviderSummary).catch(() => null)
+    fetchModelUsageSummary({ provider: provider.name, from: from48h }).then(setPrevSummary).catch(() => null)
+    fetchUsageTrend('7d', provider.name).then(r => setTrend(r.trend ?? [])).catch(() => null)
+    fetchModelErrorCategories(provider.name, from24h).then(r => setErrorCats(r.categories)).catch(() => null)
+    fetchRecommendations().then(r => {
+      const filtered = (r.recommendations || []).filter(rec =>
+        rec.suggestedRule?.server === provider.name || rec.source === 'model'
+      ).slice(0, 3)
+      setRecommendations(filtered)
+    }).catch(() => {})
+    fetchRuleStats('7d').then(setRuleStats).catch(() => null)
   }, [provider.name])
 
   const ps = providerSummary
   const totalCalls = ps?.total_calls ?? 0
-  const totalTokens = (ps?.total_input_tokens ?? 0) + (ps?.total_output_tokens ?? 0)
   const totalCost = ps?.total_cost_usd ?? 0
+  const totalErrors = ps?.total_errors ?? 0
+  const avgLatency = ps?.avg_latency_ms ?? 0
+  const inputTokens = ps?.total_input_tokens ?? 0
+  const outputTokens = ps?.total_output_tokens ?? 0
+  const cachedTokens = ps?.total_cached_tokens ?? 0
+  const cacheRate = (inputTokens + cachedTokens) > 0 ? (cachedTokens / (inputTokens + cachedTokens)) * 100 : 0
+  const errorRate = totalCalls > 0 ? totalErrors / totalCalls : 0
 
-  // Top agents for this provider
+  // Trend computation
+  const computeTrend = (prev48Total: number, current24: number): { arrow: string; color: string } | null => {
+    const previous = prev48Total - current24
+    if (previous <= 0) return null
+    const change = (current24 - previous) / previous
+    if (change > 0.1) return { arrow: '↑', color: 'var(--red)' }
+    if (change < -0.1) return { arrow: '↓', color: 'var(--green)' }
+    return { arrow: '→', color: 'var(--muted-foreground)' }
+  }
+  const costTrend = prevSummary ? computeTrend(prevSummary.total_cost_usd, totalCost) : null
+  const prevErrRate = prevSummary && prevSummary.total_calls > 0 ? (prevSummary.total_errors ?? 0) / prevSummary.total_calls : 0
+  const errorTrend = prevSummary && prevErrRate > 0 ? (() => {
+    const change = prevErrRate > 0 ? (errorRate - prevErrRate) / prevErrRate : 0
+    if (change > 0.1) return { arrow: '↑', color: 'var(--red)' }
+    if (change < -0.1) return { arrow: '↓', color: 'var(--green)' }
+    return { arrow: '→', color: 'var(--muted-foreground)' }
+  })() : null
+
+  // Top agents & models
   const topAgents = useMemo(() => {
     if (!ps?.by_agent) return []
-    return Object.entries(ps.by_agent)
-      .sort((a, b) => b[1].cost_usd - a[1].cost_usd)
-      .slice(0, 5)
+    return Object.entries(ps.by_agent).sort((a, b) => b[1].cost_usd - a[1].cost_usd)
   }, [ps])
-
-  // Top models for this provider
   const topModels = useMemo(() => {
     if (!ps?.by_model) return []
-    return Object.entries(ps.by_model)
-      .sort((a, b) => b[1].cost_usd - a[1].cost_usd)
-      .slice(0, 5)
+    return Object.entries(ps.by_model).sort((a, b) => b[1].cost_usd - a[1].cost_usd)
   }, [ps])
 
+  // Model rule stats
+  const modelRules = ruleStats?.rules.filter(r => r.tool && r.action) || [] // all rules visible to this provider
+  const activeModelRules = modelRules.filter(r => r.status === 'ACTIVE').length
+  const deadModelRules = modelRules.filter(r => r.status === 'DEAD').length
+
+  const handleApplyRec = async (id: string) => {
+    try { await applyRecommendation(id); setRecommendations(prev => prev.filter(r => r.id !== id)) } catch { /* */ }
+  }
+  const handleDismissRec = async (id: string) => {
+    try { await dismissRecommendation(id); setRecommendations(prev => prev.filter(r => r.id !== id)) } catch { /* */ }
+  }
+
+  const circState = circuitState || 'closed'
+
   return (
-    <div className="grid grid-cols-2 gap-8">
-      {/* Left column — fixed metrics */}
-      <div className="space-y-7">
-        {/* Usage (24h) */}
+    <div>
+      {/* Health strip */}
+      <div className="flex items-center gap-4 mb-5 text-xs">
+        <span className="flex items-center gap-1.5">
+          <span className={cn("w-2 h-2 rounded-full",
+            circState === 'closed' ? 'bg-green-500' : circState === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
+          )} />
+          <span className="text-foreground font-medium">
+            {circState === 'closed' ? 'Healthy' : circState === 'half_open' ? 'Probing' : 'Tripped'}
+          </span>
+        </span>
+        {totalCalls > 0 && (
+          <span className="text-muted-foreground font-mono">{totalCalls.toLocaleString()} calls</span>
+        )}
+        {totalCost > 0 && (
+          <span className="font-mono" style={{ color: 'var(--amber)' }}>
+            {formatCost(totalCost)}
+            {costTrend && <span className="ml-0.5" style={{ color: costTrend.color }}>{costTrend.arrow}</span>}
+          </span>
+        )}
+        {errorRate > 0.01 && (
+          <span className="font-mono" style={{ color: 'var(--red)' }}>
+            {(errorRate * 100).toFixed(0)}% err
+            {errorTrend && <span className="ml-0.5" style={{ color: errorTrend.color }}>{errorTrend.arrow}</span>}
+          </span>
+        )}
+        {avgLatency > 0 && (
+          <span className="text-muted-foreground font-mono">{Math.round(avgLatency)}ms avg</span>
+        )}
+      </div>
+
+      {/* ═══ USAGE ═══ */}
+      <ProviderSectionGroupHeader title="Usage" />
+      <div className="grid grid-cols-2 gap-8 mb-7">
+        {/* Left: Usage Summary + Trend */}
         <div>
           <SectionHeader title="Usage (24h)" description="Request volume, tokens, and cost." />
           <div className="divide-y divide-border/50">
@@ -591,103 +704,280 @@ function ProviderOperations({ provider, circuitState }: {
               <span className="font-mono text-foreground">{totalCalls.toLocaleString()}</span>
             </div>
             <div className="flex items-center justify-between py-2 text-xs">
-              <span className="text-muted-foreground">Tokens</span>
-              <span className="font-mono">{formatTokens(totalTokens)}</span>
-            </div>
-            <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Cost</span>
               <span className="font-mono" style={{ color: totalCost > 0 ? 'var(--amber)' : undefined }}>{formatCost(totalCost)}</span>
             </div>
+            {totalCalls > 0 && (
+              <>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Avg Cost/Call</span>
+                  <span className="font-mono">{formatCost(totalCost / totalCalls)}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Avg Latency</span>
+                  <span className="font-mono">{avgLatency > 0 ? `${Math.round(avgLatency)}ms` : '—'}</span>
+                </div>
+              </>
+            )}
           </div>
+          {/* 7-day cost trend */}
+          {trend && trend.length > 1 && (
+            <div className="mt-4">
+              <div className="text-xs text-muted-foreground font-semibold mb-1">Cost Trend (7d)</div>
+              <div className="flex items-end gap-px h-8">
+                {(() => {
+                  const maxCost = Math.max(...trend.map(p => p.cost_usd), 0.001)
+                  return trend.map((p, i) => (
+                    <div key={i} className="flex-1 relative" style={{ height: '100%' }}
+                      title={`${p.date}: ${p.calls} calls, ${formatCost(p.cost_usd)}`}>
+                      <div className="absolute bottom-0 left-0 right-0 rounded-t-sm opacity-40"
+                        style={{ height: `${Math.max((p.cost_usd / maxCost) * 100, 2)}%`, background: 'var(--amber)' }} />
+                    </div>
+                  ))
+                })()}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Circuit Breaker */}
-        {(() => {
-          const state = circuitState || 'closed'
-          return (
+        {/* Right: Token Breakdown + Top Models */}
+        <div>
+          <SectionHeader title="Token Breakdown" description="Input, output, and cached token distribution." />
+          <div className="divide-y divide-border/50">
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground">Input</span>
+              <span className="font-mono">{formatTokens(inputTokens)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground">Output</span>
+              <span className="font-mono">{formatTokens(outputTokens)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground">Cached</span>
+              <span className="font-mono">{formatTokens(cachedTokens)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground font-semibold">Cache Hit Rate</span>
+              <span className="font-mono font-semibold" style={{
+                color: cacheRate > 30 ? 'var(--green)' : cacheRate > 10 ? 'var(--amber)' : cacheRate > 0 ? 'var(--red)' : undefined
+              }}>{(inputTokens + cachedTokens) > 0 ? `${cacheRate.toFixed(0)}%` : '—'}</span>
+            </div>
+          </div>
+
+          {/* Top Models */}
+          {topModels.length > 0 && (
+            <div className="mt-5">
+              <SectionHeader title="Top Models" description="Models with the most calls on this provider.">
+                {topModels.length > 5 && (
+                  <Button variant="link" className="text-xs h-auto p-0" onClick={() => setShowModelsSheet(true)}>
+                    View all {topModels.length} →
+                  </Button>
+                )}
+              </SectionHeader>
+              <div className="divide-y divide-border/50">
+                {topModels.slice(0, 5).map(([model, stats]) => {
+                  const mErrRate = stats.calls > 0 ? (stats.errors / stats.calls) : 0
+                  return (
+                    <div key={model} className="flex items-center justify-between py-1.5 text-xs">
+                      <span className="font-mono text-foreground truncate mr-2">{model}</span>
+                      <div className="flex items-center gap-2 shrink-0 text-muted-foreground">
+                        <span className="font-mono">{stats.calls} calls</span>
+                        <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+                        {mErrRate > 0.01 && <span className="font-mono" style={{ color: 'var(--red)' }}>{(mErrRate * 100).toFixed(0)}% err</span>}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <Sheet open={showModelsSheet} onOpenChange={setShowModelsSheet}>
+                <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+                  <SheetHeader className="px-6 pt-6 pb-4">
+                    <SheetTitle>All Models ({topModels.length})</SheetTitle>
+                    <SheetDescription>Models used on {provider.name} in the last 24 hours.</SheetDescription>
+                  </SheetHeader>
+                  <div className="divide-y divide-border">
+                    {topModels.map(([model, stats]) => (
+                      <div key={model} className="flex items-center justify-between px-6 py-2.5 text-xs">
+                        <span className="font-mono text-foreground truncate mr-2">{model}</span>
+                        <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
+                          <span>{stats.calls} calls</span>
+                          <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </SheetContent>
+              </Sheet>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ═══ OPERATIONS ═══ */}
+      <ProviderSectionGroupHeader title="Operations" />
+      <div className="grid grid-cols-2 gap-8 mb-7">
+        {/* Left: Status + Errors + Circuit */}
+        <div>
+          {/* Status breakdown */}
+          {ps?.by_status && Object.keys(ps.by_status).length > 0 && (
+            <div className="mb-5">
+              <ActivityBar label="Call Status" description="Outcome of model calls to this provider."
+                emptyMessage="No call data."
+                segments={Object.entries(ps.by_status)
+                  .filter(([, v]) => v > 0)
+                  .map(([k, v]) => ({ label: k.charAt(0).toUpperCase() + k.slice(1), value: v, color: statusColor[k] || 'var(--muted)' }))} />
+            </div>
+          )}
+          {/* Error categories */}
+          {totalErrors > 0 && errorCats && (() => {
+            const totalCats = Object.values(errorCats).reduce((s, v) => s + v, 0)
+            if (totalCats === 0) return null
+            const segments = Object.entries(errorCats)
+              .filter(([, v]) => v > 0)
+              .map(([k, v]) => ({ label: errorCatLabel[k] || k, value: v, color: errorCatColor[k] || 'var(--muted)' }))
+            return (
+              <div className="mb-5">
+                <ActivityBar label="Error Categories" description="Breakdown of model errors by root cause."
+                  emptyMessage="" segments={segments} />
+              </div>
+            )
+          })()}
+          {/* Circuit Breaker */}
+          <SectionHeader title="Circuit Breaker" description="Provider health gate — opens after consecutive failures, probes before full recovery." />
+          <div className="flex items-center justify-between py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className={cn("w-2 h-2 rounded-full",
+                circState === 'closed' ? 'bg-green-500' : circState === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
+              )} />
+              <span className="text-sm text-foreground">
+                {circState === 'closed' ? 'Healthy' : circState === 'half_open' ? 'Probing' : 'Open (tripped)'}
+              </span>
+            </div>
+            <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 font-mono">{circState}</Badge>
+          </div>
+          {/* Selection Metrics */}
+          {totalCalls > 0 && (
+            <div className="mt-4">
+              <div className="text-xs text-muted-foreground font-semibold mb-1">Selection Metrics</div>
+              <div className="divide-y divide-border/50">
+                <div className="flex items-center justify-between py-1.5 text-xs">
+                  <span className="text-muted-foreground">Avg Cost/Token (input)</span>
+                  <span className="font-mono">{inputTokens > 0 ? `$${(totalCost / inputTokens * 1_000_000).toFixed(2)}/M` : '—'}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Top Agents */}
+        <div>
+          <SectionHeader title="Top Agents" description="Agents with the most calls to this provider.">
+            {topAgents.length > 5 && (
+              <Button variant="link" className="text-xs h-auto p-0" onClick={() => setShowAgentsSheet(true)}>
+                View all {topAgents.length} →
+              </Button>
+            )}
+          </SectionHeader>
+          {topAgents.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {topAgents.slice(0, 5).map(([agentId, stats]) => {
+                const aErrRate = stats.calls > 0 ? (stats.errors / stats.calls) : 0
+                return (
+                  <div key={agentId} className="flex items-center justify-between py-1.5 text-xs">
+                    <span className="font-mono text-foreground truncate mr-2">{agentId}</span>
+                    <div className="flex items-center gap-2 shrink-0 text-muted-foreground">
+                      <span className="font-mono">{stats.calls} calls</span>
+                      <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+                      {aErrRate > 0.01 && <span className="font-mono" style={{ color: 'var(--red)' }}>{(aErrRate * 100).toFixed(0)}% err</span>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">No agent activity in the last 24 hours.</div>
+          )}
+          <Sheet open={showAgentsSheet} onOpenChange={setShowAgentsSheet}>
+            <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+              <SheetHeader className="px-6 pt-6 pb-4">
+                <SheetTitle>All Agents ({topAgents.length})</SheetTitle>
+                <SheetDescription>Agents using {provider.name} in the last 24 hours.</SheetDescription>
+              </SheetHeader>
+              <div className="divide-y divide-border">
+                {topAgents.map(([agentId, stats]) => {
+                  const aErrRate = stats.calls > 0 ? (stats.errors / stats.calls) : 0
+                  return (
+                    <div key={agentId} className="flex items-center justify-between px-6 py-2.5 text-xs">
+                      <span className="font-mono text-foreground truncate mr-2">{agentId}</span>
+                      <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
+                        <span>{stats.calls} calls</span>
+                        <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+                        {aErrRate > 0.01 && <span className="font-mono" style={{ color: 'var(--red)' }}>{(aErrRate * 100).toFixed(0)}% err</span>}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </SheetContent>
+          </Sheet>
+        </div>
+      </div>
+
+      {/* ═══ GOVERNANCE ═══ (progressive — only if data exists) */}
+      {(modelRules.length > 0 || recommendations.length > 0) && (
+        <>
+          <ProviderSectionGroupHeader title="Governance" />
+          <div className="grid grid-cols-2 gap-8 mb-7">
             <div>
-              <SectionHeader title="Circuit Breaker" description="Provider health gate — opens after consecutive failures, probes before full recovery." />
-              <div className="flex items-center justify-between py-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className={cn(
-                    "w-2 h-2 rounded-full",
-                    state === 'closed' ? 'bg-green-500' :
-                    state === 'half_open' ? 'bg-amber-500' : 'bg-red-500'
-                  )} />
-                  <span className="text-sm text-foreground">
-                    {state === 'closed' ? 'Healthy' :
-                     state === 'half_open' ? 'Probing' : 'Open (tripped)'}
-                  </span>
-                </div>
-                <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 font-mono">{state}</Badge>
-              </div>
-            </div>
-          )
-        })()}
-
-        {/* Selection Metrics */}
-        {totalCalls > 0 && (
-          <div>
-            <SectionHeader title="Selection Metrics" description="Cost and routing efficiency for this provider." />
-            <div className="divide-y divide-border/50">
-              <div className="flex items-center justify-between py-2 text-xs">
-                <span className="text-muted-foreground">Avg Cost/Token (input)</span>
-                <span className="font-mono">{(ps?.total_input_tokens ?? 0) > 0 ? `$${((ps?.total_cost_usd ?? 0) / (ps?.total_input_tokens ?? 1) * 1_000_000).toFixed(2)}/M` : '—'}</span>
-              </div>
-              <div className="flex items-center justify-between py-2 text-xs">
-                <span className="text-muted-foreground">Selection Count (24h)</span>
-                <span className="font-mono">{totalCalls.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between py-2 text-xs">
-                <span className="text-muted-foreground">Avg Cost/Call</span>
-                <span className="font-mono">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Right column — top usage lists */}
-      <div className="space-y-7">
-        {/* Top Agents */}
-        {topAgents.length > 0 && (
-          <div>
-            <SectionHeader title="Top Agents" description="Agents with the most calls to this provider." />
-            <div className="divide-y divide-border/50">
-              {topAgents.map(([agentId, stats]) => (
-                <div key={agentId} className="flex items-center justify-between py-2 text-xs">
-                  <span className="font-mono">{agentId}</span>
-                  <div className="flex items-center gap-3 text-muted-foreground">
-                    <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
-                    <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
+              {modelRules.length > 0 ? (
+                <>
+                  <SectionHeader title="Model Rules" description="Governance rules covering model calls." />
+                  <div className="text-xs text-muted-foreground">
+                    <span className="font-mono" style={{ color: 'var(--green)' }}>{activeModelRules}</span> active
+                    {deadModelRules > 0 && <span className="ml-3"><span className="font-mono text-muted-foreground">{deadModelRules}</span> dead</span>}
                   </div>
-                </div>
-              ))}
+                  {ruleStats?.summary && ruleStats.summary.governanceROI > 0 && (
+                    <div className="text-xs text-muted-foreground mt-0.5">ROI: <span className="font-mono text-foreground">{(ruleStats.summary.governanceROI * 100).toFixed(0)}%</span> of calls matched a rule</div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <SectionHeader title="Model Rules" description="Governance rules covering model calls." />
+                  <div className="text-xs text-muted-foreground">No model rules configured.</div>
+                </>
+              )}
             </div>
-          </div>
-        )}
-
-        {/* Top Models */}
-        {topModels.length > 0 && (
-          <div>
-            <SectionHeader title="Top Models" description="Models with the most calls on this provider." />
-            <div className="divide-y divide-border/50">
-              {topModels.map(([model, stats]) => (
-                <div key={model} className="flex items-center justify-between py-2 text-xs">
-                  <span className="font-mono">{model}</span>
-                  <div className="flex items-center gap-3 text-muted-foreground">
-                    <span>{stats.calls} {stats.calls === 1 ? 'call' : 'calls'}</span>
-                    <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
-                  </div>
+            {recommendations.length > 0 && (
+              <div>
+                <SectionHeader title="Recommendations" description="Suggested governance actions.">
+                  <span className="text-xs font-mono text-muted-foreground">{recommendations.length}</span>
+                </SectionHeader>
+                <div className="divide-y divide-border/50">
+                  {recommendations.map(rec => {
+                    const sevColor = rec.severity === 'critical' ? 'var(--red)' : rec.severity === 'warning' ? 'var(--amber)' : 'var(--primary)'
+                    return (
+                      <div key={rec.id} className="py-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: 'none' }}>{rec.severity}</Badge>
+                          <span className="font-medium text-foreground truncate">{rec.title}</span>
+                          <div className="flex gap-1 shrink-0 ml-auto">
+                            <Button size="sm" className="h-5 text-[10px] px-1.5" onClick={() => handleApplyRec(rec.id)}>Apply</Button>
+                            <Button size="sm" variant="ghost" className="h-5 text-[10px] px-1.5" onClick={() => handleDismissRec(rec.id)}>Dismiss</Button>
+                          </div>
+                        </div>
+                        {rec.evidence && <div className="text-muted-foreground mt-0.5 truncate">{rec.evidence}</div>}
+                      </div>
+                    )
+                  })}
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {totalCalls === 0 && (
-        <div className="col-span-2 text-sm text-muted-foreground text-center py-6">
+        <div className="text-sm text-muted-foreground text-center py-6">
           No usage data for this provider in the last 24 hours.
         </div>
       )}

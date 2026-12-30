@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
@@ -282,7 +283,10 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 				+ u.output_tokens * COALESCE(p.output_per_million, 0)
 				+ u.cached_tokens * COALESCE(p.cached_per_million, 0)) / 1000000.0
 			END
-		), 0)
+		), 0),
+		COALESCE(SUM(u.cached_tokens), 0),
+		SUM(CASE WHEN u.status != 'success' THEN 1 ELSE 0 END),
+		COALESCE(AVG(u.latency_ms), 0)
 		FROM model_usage u
 		LEFT JOIN providers prov ON u.provider = prov.name
 		LEFT JOIN model_pricing p ON u.model = p.model AND prov.provider_type = p.provider_type
@@ -323,19 +327,25 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 	}
 	defer rows.Close()
 
+	var totalLatency float64
+	var totalRows int
 	for rows.Next() {
-		var agentID, provider, model string
-		var calls int
-		var inputTokens, outputTokens int64
-		var costUSD float64
-		if err := rows.Scan(&agentID, &provider, &model, &calls, &inputTokens, &outputTokens, &costUSD); err != nil {
+		var agentID, prov, model string
+		var calls, errors int
+		var inputTokens, outputTokens, cachedTokens int64
+		var costUSD, avgLatency float64
+		if err := rows.Scan(&agentID, &prov, &model, &calls, &inputTokens, &outputTokens, &costUSD, &cachedTokens, &errors, &avgLatency); err != nil {
 			return nil, fmt.Errorf("scan usage summary: %w", err)
 		}
 
 		summary.TotalCalls += calls
 		summary.TotalInputTokens += inputTokens
 		summary.TotalOutputTokens += outputTokens
+		summary.TotalCachedTokens += cachedTokens
 		summary.TotalCostUSD += costUSD
+		summary.TotalErrors += errors
+		totalLatency += avgLatency * float64(calls)
+		totalRows += calls
 
 		if _, ok := summary.ByAgent[agentID]; !ok {
 			summary.ByAgent[agentID] = &models.AgentUsageSummary{}
@@ -344,7 +354,9 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 		a.Calls += calls
 		a.InputTokens += inputTokens
 		a.OutputTokens += outputTokens
+		a.CachedTokens += cachedTokens
 		a.CostUSD += costUSD
+		a.Errors += errors
 
 		if _, ok := summary.ByModel[model]; !ok {
 			summary.ByModel[model] = &models.ModelUsageSummary{}
@@ -353,23 +365,77 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 		m.Calls += calls
 		m.InputTokens += inputTokens
 		m.OutputTokens += outputTokens
+		m.CachedTokens += cachedTokens
 		m.CostUSD += costUSD
+		m.Errors += errors
 
-		if _, ok := summary.ByProvider[provider]; !ok {
-			summary.ByProvider[provider] = &models.ProviderUsageSummary{}
+		if _, ok := summary.ByProvider[prov]; !ok {
+			summary.ByProvider[prov] = &models.ProviderUsageSummary{}
 		}
-		pr := summary.ByProvider[provider]
+		pr := summary.ByProvider[prov]
 		pr.Calls += calls
 		pr.InputTokens += inputTokens
 		pr.OutputTokens += outputTokens
 		pr.CostUSD += costUSD
 	}
 
+	if totalRows > 0 {
+		summary.AvgLatencyMs = totalLatency / float64(totalRows)
+	}
+
+	// Status breakdown
+	summary.ByStatus = g.modelUsageStatusBreakdown(filter)
+
 	return summary, rows.Err()
 }
 
-// ModelUsageTrend returns daily usage aggregates from the given start time.
-func (g *GatewayDB) ModelUsageTrend(from string) ([]models.UsageTrendPoint, error) {
+// modelUsageStatusBreakdown returns call counts grouped by status for the given filter.
+func (g *GatewayDB) modelUsageStatusBreakdown(filter models.UsageFilter) map[string]int {
+	result := map[string]int{}
+	q := "SELECT status, COUNT(*) FROM model_usage WHERE 1=1"
+	var args []any
+	argN := 0
+	addF := func(col, val string) {
+		if val == "" {
+			return
+		}
+		argN++
+		if g.isPostgres {
+			q += fmt.Sprintf(" AND %s = $%d", col, argN)
+		} else {
+			q += fmt.Sprintf(" AND %s = ?", col)
+		}
+		args = append(args, val)
+	}
+	if filter.From != "" {
+		argN++
+		if g.isPostgres {
+			q += fmt.Sprintf(" AND timestamp >= $%d", argN)
+		} else {
+			q += " AND timestamp >= ?"
+		}
+		args = append(args, filter.From)
+	}
+	addF("agent_id", filter.AgentID)
+	addF("provider", filter.Provider)
+	q += " GROUP BY status"
+	rows, err := g.db.Query(q, args...)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var count int
+		if rows.Scan(&status, &count) == nil {
+			result[status] = count
+		}
+	}
+	return result
+}
+
+// ModelUsageTrend returns daily usage aggregates from the given start time, optionally filtered by provider.
+func (g *GatewayDB) ModelUsageTrend(from string, provider string) ([]models.UsageTrendPoint, error) {
 	var dateExpr string
 	if g.isPostgres {
 		dateExpr = "LEFT(timestamp, 10)"
@@ -377,16 +443,31 @@ func (g *GatewayDB) ModelUsageTrend(from string) ([]models.UsageTrendPoint, erro
 		dateExpr = "SUBSTR(timestamp, 1, 10)"
 	}
 
-	query := fmt.Sprintf(`SELECT %s as day, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
-		FROM model_usage WHERE timestamp >= %s GROUP BY day ORDER BY day`,
-		dateExpr, func() string {
-			if g.isPostgres {
-				return "$1"
-			}
-			return "?"
-		}())
+	where := " WHERE timestamp >= "
+	var args []any
+	argN := 0
+	argN++
+	if g.isPostgres {
+		where += fmt.Sprintf("$%d", argN)
+	} else {
+		where += "?"
+	}
+	args = append(args, from)
 
-	rows, err := g.db.Query(query, from)
+	if provider != "" {
+		argN++
+		if g.isPostgres {
+			where += fmt.Sprintf(" AND provider = $%d", argN)
+		} else {
+			where += " AND provider = ?"
+		}
+		args = append(args, provider)
+	}
+
+	query := fmt.Sprintf(`SELECT %s as day, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
+		FROM model_usage%s GROUP BY day ORDER BY day`, dateExpr, where)
+
+	rows, err := g.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query usage trend: %w", err)
 	}
@@ -403,79 +484,65 @@ func (g *GatewayDB) ModelUsageTrend(from string) ([]models.UsageTrendPoint, erro
 	return trend, rows.Err()
 }
 
-// ModelUsageSummary returns aggregated usage stats for the given time range.
-func (g *GatewayDB) ModelUsageSummary(from string) (*models.UsageSummary, error) {
-	summary := &models.UsageSummary{
-		ByAgent:    make(map[string]*models.AgentUsageSummary),
-		ByModel:    make(map[string]*models.ModelUsageSummary),
-		ByProvider: make(map[string]*models.ProviderUsageSummary),
+// ModelUsageErrorBreakdown categorizes model errors by parsing error_message patterns.
+func (g *GatewayDB) ModelUsageErrorBreakdown(provider string, from string) (map[string]int64, error) {
+	cats := map[string]int64{
+		"timeout": 0, "auth_error": 0, "rate_limited": 0,
+		"circuit_open": 0, "network": 0, "provider_error": 0,
 	}
-
-	var query string
+	q := "SELECT error_message FROM model_usage WHERE status != 'success' AND error_message != ''"
 	var args []any
-	if from != "" {
+	argN := 0
+	if provider != "" {
+		argN++
 		if g.isPostgres {
-			query = `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
-				FROM model_usage WHERE timestamp >= $1 GROUP BY agent_id, provider, model`
+			q += fmt.Sprintf(" AND provider = $%d", argN)
 		} else {
-			query = `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
-				FROM model_usage WHERE timestamp >= ? GROUP BY agent_id, provider, model`
+			q += " AND provider = ?"
+		}
+		args = append(args, provider)
+	}
+	if from != "" {
+		argN++
+		if g.isPostgres {
+			q += fmt.Sprintf(" AND timestamp >= $%d", argN)
+		} else {
+			q += " AND timestamp >= ?"
 		}
 		args = append(args, from)
-	} else {
-		query = `SELECT agent_id, provider, model, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(estimated_cost_usd),0)
-			FROM model_usage GROUP BY agent_id, provider, model`
 	}
-
-	rows, err := g.db.Query(query, args...)
+	rows, err := g.db.Query(q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query usage summary: %w", err)
+		return cats, fmt.Errorf("query model error breakdown: %w", err)
 	}
 	defer rows.Close()
-
 	for rows.Next() {
-		var agentID, provider, model string
-		var calls int
-		var inputTokens, outputTokens int64
-		var costUSD float64
-		if err := rows.Scan(&agentID, &provider, &model, &calls, &inputTokens, &outputTokens, &costUSD); err != nil {
-			return nil, fmt.Errorf("scan usage summary: %w", err)
+		var msg string
+		if rows.Scan(&msg) != nil {
+			continue
 		}
-
-		summary.TotalCalls += calls
-		summary.TotalInputTokens += inputTokens
-		summary.TotalOutputTokens += outputTokens
-		summary.TotalCostUSD += costUSD
-
-		if _, ok := summary.ByAgent[agentID]; !ok {
-			summary.ByAgent[agentID] = &models.AgentUsageSummary{}
+		lower := strings.ToLower(msg)
+		switch {
+		case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline"):
+			cats["timeout"]++
+		case strings.Contains(lower, "401") || strings.Contains(lower, "403") || strings.Contains(lower, "auth") || strings.Contains(lower, "key"):
+			cats["auth_error"]++
+		case strings.Contains(lower, "429") || strings.Contains(lower, "rate"):
+			cats["rate_limited"]++
+		case strings.Contains(lower, "circuit"):
+			cats["circuit_open"]++
+		case strings.Contains(lower, "connect") || strings.Contains(lower, "network") || strings.Contains(lower, "dns"):
+			cats["network"]++
+		default:
+			cats["provider_error"]++
 		}
-		a := summary.ByAgent[agentID]
-		a.Calls += calls
-		a.InputTokens += inputTokens
-		a.OutputTokens += outputTokens
-		a.CostUSD += costUSD
-
-		if _, ok := summary.ByModel[model]; !ok {
-			summary.ByModel[model] = &models.ModelUsageSummary{}
-		}
-		m := summary.ByModel[model]
-		m.Calls += calls
-		m.InputTokens += inputTokens
-		m.OutputTokens += outputTokens
-		m.CostUSD += costUSD
-
-		if _, ok := summary.ByProvider[provider]; !ok {
-			summary.ByProvider[provider] = &models.ProviderUsageSummary{}
-		}
-		pr := summary.ByProvider[provider]
-		pr.Calls += calls
-		pr.InputTokens += inputTokens
-		pr.OutputTokens += outputTokens
-		pr.CostUSD += costUSD
 	}
+	return cats, rows.Err()
+}
 
-	return summary, rows.Err()
+// ModelUsageSummary returns aggregated usage stats for the given time range.
+func (g *GatewayDB) ModelUsageSummary(from string) (*models.UsageSummary, error) {
+	return g.ModelUsageSummaryFiltered(models.UsageFilter{From: from})
 }
 
 // AgentSpend returns accumulated cost for an agent (daily, weekly, monthly).

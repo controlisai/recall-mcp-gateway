@@ -306,6 +306,12 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions` + Anthropic passthrou
 
 **Recommend LLM:** Uses `Completer` interface (decoupled from models/). Adapter wired in `main.go` via `buildLLMCompleter()`.
 
+**Usage statistics extensions:**
+- `UsageSummary` includes `TotalCachedTokens`, `TotalErrors`, `AvgLatencyMs`, `ByStatus` (success/error/blocked/rate_limited breakdown)
+- `AgentUsageSummary` and `ModelUsageSummary` include `CachedTokens` and `Errors` per entity
+- `ModelUsageTrend` accepts optional `provider` filter for per-provider daily trends
+- `ModelUsageErrorBreakdown(provider, from)` categorizes model errors by parsing `model_usage.error_message` patterns (timeout, auth_error, rate_limited, circuit_open, network, provider_error). Served via `GET /admin/v1/models/usage/errors`.
+
 ## Audit Display & Governance Signals
 
 **Signal scoping rule:** PII scanner scans ONLY the last user message, not all messages. Eliminates signal duplication from prior turns.

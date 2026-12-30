@@ -407,9 +407,17 @@ export interface UsageTrendPoint {
   cost_usd: number
 }
 
-export function fetchUsageTrend(period?: string) {
-  const q = period ? `?period=${period}` : ''
-  return apiFetch<{ trend: UsageTrendPoint[]; period: string }>(`/admin/v1/models/usage/trend${q}`)
+export function fetchUsageTrend(period?: string, provider?: string) {
+  const q = new URLSearchParams()
+  if (period) q.set('period', period)
+  if (provider) q.set('provider', provider)
+  const qs = q.toString()
+  return apiFetch<{ trend: UsageTrendPoint[]; period: string }>(`/admin/v1/models/usage/trend${qs ? '?' + qs : ''}`)
+}
+
+export function fetchModelErrorCategories(provider: string, from: string) {
+  const q = new URLSearchParams({ provider, from })
+  return apiFetch<{ categories: Record<string, number> }>(`/admin/v1/models/usage/errors?${q.toString()}`)
 }
 
 // --- Model Usage ---
@@ -418,9 +426,13 @@ export interface ModelUsageSummary {
   total_calls: number
   total_input_tokens: number
   total_output_tokens: number
+  total_cached_tokens: number
   total_cost_usd: number
-  by_agent?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
-  by_model?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+  total_errors: number
+  avg_latency_ms: number
+  by_status?: Record<string, number>
+  by_agent?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number; errors: number }>
+  by_model?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number; errors: number }>
   by_provider?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
 }
 

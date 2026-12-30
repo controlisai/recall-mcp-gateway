@@ -73,8 +73,9 @@ Layer 1 (metadata) → Layer 2 (extra secrets) → Layer 3 (auth-specific, wins 
 - `GET/POST /admin/v1/models/aliases`, `PUT/DELETE /admin/v1/models/aliases/{name}` — alias CRUD
 - `GET/PUT /admin/v1/models/pricing` — price table management
 - `GET /admin/v1/models/usage` — per-call usage records (filterable)
-- `GET /admin/v1/models/usage/summary` — aggregated stats
-- `GET /admin/v1/models/usage/trend?period=7d` — daily cost/token totals
+- `GET /admin/v1/models/usage/summary?provider=X` — aggregated stats with cached tokens, errors, latency, status breakdown
+- `GET /admin/v1/models/usage/trend?period=7d&provider=X` — daily cost/token totals (optional provider filter)
+- `GET /admin/v1/models/usage/errors?provider=X&from=T` — model error counts by category (timeout, auth, rate_limited, circuit, network, provider_error)
 - `GET/PUT /admin/v1/models/config` — global model settings
 - `GET /admin/v1/models/budget/status?agent=X` — budget spend vs limits
 - `GET /admin/v1/models/routing` — agent→model default mapping
@@ -228,4 +229,4 @@ Fields currently wired into the `srv` map (reference list — update this when a
 - Alias form: `ProviderModelSelect` — Select dropdown or text input fallback
 - Routing tab: Global default model + selection strategy + bulk assign
 - Provider Config: Discover Models, Allowed Models tags, API Keys credential list
-- Provider Operations: Circuit breaker (always visible), selection metrics
+- Provider Operations: 3-category layout (USAGE / OPERATIONS / GOVERNANCE) with health strip, token breakdown with cache hit rate, 7-day cost trend chart, status/error breakdowns, circuit breaker, top agents/models with error rate + Sheet slide-ins, model rule coverage, recommendations

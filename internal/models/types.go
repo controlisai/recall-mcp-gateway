@@ -177,13 +177,17 @@ type ModelPricing struct {
 
 // UsageSummary holds aggregated usage statistics.
 type UsageSummary struct {
-	TotalCalls       int     `json:"total_calls"`
-	TotalInputTokens int64   `json:"total_input_tokens"`
-	TotalOutputTokens int64  `json:"total_output_tokens"`
-	TotalCostUSD     float64 `json:"total_cost_usd"`
-	ByAgent          map[string]*AgentUsageSummary   `json:"by_agent,omitempty"`
-	ByModel          map[string]*ModelUsageSummary   `json:"by_model,omitempty"`
-	ByProvider       map[string]*ProviderUsageSummary `json:"by_provider,omitempty"`
+	TotalCalls        int                              `json:"total_calls"`
+	TotalInputTokens  int64                            `json:"total_input_tokens"`
+	TotalOutputTokens int64                            `json:"total_output_tokens"`
+	TotalCachedTokens int64                            `json:"total_cached_tokens"`
+	TotalCostUSD      float64                          `json:"total_cost_usd"`
+	TotalErrors       int                              `json:"total_errors"`
+	AvgLatencyMs      float64                          `json:"avg_latency_ms"`
+	ByStatus          map[string]int                   `json:"by_status,omitempty"`
+	ByAgent           map[string]*AgentUsageSummary    `json:"by_agent,omitempty"`
+	ByModel           map[string]*ModelUsageSummary    `json:"by_model,omitempty"`
+	ByProvider        map[string]*ProviderUsageSummary `json:"by_provider,omitempty"`
 }
 
 // AgentUsageSummary is usage aggregated per agent.
@@ -191,7 +195,9 @@ type AgentUsageSummary struct {
 	Calls        int     `json:"calls"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
+	CachedTokens int64   `json:"cached_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
+	Errors       int     `json:"errors"`
 }
 
 // ModelUsageSummary is usage aggregated per model.
@@ -199,7 +205,9 @@ type ModelUsageSummary struct {
 	Calls        int     `json:"calls"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
+	CachedTokens int64   `json:"cached_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
+	Errors       int     `json:"errors"`
 }
 
 // ProviderUsageSummary is usage aggregated per provider.
