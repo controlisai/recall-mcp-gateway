@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/controlisai/recall-mcp-gateway/internal/audit"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 )
 
@@ -37,6 +38,7 @@ type ProviderHandlerDeps struct {
 	Registry       *models.Registry
 	Cost           *models.CostCalculator
 	Usage          UsageStore
+	Auditor        AuditStoreReader // optional: fallback for model usage from audit entries
 	Pricing        models.PricingStore
 	Aliases        AliasStore
 	ModelConfig    ModelConfigStore             // optional: global model config
@@ -60,6 +62,11 @@ type AliasStore interface {
 	LoadAliases() ([]models.ModelAlias, error)
 	SaveAlias(a *models.ModelAlias) error
 	DeleteAlias(alias string) error
+}
+
+// AuditStoreReader provides read access to audit entries for fallback usage summaries.
+type AuditStoreReader interface {
+	Search(filter audit.SearchFilter) []audit.Entry
 }
 
 // UsageStore provides model usage queries.
@@ -434,6 +441,88 @@ func (h *ProviderHandlers) handleUsageSummary(w http.ResponseWriter, r *http.Req
 		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query summary"})
 		return
 	}
+
+	// Fallback: if model_usage table is empty, build summary from audit entries with CallType=model
+	if summary.TotalCalls == 0 && h.deps.Auditor != nil {
+		fromTime, _ := time.Parse(time.RFC3339, from)
+		entries := h.deps.Auditor.Search(audit.SearchFilter{From: fromTime, Limit: 5000})
+		fallback := &models.UsageSummary{
+			ByAgent:  make(map[string]*models.AgentUsageSummary),
+			ByModel:  make(map[string]*models.ModelUsageSummary),
+			ByProvider: make(map[string]*models.ProviderUsageSummary),
+			ByStatus: make(map[string]int),
+		}
+		var totalLatency int64
+		for _, e := range entries {
+			if e.CallType != "model" {
+				continue
+			}
+			if filter.Provider != "" && e.Provider != filter.Provider {
+				continue
+			}
+			if filter.AgentID != "" && e.AgentID != filter.AgentID {
+				continue
+			}
+			fallback.TotalCalls++
+			fallback.TotalInputTokens += int64(e.InputTokens)
+			fallback.TotalOutputTokens += int64(e.OutputTokens)
+			if e.CachedTokens != nil {
+				fallback.TotalCachedTokens += int64(*e.CachedTokens)
+			}
+			fallback.TotalCostUSD += e.Cost
+			totalLatency += e.LatencyMs
+			if e.IsError {
+				fallback.TotalErrors++
+			}
+			status := "success"
+			if e.IsError {
+				status = "error"
+			} else if e.Decision == "block" {
+				status = "blocked"
+			} else if e.Decision == "rate_limited" {
+				status = "rate_limited"
+			}
+			fallback.ByStatus[status]++
+
+			if _, ok := fallback.ByAgent[e.AgentID]; !ok {
+				fallback.ByAgent[e.AgentID] = &models.AgentUsageSummary{}
+			}
+			a := fallback.ByAgent[e.AgentID]
+			a.Calls++
+			a.InputTokens += int64(e.InputTokens)
+			a.OutputTokens += int64(e.OutputTokens)
+			a.CostUSD += e.Cost
+			if e.IsError { a.Errors++ }
+
+			if e.Model != "" {
+				if _, ok := fallback.ByModel[e.Model]; !ok {
+					fallback.ByModel[e.Model] = &models.ModelUsageSummary{}
+				}
+				m := fallback.ByModel[e.Model]
+				m.Calls++
+				m.InputTokens += int64(e.InputTokens)
+				m.OutputTokens += int64(e.OutputTokens)
+				m.CostUSD += e.Cost
+				if e.IsError { m.Errors++ }
+			}
+
+			if e.Provider != "" {
+				if _, ok := fallback.ByProvider[e.Provider]; !ok {
+					fallback.ByProvider[e.Provider] = &models.ProviderUsageSummary{}
+				}
+				pr := fallback.ByProvider[e.Provider]
+				pr.Calls++
+				pr.InputTokens += int64(e.InputTokens)
+				pr.OutputTokens += int64(e.OutputTokens)
+				pr.CostUSD += e.Cost
+			}
+		}
+		if fallback.TotalCalls > 0 {
+			fallback.AvgLatencyMs = float64(totalLatency) / float64(fallback.TotalCalls)
+			summary = fallback
+		}
+	}
+
 	json.NewEncoder(w).Encode(summary)
 }
 
@@ -471,6 +560,44 @@ func (h *ProviderHandlers) handleUsageTrend(w http.ResponseWriter, r *http.Reque
 	if trend == nil {
 		trend = []models.UsageTrendPoint{}
 	}
+
+	// Fallback: if model_usage is empty, build trend from audit entries
+	if len(trend) == 0 && h.deps.Auditor != nil {
+		fromTime, _ := time.Parse(time.RFC3339, from)
+		entries := h.deps.Auditor.Search(audit.SearchFilter{From: fromTime, Limit: 5000})
+		dayMap := map[string]*models.UsageTrendPoint{}
+		for _, e := range entries {
+			if e.CallType != "model" {
+				continue
+			}
+			if provider != "" && e.Provider != provider {
+				continue
+			}
+			day := e.Timestamp.UTC().Format("2006-01-02")
+			p := dayMap[day]
+			if p == nil {
+				p = &models.UsageTrendPoint{Date: day}
+				dayMap[day] = p
+			}
+			p.Calls++
+			p.InputTokens += int64(e.InputTokens)
+			p.OutputTokens += int64(e.OutputTokens)
+			p.CostUSD += e.Cost
+		}
+		trend = make([]models.UsageTrendPoint, 0, len(dayMap))
+		for _, p := range dayMap {
+			trend = append(trend, *p)
+		}
+		// Sort by date
+		for i := 0; i < len(trend); i++ {
+			for j := i + 1; j < len(trend); j++ {
+				if trend[j].Date < trend[i].Date {
+					trend[i], trend[j] = trend[j], trend[i]
+				}
+			}
+		}
+	}
+
 	json.NewEncoder(w).Encode(map[string]any{"trend": trend, "period": period})
 }
 

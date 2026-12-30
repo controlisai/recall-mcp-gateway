@@ -1284,6 +1284,7 @@ func main() {
 			Registry:       modelRegistry,
 			Cost:           costCalc,
 			Usage:          gwDB,
+			Auditor:        auditor,
 			Pricing:        gwDB,
 			Aliases:        gwDB,
 			ModelConfig:    gwDB,
