@@ -707,18 +707,14 @@ function ProviderOperations({ provider, circuitState }: {
               <span className="text-muted-foreground">Cost</span>
               <span className="font-mono" style={{ color: totalCost > 0 ? 'var(--amber)' : undefined }}>{formatCost(totalCost)}</span>
             </div>
-            {totalCalls > 0 && (
-              <>
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Avg Cost/Call</span>
-                  <span className="font-mono">{formatCost(totalCost / totalCalls)}</span>
-                </div>
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Avg Latency</span>
-                  <span className="font-mono">{avgLatency > 0 ? `${Math.round(avgLatency)}ms` : '—'}</span>
-                </div>
-              </>
-            )}
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground">Avg Cost/Call</span>
+              <span className="font-mono">{totalCalls > 0 ? formatCost(totalCost / totalCalls) : '—'}</span>
+            </div>
+            <div className="flex items-center justify-between py-2 text-xs">
+              <span className="text-muted-foreground">Avg Latency</span>
+              <span className="font-mono">{avgLatency > 0 ? `${Math.round(avgLatency)}ms` : '—'}</span>
+            </div>
           </div>
           {/* 7-day cost trend */}
           {trend && trend.length > 1 && (
@@ -765,15 +761,15 @@ function ProviderOperations({ provider, circuitState }: {
           </div>
 
           {/* Top Models */}
-          {topModels.length > 0 && (
-            <div className="mt-5">
-              <SectionHeader title="Top Models" description="Models with the most calls on this provider.">
-                {topModels.length > 5 && (
-                  <Button variant="link" className="text-xs h-auto p-0" onClick={() => setShowModelsSheet(true)}>
-                    View all {topModels.length} →
-                  </Button>
-                )}
-              </SectionHeader>
+          <div className="mt-5">
+            <SectionHeader title="Top Models" description="Models with the most calls on this provider.">
+              {topModels.length > 5 && (
+                <Button variant="link" className="text-xs h-auto p-0" onClick={() => setShowModelsSheet(true)}>
+                  View all {topModels.length} →
+                </Button>
+              )}
+            </SectionHeader>
+            {topModels.length > 0 ? (
               <div className="divide-y divide-border/50">
                 {topModels.slice(0, 5).map(([model, stats]) => {
                   const mErrRate = stats.calls > 0 ? (stats.errors / stats.calls) : 0
@@ -789,27 +785,29 @@ function ProviderOperations({ provider, circuitState }: {
                   )
                 })}
               </div>
-              <Sheet open={showModelsSheet} onOpenChange={setShowModelsSheet}>
-                <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
-                  <SheetHeader className="px-6 pt-6 pb-4">
-                    <SheetTitle>All Models ({topModels.length})</SheetTitle>
-                    <SheetDescription>Models used on {provider.name} in the last 24 hours.</SheetDescription>
-                  </SheetHeader>
-                  <div className="divide-y divide-border">
-                    {topModels.map(([model, stats]) => (
-                      <div key={model} className="flex items-center justify-between px-6 py-2.5 text-xs">
-                        <span className="font-mono text-foreground truncate mr-2">{model}</span>
-                        <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
-                          <span>{stats.calls} calls</span>
-                          <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
-                        </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">No model activity in the last 24 hours.</div>
+            )}
+            <Sheet open={showModelsSheet} onOpenChange={setShowModelsSheet}>
+              <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+                <SheetHeader className="px-6 pt-6 pb-4">
+                  <SheetTitle>All Models ({topModels.length})</SheetTitle>
+                  <SheetDescription>Models used on {provider.name} in the last 24 hours.</SheetDescription>
+                </SheetHeader>
+                <div className="divide-y divide-border">
+                  {topModels.map(([model, stats]) => (
+                    <div key={model} className="flex items-center justify-between px-6 py-2.5 text-xs">
+                      <span className="font-mono text-foreground truncate mr-2">{model}</span>
+                      <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
+                        <span>{stats.calls} calls</span>
+                        <span className="font-mono" style={{ color: 'var(--amber)' }}>{formatCost(stats.cost_usd)}</span>
                       </div>
-                    ))}
-                  </div>
-                </SheetContent>
-              </Sheet>
-            </div>
-          )}
+                    </div>
+                  ))}
+                </div>
+              </SheetContent>
+            </Sheet>
+          </div>
         </div>
       </div>
 
@@ -819,29 +817,21 @@ function ProviderOperations({ provider, circuitState }: {
         {/* Left: Status + Errors + Circuit */}
         <div>
           {/* Status breakdown */}
-          {ps?.by_status && Object.keys(ps.by_status).length > 0 && (
-            <div className="mb-5">
-              <ActivityBar label="Call Status" description="Outcome of model calls to this provider."
-                emptyMessage="No call data."
-                segments={Object.entries(ps.by_status)
-                  .filter(([, v]) => v > 0)
-                  .map(([k, v]) => ({ label: k.charAt(0).toUpperCase() + k.slice(1), value: v, color: statusColor[k] || 'var(--muted)' }))} />
-            </div>
-          )}
+          <div className="mb-5">
+            <ActivityBar label="Call Status" description="Outcome of model calls to this provider."
+              emptyMessage="No call data in the last 24 hours."
+              segments={ps?.by_status ? Object.entries(ps.by_status)
+                .filter(([, v]) => v > 0)
+                .map(([k, v]) => ({ label: k.charAt(0).toUpperCase() + k.slice(1), value: v, color: statusColor[k] || 'var(--muted)' })) : []} />
+          </div>
           {/* Error categories */}
-          {totalErrors > 0 && errorCats && (() => {
-            const totalCats = Object.values(errorCats).reduce((s, v) => s + v, 0)
-            if (totalCats === 0) return null
-            const segments = Object.entries(errorCats)
-              .filter(([, v]) => v > 0)
-              .map(([k, v]) => ({ label: errorCatLabel[k] || k, value: v, color: errorCatColor[k] || 'var(--muted)' }))
-            return (
-              <div className="mb-5">
-                <ActivityBar label="Error Categories" description="Breakdown of model errors by root cause."
-                  emptyMessage="" segments={segments} />
-              </div>
-            )
-          })()}
+          <div className="mb-5">
+            <ActivityBar label="Error Categories" description="Breakdown of model errors by root cause."
+              emptyMessage="No errors in the last 24 hours."
+              segments={errorCats ? Object.entries(errorCats)
+                .filter(([, v]) => v > 0)
+                .map(([k, v]) => ({ label: errorCatLabel[k] || k, value: v, color: errorCatColor[k] || 'var(--muted)' })) : []} />
+          </div>
           {/* Circuit Breaker */}
           <SectionHeader title="Circuit Breaker" description="Provider health gate — opens after consecutive failures, probes before full recovery." />
           <div className="flex items-center justify-between py-2 text-xs">
@@ -856,17 +846,15 @@ function ProviderOperations({ provider, circuitState }: {
             <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 font-mono">{circState}</Badge>
           </div>
           {/* Selection Metrics */}
-          {totalCalls > 0 && (
-            <div className="mt-4">
-              <div className="text-xs text-muted-foreground font-semibold mb-1">Selection Metrics</div>
-              <div className="divide-y divide-border/50">
-                <div className="flex items-center justify-between py-1.5 text-xs">
-                  <span className="text-muted-foreground">Avg Cost/Token (input)</span>
-                  <span className="font-mono">{inputTokens > 0 ? `$${(totalCost / inputTokens * 1_000_000).toFixed(2)}/M` : '—'}</span>
-                </div>
+          <div className="mt-4">
+            <div className="text-xs text-muted-foreground font-semibold mb-1">Selection Metrics</div>
+            <div className="divide-y divide-border/50">
+              <div className="flex items-center justify-between py-1.5 text-xs">
+                <span className="text-muted-foreground">Avg Cost/Token (input)</span>
+                <span className="font-mono">{inputTokens > 0 ? `$${(totalCost / inputTokens * 1_000_000).toFixed(2)}/M` : '—'}</span>
               </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* Right: Top Agents */}
@@ -923,64 +911,53 @@ function ProviderOperations({ provider, circuitState }: {
         </div>
       </div>
 
-      {/* ═══ GOVERNANCE ═══ (progressive — only if data exists) */}
-      {(modelRules.length > 0 || recommendations.length > 0) && (
-        <>
-          <ProviderSectionGroupHeader title="Governance" />
-          <div className="grid grid-cols-2 gap-8 mb-7">
-            <div>
-              {modelRules.length > 0 ? (
-                <>
-                  <SectionHeader title="Model Rules" description="Governance rules covering model calls." />
-                  <div className="text-xs text-muted-foreground">
-                    <span className="font-mono" style={{ color: 'var(--green)' }}>{activeModelRules}</span> active
-                    {deadModelRules > 0 && <span className="ml-3"><span className="font-mono text-muted-foreground">{deadModelRules}</span> dead</span>}
-                  </div>
-                  {ruleStats?.summary && ruleStats.summary.governanceROI > 0 && (
-                    <div className="text-xs text-muted-foreground mt-0.5">ROI: <span className="font-mono text-foreground">{(ruleStats.summary.governanceROI * 100).toFixed(0)}%</span> of calls matched a rule</div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <SectionHeader title="Model Rules" description="Governance rules covering model calls." />
-                  <div className="text-xs text-muted-foreground">No model rules configured.</div>
-                </>
-              )}
-            </div>
-            {recommendations.length > 0 && (
-              <div>
-                <SectionHeader title="Recommendations" description="Suggested governance actions.">
-                  <span className="text-xs font-mono text-muted-foreground">{recommendations.length}</span>
-                </SectionHeader>
-                <div className="divide-y divide-border/50">
-                  {recommendations.map(rec => {
-                    const sevColor = rec.severity === 'critical' ? 'var(--red)' : rec.severity === 'warning' ? 'var(--amber)' : 'var(--primary)'
-                    return (
-                      <div key={rec.id} className="py-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: 'none' }}>{rec.severity}</Badge>
-                          <span className="font-medium text-foreground truncate">{rec.title}</span>
-                          <div className="flex gap-1 shrink-0 ml-auto">
-                            <Button size="sm" className="h-5 text-[10px] px-1.5" onClick={() => handleApplyRec(rec.id)}>Apply</Button>
-                            <Button size="sm" variant="ghost" className="h-5 text-[10px] px-1.5" onClick={() => handleDismissRec(rec.id)}>Dismiss</Button>
-                          </div>
-                        </div>
-                        {rec.evidence && <div className="text-muted-foreground mt-0.5 truncate">{rec.evidence}</div>}
-                      </div>
-                    )
-                  })}
-                </div>
+      {/* ═══ GOVERNANCE ═══ */}
+      <ProviderSectionGroupHeader title="Governance" />
+      <div className="grid grid-cols-2 gap-8 mb-7">
+        <div>
+          <SectionHeader title="Model Rules" description="Governance rules covering model calls." />
+          {modelRules.length > 0 ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                <span className="font-mono" style={{ color: 'var(--green)' }}>{activeModelRules}</span> active
+                {deadModelRules > 0 && <span className="ml-3"><span className="font-mono text-muted-foreground">{deadModelRules}</span> dead</span>}
               </div>
-            )}
-          </div>
-        </>
-      )}
-
-      {totalCalls === 0 && (
-        <div className="text-sm text-muted-foreground text-center py-6">
-          No usage data for this provider in the last 24 hours.
+              {ruleStats?.summary && ruleStats.summary.governanceROI > 0 && (
+                <div className="text-xs text-muted-foreground mt-0.5">ROI: <span className="font-mono text-foreground">{(ruleStats.summary.governanceROI * 100).toFixed(0)}%</span> of calls matched a rule</div>
+              )}
+            </>
+          ) : (
+            <div className="text-xs text-muted-foreground">No model rules configured.</div>
+          )}
         </div>
-      )}
+        <div>
+          <SectionHeader title="Recommendations" description="Suggested governance actions.">
+            {recommendations.length > 0 && <span className="text-xs font-mono text-muted-foreground">{recommendations.length}</span>}
+          </SectionHeader>
+          {recommendations.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {recommendations.map(rec => {
+                const sevColor = rec.severity === 'critical' ? 'var(--red)' : rec.severity === 'warning' ? 'var(--amber)' : 'var(--primary)'
+                return (
+                  <div key={rec.id} className="py-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: 'none' }}>{rec.severity}</Badge>
+                      <span className="font-medium text-foreground truncate">{rec.title}</span>
+                      <div className="flex gap-1 shrink-0 ml-auto">
+                        <Button size="sm" className="h-5 text-[10px] px-1.5" onClick={() => handleApplyRec(rec.id)}>Apply</Button>
+                        <Button size="sm" variant="ghost" className="h-5 text-[10px] px-1.5" onClick={() => handleDismissRec(rec.id)}>Dismiss</Button>
+                      </div>
+                    </div>
+                    {rec.evidence && <div className="text-muted-foreground mt-0.5 truncate">{rec.evidence}</div>}
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">No recommendations at this time.</div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }
