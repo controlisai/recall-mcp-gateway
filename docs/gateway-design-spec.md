@@ -312,6 +312,24 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions` + Anthropic passthrou
 - `ModelUsageTrend` accepts optional `provider` filter for per-provider daily trends
 - `ModelUsageErrorBreakdown(provider, from)` categorizes model errors by parsing `model_usage.error_message` patterns (timeout, auth_error, rate_limited, circuit_open, network, provider_error). Served via `GET /admin/v1/models/usage/errors`.
 
+## Dual-Table Model Call Architecture
+
+Model calls write to **two tables with distinct purposes**. Both MUST be populated for every model call, regardless of provider or billing mode.
+
+| Dimension | `audit` table (46 fields) | `model_usage` table (15 fields) |
+|---|---|---|
+| **Purpose** | Governance trail — who called what, was it blocked, what signals fired, tamper-proof hash chain | Metering ledger — how much was consumed, what did it cost |
+| **Unique data** | Decision/rule matching, PII signals, delegation chain, framework metadata, hash chain, prompt/response previews, session grouping | `requested_model` (pre-mapping), `streaming` flag, `status` (success/error/blocked/rate_limited) |
+| **Retention** | Immutable, hash-chained, compliance-auditable | Transactional, purgeable, aggregatable |
+| **Query pattern** | Search by agent/tool/decision/signal, dashboard SSE feed | SUM/AVG/GROUP BY for cost, tokens, latency, budget enforcement |
+| **Written by** | `auditor.Log(entry)` via `OnModelCall` callback | `UsageStore.RecordModelUsage(record)` directly in handler |
+
+**Design rules:**
+1. **Every model handler** (OpenAI `ChatCompletionsHandler`, Anthropic `AnthropicPassthroughHandler`) MUST call both `emitEvent` → audit AND `RecordModelUsage` → model_usage.
+2. **Budget enforcement** queries `model_usage` synchronously during requests. If a handler skips `RecordModelUsage`, budget limits won't accumulate and agents can exceed spend caps.
+3. **Dashboard provider ops** queries `model_usage` for usage summaries, trends, and error breakdowns. Audit is used as a migration safety net for data recorded before all handlers were fixed.
+4. **Never merge the tables.** They serve different retention, query, and compliance needs.
+
 ## Audit Display & Governance Signals
 
 **Signal scoping rule:** PII scanner scans ONLY the last user message, not all messages. Eliminates signal duplication from prior turns.

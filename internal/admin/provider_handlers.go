@@ -442,7 +442,9 @@ func (h *ProviderHandlers) handleUsageSummary(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Fallback: if model_usage table is empty, build summary from audit entries with CallType=model
+	// Migration safety net: if model_usage table is empty (data recorded before Anthropic handler
+	// fix that added RecordModelUsage), fall back to building summary from audit entries.
+	// New deployments will always have model_usage populated for all providers.
 	if summary.TotalCalls == 0 && h.deps.Auditor != nil {
 		fromTime, _ := time.Parse(time.RFC3339, from)
 		entries := h.deps.Auditor.Search(audit.SearchFilter{From: fromTime, Limit: 5000})
@@ -561,7 +563,7 @@ func (h *ProviderHandlers) handleUsageTrend(w http.ResponseWriter, r *http.Reque
 		trend = []models.UsageTrendPoint{}
 	}
 
-	// Fallback: if model_usage is empty, build trend from audit entries
+	// Migration safety net: build trend from audit when model_usage has no data.
 	if len(trend) == 0 && h.deps.Auditor != nil {
 		fromTime, _ := time.Parse(time.RFC3339, from)
 		entries := h.deps.Auditor.Search(audit.SearchFilter{From: fromTime, Limit: 5000})
@@ -620,7 +622,7 @@ func (h *ProviderHandlers) handleModelErrorBreakdown(w http.ResponseWriter, r *h
 		return
 	}
 
-	// Fallback: if model_usage has no errors, check audit entries
+	// Migration safety net: check audit entries if model_usage has no error data.
 	total := int64(0)
 	for _, v := range categories {
 		total += v
