@@ -62,6 +62,8 @@ Merge order: Layer 1 (base) → Layer 2 → Layer 3 (wins on conflict). All 3 la
 
 **Env var expansion (`${VAR}` syntax):** Expanded at `NewClient()` time (runtime), never written back to `pool.configs[]`. This preserves templates in DB/API responses and allows fresh DNS resolution on reconnect. Expanded fields: `URL` (all transports), `Command` and `Args` (stdio), `Env` values (stdio subprocess), all auth fields. Uses `auth.ExpandEnv()` which only handles `${VAR}` syntax (not bare `$VAR`).
 
+**Server metadata discovery:** At connection time, the gateway captures the server's self-reported identity (`Implementation`: name, version, title, description, websiteUrl) and instructions from the MCP `initialize`/`server/discover` response. Capabilities are queried via `GetServerCapabilities()`. If the server supports resources or prompts, `ListResources`/`ListPrompts` are called (10s timeout, non-fatal). Instructions are capped at 4KB to prevent SSE payload bloat from malicious servers. All metadata flows through `ServerStatus` → SSE init → dashboard Config tab.
+
 ## Auth & Security Features
 
 - External AS JWT validation (RS256/ES256, JWKS cache with stale fallback, full claim validation: aud/iss/exp/nbf/sub/act/may_act)

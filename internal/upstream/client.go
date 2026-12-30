@@ -142,6 +142,10 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 						sseClient.Close()
 						return nil, fmt.Errorf("list tools for %s (SSE): %w", cfg.Name, err3)
 					}
+					dCtx, dCancel := context.WithTimeout(ctx, 10*time.Second)
+					c.fetchResources(dCtx)
+					c.fetchPrompts(dCtx)
+					dCancel()
 					return c, nil
 				}
 			}
@@ -159,9 +163,11 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 		return nil, fmt.Errorf("list tools for %s: %w", cfg.Name, err)
 	}
 
-	// Discover resources and prompts (non-fatal — doesn't block connection)
-	c.fetchResources(ctx)
-	c.fetchPrompts(ctx)
+	// Discover resources and prompts with bounded timeout (non-fatal)
+	discoverCtx, discoverCancel := context.WithTimeout(ctx, 10*time.Second)
+	c.fetchResources(discoverCtx)
+	c.fetchPrompts(discoverCtx)
+	discoverCancel()
 
 	return c, nil
 }
@@ -293,8 +299,13 @@ func (c *Client) initialize(ctx context.Context) error {
 
 	// Capture server-reported metadata
 	c.ServerInfo = result.ServerInfo
-	c.ServerInstructions = result.Instructions
 	c.ProtocolVersion = result.ProtocolVersion
+	// Cap instructions to prevent DoS from malicious servers
+	if len(result.Instructions) > 4096 {
+		c.ServerInstructions = result.Instructions[:4096] + "... (truncated)"
+	} else {
+		c.ServerInstructions = result.Instructions
+	}
 
 	slog.Debug("upstream initialized", "component", "client", "server", c.ServerName,
 		"era", c.ServerEra, "version", result.ProtocolVersion,
@@ -419,6 +430,10 @@ func newOAuthClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthCo
 		c.mcpClient.Close()
 		return nil, fmt.Errorf("list tools for %s: %w", cfg.Name, err)
 	}
+	dCtx2, dCancel2 := context.WithTimeout(ctx, 10*time.Second)
+	c.fetchResources(dCtx2)
+	c.fetchPrompts(dCtx2)
+	dCancel2()
 
 	return c, nil
 }

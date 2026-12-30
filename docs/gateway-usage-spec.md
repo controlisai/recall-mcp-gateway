@@ -46,6 +46,8 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 - `PUT /admin/v1/servers/update/{name}` — update server config (merge semantics)
 - `GET /admin/v1/servers/schema-changes/{name}` — tool schema change history
 - `GET /admin/v1/servers/correlations/{name}` — cross-agent correlation
+- `GET /admin/v1/servers/resources/{name}` — discovered MCP resources (from ListResources at connect time)
+- `GET /admin/v1/servers/prompts/{name}` — discovered MCP prompt templates (from ListPrompts at connect time)
 
 **Server config fields:** `name` (required), `description` (optional), `url`, `transport` (http/sse/stdio), `command`+`args`+`env` (stdio), `auth`, `serverType`, `toolAnnotations`. All string fields support `${ENV_VAR}` expansion (resolved at connection time, templates preserved in DB/API).
 
