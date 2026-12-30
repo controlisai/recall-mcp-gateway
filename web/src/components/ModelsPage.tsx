@@ -756,7 +756,7 @@ function ProviderOperations({ provider, circuitState }: {
               <span className="text-muted-foreground font-semibold">Cache Hit Rate</span>
               <span className="font-mono font-semibold" style={{
                 color: cacheRate > 30 ? 'var(--green)' : cacheRate > 10 ? 'var(--amber)' : cacheRate > 0 ? 'var(--red)' : undefined
-              }}>{(inputTokens + cachedTokens) > 0 ? `${cacheRate.toFixed(0)}%` : '—'}</span>
+              }}>{(inputTokens + cachedTokens) > 0 ? `${cacheRate.toFixed(1)}%` : '—'}</span>
             </div>
           </div>
 
@@ -850,8 +850,11 @@ function ProviderOperations({ provider, circuitState }: {
             <div className="text-xs text-muted-foreground font-semibold mb-1">Selection Metrics</div>
             <div className="divide-y divide-border/50">
               <div className="flex items-center justify-between py-1.5 text-xs">
-                <span className="text-muted-foreground">Avg Cost/Token (input)</span>
-                <span className="font-mono">{inputTokens > 0 ? `$${(totalCost / inputTokens * 1_000_000).toFixed(2)}/M` : '—'}</span>
+                <span className="text-muted-foreground">Effective Cost/Token</span>
+                <span className="font-mono">{(() => {
+                  const allTokens = inputTokens + outputTokens + cachedTokens
+                  return allTokens > 0 ? `$${(totalCost / allTokens * 1_000_000).toFixed(2)}/M` : '—'
+                })()}</span>
               </div>
             </div>
           </div>
