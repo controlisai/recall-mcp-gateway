@@ -619,6 +619,30 @@ func (h *ProviderHandlers) handleModelErrorBreakdown(w http.ResponseWriter, r *h
 		json.NewEncoder(w).Encode(map[string]string{"error": "failed to query error breakdown"})
 		return
 	}
+
+	// Fallback: if model_usage has no errors, check audit entries
+	total := int64(0)
+	for _, v := range categories {
+		total += v
+	}
+	if total == 0 && h.deps.Auditor != nil {
+		fromTime, _ := time.Parse(time.RFC3339, from)
+		entries := h.deps.Auditor.Search(audit.SearchFilter{From: fromTime, Limit: 5000})
+		for _, e := range entries {
+			if e.CallType != "model" || !e.IsError {
+				continue
+			}
+			if provider != "" && e.Provider != provider {
+				continue
+			}
+			cat := e.ErrorCategory
+			if cat == "" {
+				cat = "provider_error"
+			}
+			categories[cat]++
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"categories": categories})
 }
