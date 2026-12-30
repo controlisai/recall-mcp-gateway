@@ -697,8 +697,8 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
                   </>
                 )}
                 <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Server type</span>
-                  <span className="font-mono text-foreground">{serverConfig.serverType || 'auto-detect'}</span>
+                  <span className="text-muted-foreground">Baseline profile</span>
+                  <span className="font-mono text-foreground">{serverConfig.serverType || 'auto-learn'}</span>
                 </div>
                 {/* Auth details */}
                 {serverConfig.auth?.type === 'oauth_client_credentials' && (
@@ -939,11 +939,11 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
             </Select>
           </div>
           <div className="space-y-2">
-            <Label className="text-xs font-medium">Server Type</Label>
+            <Label className="text-xs font-medium">Baseline Profile</Label>
             <Select value={form.serverType || '_auto'} onValueChange={v => setForm(f => ({ ...f, serverType: v === '_auto' ? '' : v }))}>
               <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="_auto">Auto-detect</SelectItem>
+                <SelectItem value="_auto">Auto-learn</SelectItem>
                 <SelectItem value="filesystem">Filesystem</SelectItem>
                 <SelectItem value="github">GitHub</SelectItem>
                 <SelectItem value="database">Database</SelectItem>

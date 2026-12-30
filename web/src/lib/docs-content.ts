@@ -448,8 +448,8 @@ Reason: File writes need review</code></pre>
       client_key: /etc/certs/client-key.pem
       ca_cert: /etc/certs/ca.pem</code></pre>
 
-<h3>Server Type</h3>
-<p>Optional <code>server_type</code> field for organizational grouping: <code>code_tools</code>, <code>data_tools</code>, <code>communication</code>, <code>infrastructure</code>, <code>monitoring</code>, <code>custom</code>.</p>
+<h3>Baseline Profile</h3>
+<p>Optional <code>server_type</code> field pre-seeds anomaly detection baselines with traffic patterns typical of that server type. Values: <code>filesystem</code>, <code>github</code>, <code>database</code>, <code>slack</code>, <code>web-search</code>, <code>generic</code>. When set, anomaly detection is active from minute one. When left empty (auto-learn), baselines are learned from actual traffic over time.</p>
 
 <h3>Server Latency Tracking</h3>
 <p>The proxy tracks mean latency per server using EWMA (Exponentially Weighted Moving Average). Visible in the dashboard stats and used for health status classification.</p>
