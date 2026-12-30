@@ -175,6 +175,7 @@ export function ServersList() {
   const tools = useGatewayStore(s => s.tools)
   const toolAnnotations = useGatewayStore(s => s.toolAnnotations)
   const [selectedServer, setSelectedServer] = useState<string | null>(null)
+  const [configVersion, setConfigVersion] = useState(0) // bumped after edit to refresh config detail
   const [showForm, setShowForm] = useState(false)
   const [editingServer, setEditingServer] = useState<string | null>(null)
   const [form, setForm] = useState<AddServerFormState>(emptyForm)
@@ -362,6 +363,7 @@ export function ServersList() {
         await addServer(cfg)
       }
       resetForm()
+      setConfigVersion(v => v + 1) // trigger config detail refresh
       setTimeout(() => reconnectSSE(), 500)
     } catch (e) {
       setError(String(e))
@@ -488,6 +490,7 @@ export function ServersList() {
             {selected ? (
               <ServerDetail
                 server={selected}
+                configVersion={configVersion}
                 tools={selectedTools}
                 toolsByRisk={selectedRiskGroups}
                 annotations={toolAnnotations}
@@ -544,8 +547,9 @@ export function ServersList() {
    Server Detail Panel (right side)
    ═══════════════════════════════════════════════════════════════ */
 
-function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agents, rules, onEdit, onRemove, onBlockAll }: {
+function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, baselines, agents, rules, onEdit, onRemove, onBlockAll }: {
   server: Server
+  configVersion: number
   tools: ToolProfile[]
   toolsByRisk: Record<string, ToolProfile[]>
   annotations: Record<string, ToolAnnotation>
@@ -559,7 +563,14 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
   const [popupTool, setPopupTool] = useState<string | null>(null)
   const [popupPos, setPopupPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
+  const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null)
   const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+
+  // Fetch full server config on selection or after edit (sub-ms — reads from in-memory pool)
+  useEffect(() => {
+    setServerConfig(null)
+    fetchServerConfig(server.name).then(setServerConfig).catch(() => {})
+  }, [server.name, configVersion])
 
   const sColor = statusColor(server.status)
   const sLabel = statusLabel(server.status)
@@ -660,6 +671,98 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
               </div>
             </div>
           </div>
+
+          {/* Connection Details — from fetched ServerConfig */}
+          {serverConfig && (
+            <div className="mb-7">
+              <SectionHeader title="Connection Details" description="Upstream server connection and authentication configuration." />
+              <div className="divide-y divide-border/50">
+                {/* URL (http/sse) or Command+Args (stdio) */}
+                {serverConfig.url && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">URL</span>
+                    <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.url}</span>
+                  </div>
+                )}
+                {serverConfig.command && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Command</span>
+                    <span className="font-mono text-foreground">{serverConfig.command}</span>
+                  </div>
+                )}
+                {serverConfig.args && serverConfig.args.length > 0 && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Args</span>
+                    <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.args.join(' ')}</span>
+                  </div>
+                )}
+                {serverConfig.serverType && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Server type</span>
+                    <span className="font-mono text-foreground">{serverConfig.serverType}</span>
+                  </div>
+                )}
+                {/* Auth details */}
+                {serverConfig.auth?.type && serverConfig.auth.type !== 'none' && (
+                  <>
+                    {serverConfig.auth.type === 'oauth_client_credentials' && serverConfig.auth.tokenUrl && (
+                      <div className="flex items-center justify-between py-2 text-xs">
+                        <span className="text-muted-foreground">Token URL</span>
+                        <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.auth.tokenUrl}</span>
+                      </div>
+                    )}
+                    {serverConfig.auth.type === 'mtls' && (
+                      <>
+                        {serverConfig.auth.clientCert && (
+                          <div className="flex items-center justify-between py-2 text-xs">
+                            <span className="text-muted-foreground">Client cert</span>
+                            <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.auth.clientCert}</span>
+                          </div>
+                        )}
+                        {serverConfig.auth.clientKey && (
+                          <div className="flex items-center justify-between py-2 text-xs">
+                            <span className="text-muted-foreground">Client key</span>
+                            <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.auth.clientKey}</span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {/* Additional auth headers (show keys only — values redacted) */}
+                    {serverConfig.auth.additionalHeaders && Object.keys(serverConfig.auth.additionalHeaders).length > 0 && (
+                      <div className="flex items-center justify-between py-2 text-xs">
+                        <span className="text-muted-foreground">Auth headers</span>
+                        <span className="font-mono text-foreground">
+                          {Object.keys(serverConfig.auth.additionalHeaders).join(', ')}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+                {/* Non-auth metadata headers */}
+                {serverConfig.headers && Object.keys(serverConfig.headers).length > 0 && (
+                  <div className="flex items-start justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Metadata headers</span>
+                    <div className="font-mono text-foreground text-right">
+                      {Object.entries(serverConfig.headers).map(([k, v]) => (
+                        <div key={k}>{k}: {v}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {/* Env vars for stdio */}
+                {serverConfig.env && Object.keys(serverConfig.env).length > 0 && (
+                  <div className="flex items-start justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Environment</span>
+                    <div className="font-mono text-foreground text-right">
+                      {Object.entries(serverConfig.env).map(([k, v]) => (
+                        <div key={k}>{k}={v.length > 20 ? v.slice(0, 20) + '...' : v}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Tools grouped by risk */}
           <div className="mb-5">

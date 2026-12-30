@@ -23,7 +23,7 @@ Our add-server form has 5 fields (name, transport, URL, server type, auth). Bifr
 | **P1-1** | Three-layer header system | 3 layers: metadata + extra secrets + auth | Form + merge + redact | **SHIPPED** |
 | **P1-2** | Env var expansion (URL, Command, Args, Env) | Runtime expansion in `NewClient()` | N/A (backend only) | **SHIPPED** |
 | **P1-3** | mcpHeaderMode dropdown | ~~removed — violated passthrough principle~~ | Removed | Removed |
-| **P1-4** | Server config detail display | All data available via API | Config tab shows only transport + era + tool count | Not started |
+| **P1-4** | Server config detail display | Fetched via `GET /admin/v1/servers/config` | Full connection details in Config tab | **SHIPPED** |
 
 ### P2 — Nice-to-have (not planned)
 
@@ -254,11 +254,11 @@ Gateway now forwards the agent's `Mcp-Param-*` headers to upstream servers uncha
 
 ## P1-4: Server Config Detail Display
 
-**Status:** Not started — spec pending
+**Status:** SHIPPED (feat/optimization)
 
-**Problem:** Config tab shows only transport + era + tool count. Doesn't show URL, auth type, headers, command — the actual connection config.
+**Solution:** `useEffect` fetches `ServerConfig` via `GET /admin/v1/servers/config/{name}` on server selection (sub-ms, in-memory read). No caching — always fresh. `configVersion` counter triggers re-fetch after edit.
 
-**Direction:** Mirror the Provider Config tab pattern. Show URL, transport, auth type, server type, headers (redacted values), env vars (for stdio). 2-column layout.
+New "Connection Details" section in Config tab shows: URL (http/sse), Command+Args (stdio), server type, OAuth token URL, mTLS cert paths, additional auth header keys (values redacted), metadata headers (with values), env vars (truncated to 20 chars).
 
 ---
 
