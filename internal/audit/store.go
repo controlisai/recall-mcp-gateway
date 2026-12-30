@@ -35,6 +35,9 @@ type AuditStore interface {
 	// Purge deletes all entries and reclaims space.
 	Purge() error
 
+	// ErrorCategories returns error counts grouped by error category, optionally filtered by server and time.
+	ErrorCategories(server string, from time.Time) map[string]int64
+
 	// Close releases resources (file handles, DB connections).
 	Close() error
 }
@@ -99,7 +102,8 @@ type AuditStats struct {
 	TopTools     []TopToolStat    `json:"topTools"`
 	UniqueTools    int64            `json:"uniqueTools"`
 	UniqueAgents   int64            `json:"uniqueAgents"`
-	HourlyActivity []HourlyBucket   `json:"hourlyActivity,omitempty"`
+	HourlyActivity  []HourlyBucket      `json:"hourlyActivity,omitempty"`
+	TopSignalTools  []TopSignalToolStat `json:"topSignalTools,omitempty"`
 }
 
 // HourlyBucket is an hour's call and error count for the activity timeline.
@@ -116,11 +120,20 @@ type TopAgentStat struct {
 	Errors int64  `json:"errors"`
 }
 
-// TopToolStat is a tool with call count and server for the dashboard.
+// TopToolStat is a tool with call count, error count, and server for the dashboard.
 type TopToolStat struct {
 	Name   string `json:"name"`
 	Count  int64  `json:"count"`
 	Server string `json:"server"`
+	Errors int64  `json:"errors"`
+}
+
+// TopSignalToolStat tracks which tools generate the most governance signals.
+type TopSignalToolStat struct {
+	Tool     string `json:"tool"`
+	Server   string `json:"server"`
+	Category string `json:"category"`
+	Count    int64  `json:"count"`
 }
 
 // CountBucket is a label + count pair for aggregation.

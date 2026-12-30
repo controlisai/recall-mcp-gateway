@@ -85,7 +85,8 @@ Layer 1 (metadata) → Layer 2 (extra secrets) → Layer 3 (auth-specific, wins 
 ## Audit API
 
 - `GET /admin/v1/audit/entries` — consolidated audit with framework/provider/callType/signal/agent filtering, cursor pagination
-- `GET /admin/v1/audit/stats?from=24h` — aggregated stats
+- `GET /admin/v1/audit/stats?from=T&to=T&agent=X&server=X` — aggregated stats including topTools (with errors), topAgents, topSignalTools, hourlyActivity, uniqueTools/uniqueAgents counts
+- `GET /admin/v1/audit/stats/errors?server=X&from=T` — error counts grouped by category (timeout, auth_error, circuit_open, network, session_error, application_error)
 - `GET /admin/v1/audit/verify` — hash chain integrity check
 
 ## CI/CD
@@ -194,6 +195,20 @@ web/src/
 **Resources Sheet** (slide-in): Lazy-fetched via `GET /admin/v1/servers/resources/{name}` on first open. Shows resource URI, name, description, MIME type. Empty state if server reported no resources.
 
 **Prompts Sheet** (slide-in): Lazy-fetched via `GET /admin/v1/servers/prompts/{name}` on first open. Shows prompt name, description, argument list. Empty state if server reported no prompt templates.
+
+**Server Operations tab** shows operational insights for the selected server:
+
+- **Health Strip:** Connection status, mean latency with trend arrow (↑↓→ comparing current vs previous 24h), error rate with trend arrow, circuit state, reconnect count, clickable baseline progress toggle
+- **Baseline Readiness Detail (expandable):** Per-baseline learning progress with tool name, agent, progress bar (sampleCount/50), READY/learning badge
+- **Risk Profile + Governance Coverage (2-column):**
+  - Left: Risk Tier, Blast Radius, Data Sensitivity distribution bars + irreversible count
+  - Right: Coverage percentage bar, governed/total counts, **ungoverned high-risk tool names** with risk tier + blast radius badges (max 5, "+N more"), **rule effectiveness summary** (active/dead/high-friction counts + governance ROI%)
+- **Tool Reliability:** Cross-agent failure rate analysis with verdict badges (tool_issue/agent_issue/healthy)
+- **Recommendations (progressive disclosure):** Server-scoped recommendations filtered from `/admin/v1/recommendations` with Apply Rule/Dismiss actions. Only shown when matching recommendations exist.
+- **Call Activity (24h):** Total calls + unique tools/agents count header, hourly chart, Decisions bar (Allowed/Blocked), Outcomes bar (Success/Failure/Error), **Error Categories bar** (Timeout/Auth/Circuit/Network/Session/Application — from `/audit/stats/errors`), Signals with **signal hotspots** (top 3 tools by signal count with category badges)
+- **Top Callers + Top Tools (left column):** Top 5 agents with error rate, Top 5 tools with error rate. **Connection History (right column):** Last 8 connection events
+- **Tool Schema Changes:** ADDED/REMOVED/CHANGED with breaking impact badges
+- **Agent Impact Correlation (progressive disclosure):** Cross-agent volume spike → error rate patterns
 
 ### SSE Init Message Wiring
 

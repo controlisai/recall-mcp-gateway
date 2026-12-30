@@ -445,6 +445,14 @@ export interface TopToolStat {
   name: string
   count: number
   server: string
+  errors?: number
+}
+
+export interface TopSignalToolStat {
+  tool: string
+  server: string
+  category: string
+  count: number
 }
 
 export interface HourlyBucket {
@@ -465,14 +473,23 @@ export interface AuditStatsResponse {
   errorCount: number
   hourlyActivity: HourlyBucket[] | null
   byOutcome?: Record<string, number>
+  topSignalTools?: TopSignalToolStat[] | null
 }
 
-export function fetchAuditStats(from: string, agentId?: string, serverId?: string) {
+export function fetchAuditStats(from: string, agentId?: string, serverId?: string, to?: string) {
   const qs = new URLSearchParams()
   qs.set('from', from)
   if (agentId) qs.set('agent', agentId)
   if (serverId) qs.set('server', serverId)
+  if (to) qs.set('to', to)
   return apiFetch<AuditStatsResponse>(`/admin/v1/audit/stats?${qs.toString()}`)
+}
+
+export function fetchErrorCategories(server: string, from: string) {
+  const qs = new URLSearchParams()
+  qs.set('server', server)
+  qs.set('from', from)
+  return apiFetch<{ categories: Record<string, number> }>(`/admin/v1/audit/stats/errors?${qs.toString()}`)
 }
 
 export interface AuditSearchParams {

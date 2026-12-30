@@ -26,6 +26,7 @@ func (h *AuditHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/audit/purge", h.handlePurge)
 	mux.HandleFunc("/admin/v1/audit/search", h.handleSearch)
 	mux.HandleFunc("/admin/v1/audit/stats", h.handleStats)
+	mux.HandleFunc("/admin/v1/audit/stats/errors", h.handleErrorStats)
 	mux.HandleFunc("/admin/v1/audit/config", h.handleConfig)
 	mux.HandleFunc("/admin/v1/audit/verify", h.handleVerify)
 }
@@ -177,6 +178,25 @@ func (h *AuditHandlers) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(stats)
+}
+
+// GET /admin/v1/audit/stats/errors?server=X&from=T — error counts grouped by category.
+func (h *AuditHandlers) handleErrorStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	server := q.Get("server")
+	var from time.Time
+	if v := q.Get("from"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			from = t
+		}
+	}
+	categories := h.store.ErrorCategories(server, from)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"categories": categories})
 }
 
 // GET /admin/v1/audit/verify — verify audit log hash chain integrity.

@@ -7,12 +7,19 @@ import {
   fetchToolReliability,
   fetchSchemaChanges,
   fetchServerCorrelations,
+  fetchErrorCategories,
+  fetchRecommendations,
+  applyRecommendation,
+  dismissRecommendation,
+  fetchRuleStats,
   type AuditStatsResponse,
   type RuleEntry,
   type BaselineEntry,
   type ToolReliabilityResult,
   type SchemaChange,
   type CorrelationEvent,
+  type Recommendation,
+  type RuleStatsResult,
 } from '@/lib/api'
 import type { Server, ToolProfile, ConnectionEvent } from '@/lib/types'
 
@@ -21,6 +28,24 @@ import type { Server, ToolProfile, ConnectionEvent } from '@/lib/types'
 const riskColor: Record<string, string> = { DESTRUCTIVE: 'var(--red)', SENSITIVE: 'var(--amber)', LOW: 'var(--green)' }
 const blastColor: Record<string, string> = { CRITICAL: 'var(--red)', HIGH: 'var(--red)', MEDIUM: 'var(--amber)', LOW: 'var(--green)' }
 const dataColor: Record<string, string> = { PHI: 'var(--purple)', PII: 'var(--amber)', MINIMAL: 'var(--muted)' }
+const errorCatColor: Record<string, string> = {
+  timeout: 'var(--amber)', auth_error: 'var(--red)', circuit_open: 'var(--red)',
+  network: 'var(--purple)', session_error: 'var(--muted-foreground)', application_error: 'var(--primary)',
+  unknown: 'var(--muted)',
+}
+const errorCatLabel: Record<string, string> = {
+  timeout: 'Timeout', auth_error: 'Auth', circuit_open: 'Circuit',
+  network: 'Network', session_error: 'Session', application_error: 'Application',
+  unknown: 'Unknown',
+}
+
+function matchesToolGlob(pattern: string, toolName: string): boolean {
+  if (pattern === toolName) return true
+  if (pattern?.includes('*')) {
+    try { return new RegExp('^' + pattern.replace(/\*/g, '.*') + '$').test(toolName) } catch { /* ignore */ }
+  }
+  return false
+}
 
 // ─── Reusable: Distribution Bar ──────────────────────
 
@@ -123,6 +148,17 @@ export function HourlyChart({ buckets }: { buckets: { hour: string; total: numbe
   )
 }
 
+// ─── Section Group Header (matches AgentOpsCards pattern) ─
+
+function SectionGroupHeader({ title }: { title: string }) {
+  return (
+    <div className="flex items-center gap-3 mb-4">
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</span>
+      <div className="flex-1 h-px bg-border" />
+    </div>
+  )
+}
+
 // ─── Server Operations Component ─────────────────────
 
 function eventDot(evt: ConnectionEvent) {
@@ -148,21 +184,59 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
   rules: RuleEntry[]
 }) {
   const [auditStats, setAuditStats] = useState<AuditStatsResponse | null>(null)
+  const [prevAuditStats, setPrevAuditStats] = useState<AuditStatsResponse | null>(null)
   const [toolReliability, setToolReliability] = useState<ToolReliabilityResult | null>(null)
   const [schemaChanges, setSchemaChanges] = useState<SchemaChange[]>([])
   const [correlations, setCorrelations] = useState<CorrelationEvent[]>([])
+  const [errorCategories, setErrorCategories] = useState<Record<string, number> | null>(null)
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([])
+  const [ruleStats, setRuleStats] = useState<RuleStatsResult | null>(null)
+  const [showBaselineDetail, setShowBaselineDetail] = useState(false)
 
   useEffect(() => {
-    const from24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    const now = Date.now()
+    const from24h = new Date(now - 24 * 60 * 60 * 1000).toISOString()
+    const from48h = new Date(now - 48 * 60 * 60 * 1000).toISOString()
+
+    // Current period
     fetchAuditStats(from24h, undefined, server.name).then(setAuditStats).catch(() => null)
+    // Previous period for trend comparison
+    fetchAuditStats(from48h, undefined, server.name, from24h).then(setPrevAuditStats).catch(() => null)
     fetchToolReliability(server.name).then(setToolReliability).catch(() => null)
     fetchSchemaChanges(server.name).then(r => setSchemaChanges(r.changes ?? [])).catch(() => {})
     fetchServerCorrelations(server.name).then(r => setCorrelations(r.events ?? [])).catch(() => {})
-  }, [server.name])
+    fetchErrorCategories(server.name, from24h).then(r => setErrorCategories(r.categories)).catch(() => null)
+    // Recommendations filtered to this server's tools
+    const serverToolNames = new Set(tools.map(t => t.name))
+    fetchRecommendations().then(r => {
+      const filtered = (r.recommendations || []).filter(rec => {
+        if (!rec.suggestedRule) return false
+        if (rec.suggestedRule.server === server.name) return true
+        if (rec.suggestedRule.tool && serverToolNames.has(rec.suggestedRule.tool)) return true
+        return false
+      })
+      setRecommendations(filtered.slice(0, 3))
+    }).catch(() => {})
+    // Rule effectiveness
+    fetchRuleStats('7d').then(setRuleStats).catch(() => null)
+  }, [server.name]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Health metrics
   const circuitState = server.circuit_state || 'closed'
   const circuitColor = circuitState === 'closed' ? 'var(--green)' : circuitState === 'half_open' ? 'var(--amber)' : 'var(--red)'
+
+  // Trend computation (Enhancement 1)
+  const computeTrend = (current: number, previous: number): { arrow: string; color: string } | null => {
+    if (!previous || previous === 0) return null
+    const change = (current - previous) / previous
+    if (change > 0.1) return { arrow: '↑', color: 'var(--red)' }
+    if (change < -0.1) return { arrow: '↓', color: 'var(--green)' }
+    return { arrow: '→', color: 'var(--muted-foreground)' }
+  }
+  const latencyTrend = prevAuditStats ? computeTrend(auditStats?.avgLatencyMs || 0, prevAuditStats.avgLatencyMs || 0) : null
+  const prevErrRate = prevAuditStats && prevAuditStats.totalCount > 0 ? prevAuditStats.errorCount / prevAuditStats.totalCount : 0
+  const currErrRate = auditStats && auditStats.totalCount > 0 ? auditStats.errorCount / auditStats.totalCount : 0
+  const errorTrend = prevAuditStats ? computeTrend(currErrRate, prevErrRate) : null
 
   // Risk profile from tool governance dimensions
   const riskDist: Record<string, number> = {}
@@ -180,46 +254,113 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
   const governed = tools.filter(t => {
     for (const r of rules) {
       if (r.tool === '*') continue
-      let matches = r.tool === t.name
-      if (!matches && r.tool?.includes('*')) {
-        try { matches = new RegExp('^' + r.tool.replace(/\*/g, '.*') + '$').test(t.name) } catch { /* ignore */ }
-      }
-      if (matches) return true
+      if (matchesToolGlob(r.tool, t.name)) return true
     }
     return false
   })
   const highRiskTools = tools.filter(t => t.riskTier === 'DESTRUCTIVE' || t.riskTier === 'SENSITIVE')
   const governedHighRisk = highRiskTools.filter(t => governed.includes(t))
+  const ungovernedHighRisk = highRiskTools.filter(t => !governed.includes(t))
   const coveragePct = tools.length > 0 ? (governed.length / tools.length) * 100 : 0
   const highRiskPct = highRiskTools.length > 0 ? (governedHighRisk.length / highRiskTools.length) * 100 : 0
   const coverageColor = coveragePct >= 80 ? 'var(--green)' : coveragePct >= 50 ? 'var(--amber)' : 'var(--red)'
+
+  // Rule effectiveness for this server's tools (Enhancement 2B)
+  const serverRuleStats = ruleStats?.rules.filter(rs => {
+    return tools.some(t => matchesToolGlob(rs.tool, t.name))
+  }) || []
+  const activeServerRules = serverRuleStats.filter(r => r.status === 'ACTIVE').length
+  const deadServerRules = serverRuleStats.filter(r => r.status === 'DEAD').length
+  const frictionServerRules = serverRuleStats.filter(r => r.status === 'HIGH_FRICTION').length
 
   // Baselines
   const learned = baselines.filter(b => b.baseline?.baselineSource === 'learned').length
   const totalBl = baselines.length
 
+  // Recommendation actions
+  const handleApplyRec = async (id: string) => {
+    try {
+      await applyRecommendation(id)
+      setRecommendations(prev => prev.filter(r => r.id !== id))
+    } catch { /* ignore */ }
+  }
+  const handleDismissRec = async (id: string) => {
+    try {
+      await dismissRecommendation(id)
+      setRecommendations(prev => prev.filter(r => r.id !== id))
+    } catch { /* ignore */ }
+  }
+
   return (
     <div>
-      {/* Health strip */}
+      {/* Health strip (Enhancement 1: trend arrows) */}
       <div className="flex items-center gap-4 mb-5 text-xs">
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full" style={{ background: circuitColor }} />
           <span className="text-foreground font-medium">{server.status === 'connected' ? 'Connected' : server.status}</span>
         </span>
         {server.meanLatencyMs != null && server.meanLatencyMs > 0 && (
-          <span className="text-muted-foreground font-mono">{Math.round(server.meanLatencyMs)}ms avg</span>
+          <span className="text-muted-foreground font-mono">
+            {Math.round(server.meanLatencyMs)}ms avg
+            {latencyTrend && <span className="ml-0.5" style={{ color: latencyTrend.color }}>{latencyTrend.arrow}</span>}
+          </span>
         )}
         {server.errorRate != null && server.errorRate > 0.01 && (
-          <span className="font-mono" style={{ color: 'var(--red)' }}>{(server.errorRate * 100).toFixed(0)}% err</span>
+          <span className="font-mono" style={{ color: 'var(--red)' }}>
+            {(server.errorRate * 100).toFixed(0)}% err
+            {errorTrend && <span className="ml-0.5" style={{ color: errorTrend.color }}>{errorTrend.arrow}</span>}
+          </span>
         )}
         <span className="text-muted-foreground">circuit: <span className="font-mono" style={{ color: circuitColor }}>{circuitState}</span></span>
         {server.reconnect_count > 0 && (
           <span className="text-muted-foreground">{server.reconnect_count} reconnect{server.reconnect_count !== 1 ? 's' : ''}</span>
         )}
+        {/* Enhancement 6: clickable baseline toggle */}
         {totalBl > 0 && (
-          <span className="text-muted-foreground">baselines: {learned}/{totalBl} learned</span>
+          <span className="text-muted-foreground cursor-pointer hover:text-foreground transition-colors select-none"
+                onClick={() => setShowBaselineDetail(prev => !prev)}>
+            baselines: {learned}/{totalBl} learned {showBaselineDetail ? '▾' : '▸'}
+          </span>
         )}
       </div>
+
+      {/* Enhancement 6: Baseline Readiness Detail (expandable) */}
+      {showBaselineDetail && baselines.length > 0 && (
+        <div className="mb-4 p-3 border border-border/30 rounded-md" style={{ background: 'color-mix(in srgb, var(--muted) 5%, transparent)' }}>
+          <div className="text-xs text-muted-foreground font-semibold mb-2">Baseline Learning Progress</div>
+          <div className="divide-y divide-border/30">
+            {baselines.map(b => {
+              const pct = Math.min((b.baseline.sampleCount / 50) * 100, 100)
+              const isReady = b.baseline.baselineReady
+              return (
+                <div key={`${b.agentId}:${b.tool}`} className="flex items-center justify-between py-1.5 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-foreground truncate">{b.tool}</span>
+                    <span className="text-muted-foreground truncate">({b.agentId})</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="w-16 h-1.5 rounded-full overflow-hidden" style={{ background: 'color-mix(in srgb, var(--muted) 30%, transparent)' }}>
+                      <div className="h-full rounded-full" style={{
+                        width: `${pct}%`,
+                        background: isReady ? 'var(--green)' : 'var(--amber)'
+                      }} />
+                    </div>
+                    <span className="font-mono text-muted-foreground w-8 text-right">{b.baseline.sampleCount}/50</span>
+                    {isReady ? (
+                      <Badge className="text-[10px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)', border: 'none' }}>READY</Badge>
+                    ) : (
+                      <span className="text-muted-foreground text-[10px] w-10">learning</span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ═══ GOVERNANCE ═══ */}
+      <SectionGroupHeader title="Governance" />
 
       <div className="grid grid-cols-2 gap-8 mb-7">
         {/* Risk Profile */}
@@ -238,7 +379,7 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
           </div>
         </div>
 
-        {/* Governance Coverage */}
+        {/* Governance Coverage (Enhancement 2: ungoverned tools + rule effectiveness) */}
         <div>
           <SectionHeader title="Governance Coverage" description="Percentage of this server's tools with governance rules.">
             <span className="font-mono text-lg font-bold" style={{ color: coverageColor }}>{coveragePct.toFixed(0)}%</span>
@@ -254,24 +395,245 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
               <span className="font-mono" style={{ color: highRiskPct >= 80 ? 'var(--green)' : highRiskPct >= 50 ? 'var(--amber)' : 'var(--red)' }}>
                 {governedHighRisk.length} of {highRiskTools.length} governed ({highRiskPct.toFixed(0)}%)
               </span>
+              {/* Enhancement 2A: Ungoverned high-risk tool names */}
+              {ungovernedHighRisk.length > 0 ? (
+                <div className="mt-2 space-y-1">
+                  {ungovernedHighRisk.slice(0, 5).map(t => {
+                    const rt = t.riskTier || 'LOW'
+                    const br = t.blastRadius || 'LOW'
+                    return (
+                      <div key={t.name} className="flex items-center gap-1.5">
+                        <span className="font-mono text-foreground truncate">{t.name}</span>
+                        <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${riskColor[rt] || 'var(--muted)'} 12%, transparent)`, color: riskColor[rt] || 'var(--muted)', border: 'none' }}>{rt}</Badge>
+                        <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${blastColor[br] || 'var(--muted)'} 12%, transparent)`, color: blastColor[br] || 'var(--muted)', border: 'none' }}>{br}</Badge>
+                      </div>
+                    )
+                  })}
+                  {ungovernedHighRisk.length > 5 && (
+                    <div className="text-muted-foreground">+{ungovernedHighRisk.length - 5} more</div>
+                  )}
+                </div>
+              ) : highRiskTools.length > 0 && (
+                <div className="mt-1" style={{ color: 'var(--green)' }}>All high-risk tools have governance rules.</div>
+              )}
+            </div>
+          )}
+          {/* Enhancement 2B: Rule effectiveness summary */}
+          {serverRuleStats.length > 0 && (
+            <div className="text-xs mt-2 pt-2 border-t border-border/30">
+              <div className="text-muted-foreground font-semibold mb-0.5">Rule Effectiveness (7d)</div>
+              <div className="flex gap-3 text-muted-foreground">
+                <span><span className="font-mono" style={{ color: 'var(--green)' }}>{activeServerRules}</span> active</span>
+                {deadServerRules > 0 && <span><span className="font-mono text-muted-foreground">{deadServerRules}</span> dead</span>}
+                {frictionServerRules > 0 && <span><span className="font-mono" style={{ color: 'var(--amber)' }}>{frictionServerRules}</span> high friction</span>}
+              </div>
+              {ruleStats?.summary && ruleStats.summary.governanceROI > 0 && (
+                <div className="text-muted-foreground mt-0.5">ROI: <span className="font-mono text-foreground">{(ruleStats.summary.governanceROI * 100).toFixed(0)}%</span> of calls matched a rule</div>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* E3: Tool Reliability */}
-      {toolReliability && (
+      {/* Enhancement 5: Server-Scoped Recommendations (progressive disclosure) */}
+      {recommendations.length > 0 && (
         <div className="mb-7">
-          <SectionHeader title="Tool Reliability" description="Cross-agent failure rates — identifies whether failures are tool problems or agent problems.">
-            {toolReliability.allHealthy ? (
-              <Badge className="text-xs px-1.5 py-0" style={{ background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)', border: 'none' }}>ALL HEALTHY</Badge>
-            ) : toolReliability.stage === 'building' ? (
-              <Badge variant="outline" className="text-xs">BUILDING</Badge>
-            ) : (
-              <span className="text-xs font-mono text-muted-foreground">{toolReliability.tools.length} issue{toolReliability.tools.length !== 1 ? 's' : ''}</span>
-            )}
+          <SectionHeader title="Recommendations" description="Suggested governance actions for this server's tools.">
+            <span className="text-xs font-mono text-muted-foreground">{recommendations.length}</span>
           </SectionHeader>
-          {toolReliability.allHealthy ? (
+          <div className="space-y-2">
+            {recommendations.map(rec => {
+              const sevColor = rec.severity === 'critical' ? 'var(--red)' : rec.severity === 'warning' ? 'var(--amber)' : 'var(--primary)'
+              return (
+                <div key={rec.id} className="border border-border/50 rounded-md p-3">
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge className="text-[10px] px-1.5 py-0" style={{ background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: 'none' }}>{rec.severity}</Badge>
+                    <span className="text-xs font-medium text-foreground">{rec.title}</span>
+                  </div>
+                  {rec.evidence && <div className="text-xs text-muted-foreground mb-2">{rec.evidence}</div>}
+                  <div className="flex gap-2">
+                    <Button size="sm" className="h-6 text-xs px-2" onClick={() => handleApplyRec(rec.id)}>Apply Rule</Button>
+                    <Button size="sm" variant="ghost" className="h-6 text-xs px-2" onClick={() => handleDismissRec(rec.id)}>Dismiss</Button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ═══ OPERATIONS ═══ */}
+      <SectionGroupHeader title="Operations" />
+
+      <div className="grid grid-cols-2 gap-8 mb-7">
+        {/* Call Activity (left column) */}
+        <div>
+          <SectionHeader title="Call Activity (24h)" description="Tool call decisions for all agents calling this server.">
+            <span className="font-mono text-sm text-foreground">
+              {auditStats?.totalCount || 0} calls
+              {(auditStats?.totalCount || 0) > 0 && (
+                <span className="text-muted-foreground text-xs ml-1.5">
+                  · {auditStats?.uniqueTools || 0} tools · {auditStats?.uniqueAgents || 0} agents
+                </span>
+              )}
+            </span>
+          </SectionHeader>
+          <HourlyChart buckets={auditStats?.hourlyActivity || null} />
+          <div className="space-y-3">
+            <ActivityBar label="Decisions" description="Governance decisions for tool calls on this server."
+              emptyMessage="No call data in the last 24 hours."
+              segments={[
+                { label: 'Allowed', value: Math.max((auditStats?.totalCount || 0) - (auditStats?.blockedCount || 0), 0), color: 'var(--green)' },
+                { label: 'Blocked', value: auditStats?.blockedCount || 0, color: 'var(--red)' },
+              ]} />
+            {auditStats?.byOutcome && Object.keys(auditStats.byOutcome).length > 0 && (
+              <ActivityBar label="Outcomes" description="Upstream response status for forwarded calls."
+                emptyMessage="No outcome data yet."
+                segments={[
+                  { label: 'Success', value: auditStats.byOutcome['SUCCESS'] || 0, color: 'var(--green)' },
+                  { label: 'Failure', value: auditStats.byOutcome['FAILURE'] || 0, color: 'var(--amber)' },
+                  { label: 'Error', value: auditStats.byOutcome['ERROR'] || 0, color: 'var(--red)' },
+                ]} />
+            )}
+            {/* Error Category Breakdown */}
+            {auditStats && auditStats.errorCount > 0 && errorCategories && (
+              (() => {
+                const totalCats = Object.values(errorCategories).reduce((s, v) => s + v, 0)
+                if (totalCats === 0) return (
+                  <div className="text-xs text-muted-foreground">Error categories unavailable.</div>
+                )
+                const segments = Object.entries(errorCategories)
+                  .filter(([, v]) => v > 0)
+                  .map(([k, v]) => ({ label: errorCatLabel[k] || k, value: v, color: errorCatColor[k] || 'var(--muted)' }))
+                return <ActivityBar label="Error Categories" description="Breakdown of errors by root cause."
+                  emptyMessage="" segments={segments} />
+              })()
+            )}
+            <div>
+              <div className="text-xs text-muted-foreground font-semibold mb-0.5">Signals</div>
+              <div className="text-xs text-muted-foreground mb-1">Auto-detected sensitive content in tool arguments and results on this server.</div>
+              {auditStats?.signalCounts && Object.values(auditStats.signalCounts).some(v => v > 0) ? (
+                <>
+                  <div className="flex gap-3 text-xs text-muted-foreground">
+                    {Object.entries(auditStats.signalCounts).filter(([,v]) => v > 0).map(([k, v]) => (
+                      <span key={k}>{k}: <span className="font-mono" style={{ color: k === 'credential' ? 'var(--red)' : 'var(--amber)' }}>{v}</span></span>
+                    ))}
+                  </div>
+                  {/* Signal Hotspots — top tools by signal count */}
+                  {auditStats.topSignalTools && auditStats.topSignalTools.length > 0 && (
+                    <div className="mt-1.5 divide-y divide-border/30">
+                      {auditStats.topSignalTools.slice(0, 3).map((st, i) => (
+                        <div key={i} className="flex items-center justify-between py-1 text-xs">
+                          <span className="font-mono text-foreground truncate mr-2">{st.tool}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Badge className="text-[10px] px-1 py-0" style={{ background: `color-mix(in srgb, ${st.category === 'credential' ? 'var(--red)' : 'var(--amber)'} 12%, transparent)`, color: st.category === 'credential' ? 'var(--red)' : 'var(--amber)', border: 'none' }}>{st.category}</Badge>
+                            <span className="font-mono text-muted-foreground">{st.count}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-muted-foreground">No signals detected on this server.</div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Top Callers + Top Tools + Connection History (right column) */}
+        <div>
+          <SectionHeader title="Top Callers" description="Agents with the most tool calls to this server." />
+          {auditStats?.topAgents && auditStats.topAgents.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {auditStats.topAgents.slice(0, 5).map(a => {
+                const errRate = a.count > 0 ? (a.errors / a.count) : 0
+                return (
+                  <div key={a.id} className="flex items-center justify-between py-1.5 text-xs">
+                    <span className="font-mono text-foreground truncate mr-2">{a.id}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-muted-foreground font-mono">{a.count} calls</span>
+                      {errRate > 0.01 && (
+                        <span className="font-mono" style={{ color: errRate > 0.1 ? 'var(--red)' : 'var(--amber)' }}>{(errRate * 100).toFixed(0)}% err</span>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground">No caller data in the last 24 hours.</div>
+          )}
+
+          <div className="mt-5">
+            <SectionHeader title="Top Tools" description="Most-called tools on this server." />
+            {auditStats?.topTools && auditStats.topTools.length > 0 ? (
+              <div className="divide-y divide-border/50">
+                {auditStats.topTools.slice(0, 5).map(t => {
+                  const errRate = t.count > 0 ? ((t.errors || 0) / t.count) : 0
+                  return (
+                    <div key={t.name} className="flex items-center justify-between py-1.5 text-xs">
+                      <span className="font-mono text-foreground truncate mr-2">{t.name}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-muted-foreground font-mono">{t.count} calls</span>
+                        {errRate > 0.01 && (
+                          <span className="font-mono" style={{ color: errRate > 0.1 ? 'var(--red)' : 'var(--amber)' }}>{(errRate * 100).toFixed(0)}% err</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">No tool activity in the last 24 hours.</div>
+            )}
+          </div>
+
+          <div className="mt-5">
+            <SectionHeader title="Connection History" description="Connection events — connects, disconnects, idle timeouts, circuit state changes.">
+              <Button variant="link" className="text-xs h-auto p-0" onClick={() => { window.location.hash = 'activity' }}>
+                View full history →
+              </Button>
+            </SectionHeader>
+            {server.events && server.events.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                {server.events.slice(-8).reverse().map((evt: ConnectionEvent, i: number) => {
+                  const dot = eventDot(evt)
+                  return (
+                    <div key={i} className="flex items-center gap-2 text-xs">
+                      <span className="w-3.5 text-center font-mono" style={{ color: dot.color }}>{dot.symbol}</span>
+                      <span className="text-muted-foreground font-mono min-w-[50px]">{timeAgo(evt.timestamp)}</span>
+                      <span style={{ color: dot.color }}>{evt.type.replace(/_/g, ' ')}</span>
+                      {evt.details && <span className="text-muted-foreground truncate">{evt.details}</span>}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">No connection events recorded.</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ═══ RELIABILITY ═══ */}
+      <SectionGroupHeader title="Reliability" />
+
+      <div className="grid grid-cols-2 gap-8 mb-7">
+        {/* Tool Reliability (left column) */}
+        <div>
+          <SectionHeader title="Tool Reliability" description="Cross-agent failure rates — identifies whether failures are tool problems or agent problems.">
+            {toolReliability?.allHealthy ? (
+              <Badge className="text-xs px-1.5 py-0" style={{ background: 'color-mix(in srgb, var(--green) 12%, transparent)', color: 'var(--green)', border: 'none' }}>ALL HEALTHY</Badge>
+            ) : toolReliability?.stage === 'building' ? (
+              <Badge variant="outline" className="text-xs">BUILDING</Badge>
+            ) : toolReliability ? (
+              <span className="text-xs font-mono text-muted-foreground">{toolReliability.tools.length} issue{toolReliability.tools.length !== 1 ? 's' : ''}</span>
+            ) : null}
+          </SectionHeader>
+          {!toolReliability ? (
+            <div className="text-xs text-muted-foreground">Loading reliability data...</div>
+          ) : toolReliability.allHealthy ? (
             <div className="text-xs text-muted-foreground">All tools on this server have failure rates below 5% across all calling agents.</div>
           ) : toolReliability.tools.length === 0 && toolReliability.stage === 'building' ? (
             <div className="text-xs text-muted-foreground">Need 50+ calls per tool for reliability analysis.</div>
@@ -293,150 +655,64 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
               })}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Call Activity */}
-      <div className="mb-7">
-        <SectionHeader title="Call Activity (24h)" description="Tool call decisions for all agents calling this server.">
-          <span className="font-mono text-sm text-foreground">{auditStats?.totalCount || 0} calls</span>
-        </SectionHeader>
-        <HourlyChart buckets={auditStats?.hourlyActivity || null} />
-        <div className="space-y-3">
-          <ActivityBar label="Decisions" description="Governance decisions for tool calls on this server."
-            emptyMessage="No call data in the last 24 hours."
-            segments={[
-              { label: 'Allowed', value: Math.max((auditStats?.totalCount || 0) - (auditStats?.blockedCount || 0), 0), color: 'var(--green)' },
-              { label: 'Blocked', value: auditStats?.blockedCount || 0, color: 'var(--red)' },
-            ]} />
-          {auditStats?.byOutcome && Object.keys(auditStats.byOutcome).length > 0 && (
-            <ActivityBar label="Outcomes" description="Upstream response status for forwarded calls."
-              emptyMessage="No outcome data yet."
-              segments={[
-                { label: 'Success', value: auditStats.byOutcome['SUCCESS'] || 0, color: 'var(--green)' },
-                { label: 'Failure', value: auditStats.byOutcome['FAILURE'] || 0, color: 'var(--amber)' },
-                { label: 'Error', value: auditStats.byOutcome['ERROR'] || 0, color: 'var(--red)' },
-              ]} />
-          )}
-          <div>
-            <div className="text-xs text-muted-foreground font-semibold mb-0.5">Signals</div>
-            <div className="text-xs text-muted-foreground mb-1">Auto-detected sensitive content in tool arguments and results on this server.</div>
-            {auditStats?.signalCounts && Object.values(auditStats.signalCounts).some(v => v > 0) ? (
-              <div className="flex gap-3 text-xs text-muted-foreground">
-                {Object.entries(auditStats.signalCounts).filter(([,v]) => v > 0).map(([k, v]) => (
-                  <span key={k}>{k}: <span className="font-mono" style={{ color: k === 'credential' ? 'var(--red)' : 'var(--amber)' }}>{v}</span></span>
+          {/* Agent Impact Correlation (below reliability in left column) */}
+          {correlations.length > 0 && (
+            <div className="mt-5">
+              <SectionHeader title="Agent Impact Correlation" description="When one agent's behavior affects others on this server.">
+                <span className="text-xs font-mono text-muted-foreground">{correlations.length} pattern{correlations.length !== 1 ? 's' : ''}</span>
+              </SectionHeader>
+              <div className="divide-y divide-border/50">
+                {correlations.slice(-5).reverse().map((e, i) => (
+                  <div key={i} className="py-2 text-xs">
+                    <div className="flex items-center gap-1 mb-0.5">
+                      <span className="font-mono text-foreground font-medium">{e.triggerAgent}</span>
+                      <span className="text-muted-foreground">spike ({e.triggerSpike.toFixed(1)}x)</span>
+                      <span className="text-muted-foreground">→</span>
+                      <span className="font-mono text-foreground font-medium">{e.affectedAgent}</span>
+                      <span className="font-mono" style={{ color: 'var(--red)' }}>{(e.affectedError * 100).toFixed(0)}% err</span>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {new Date(e.timestamp).toLocaleTimeString()}
+                    </div>
+                  </div>
                 ))}
               </div>
-            ) : (
-              <div className="text-xs text-muted-foreground">No signals detected on this server.</div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Top Callers + Connection History side by side */}
-      <div className="grid grid-cols-2 gap-8">
-        {/* Top Callers */}
-        <div>
-          <SectionHeader title="Top Callers" description="Agents with the most tool calls to this server." />
-          {auditStats?.topAgents && auditStats.topAgents.length > 0 ? (
-            <div className="divide-y divide-border/50">
-              {auditStats.topAgents.slice(0, 5).map(a => (
-                <div key={a.id} className="flex items-center justify-between py-1.5 text-xs">
-                  <span className="font-mono text-foreground">{a.id}</span>
-                  <span className="text-muted-foreground font-mono">{a.count} calls</span>
-                </div>
-              ))}
             </div>
-          ) : (
-            <div className="text-xs text-muted-foreground">No caller data in the last 24 hours.</div>
           )}
         </div>
 
-        {/* Connection History */}
+        {/* Schema Changes (right column) */}
         <div>
-          <SectionHeader title="Connection History" description="Connection events — connects, disconnects, idle timeouts, circuit state changes.">
-            <Button variant="link" className="text-xs h-auto p-0" onClick={() => { window.location.hash = 'activity' }}>
-              View full history →
-            </Button>
+          <SectionHeader title="Tool Schema Changes" description="Detected differences in upstream tool schemas between refreshes.">
+            <span className="text-xs font-mono text-muted-foreground">{schemaChanges.length > 0 ? `${schemaChanges.length} change${schemaChanges.length !== 1 ? 's' : ''}` : 'none detected'}</span>
           </SectionHeader>
-          {server.events && server.events.length > 0 ? (
-            <div className="flex flex-col gap-1.5">
-              {server.events.slice(-8).reverse().map((evt: ConnectionEvent, i: number) => {
-                const dot = eventDot(evt)
+          {schemaChanges.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {schemaChanges.slice(-10).reverse().map((c, i) => {
+                const color = c.changeType === 'ADDED' ? 'var(--green)' : c.changeType === 'REMOVED' ? 'var(--red)' : 'var(--amber)'
+                const ago = new Date(c.timestamp).getTime() > 0
+                  ? `${Math.round((Date.now() - new Date(c.timestamp).getTime()) / 60000)}m ago`
+                  : ''
                 return (
-                  <div key={i} className="flex items-center gap-2 text-xs">
-                    <span className="w-3.5 text-center font-mono" style={{ color: dot.color }}>{dot.symbol}</span>
-                    <span className="text-muted-foreground font-mono min-w-[50px]">{timeAgo(evt.timestamp)}</span>
-                    <span style={{ color: dot.color }}>{evt.type.replace(/_/g, ' ')}</span>
-                    {evt.details && <span className="text-muted-foreground truncate">{evt.details}</span>}
+                  <div key={i} className="flex items-center justify-between py-1.5 text-xs">
+                    <div className="flex items-center gap-2">
+                      <Badge className="text-[10px] px-1.5 py-0" style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color, border: 'none' }}>{c.changeType}</Badge>
+                      <span className="font-mono text-foreground">{c.toolName}</span>
+                      {c.details && <span className="text-muted-foreground">— {c.details}</span>}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {c.impact >= 2 && <Badge className="text-[10px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', color: 'var(--red)', border: 'none' }}>breaking</Badge>}
+                      <span className="text-muted-foreground">{ago}</span>
+                    </div>
                   </div>
                 )
               })}
             </div>
           ) : (
-            <div className="text-xs text-muted-foreground">No connection events recorded.</div>
+            <div className="text-xs text-muted-foreground">No tool schema changes detected since startup. Checked on every tool list refresh.</div>
           )}
         </div>
       </div>
-
-      {/* C6: Schema Changes */}
-      <div className="mb-7">
-        <SectionHeader title="Tool Schema Changes" description="Detected differences in upstream tool schemas between refreshes.">
-          <span className="text-xs font-mono text-muted-foreground">{schemaChanges.length > 0 ? `${schemaChanges.length} change${schemaChanges.length !== 1 ? 's' : ''}` : 'none detected'}</span>
-        </SectionHeader>
-        {schemaChanges.length > 0 ? (
-          <div className="divide-y divide-border/50">
-            {schemaChanges.slice(-10).reverse().map((c, i) => {
-              const color = c.changeType === 'ADDED' ? 'var(--green)' : c.changeType === 'REMOVED' ? 'var(--red)' : 'var(--amber)'
-              const ago = new Date(c.timestamp).getTime() > 0
-                ? `${Math.round((Date.now() - new Date(c.timestamp).getTime()) / 60000)}m ago`
-                : ''
-              return (
-                <div key={i} className="flex items-center justify-between py-1.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    <Badge className="text-[10px] px-1.5 py-0" style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color, border: 'none' }}>{c.changeType}</Badge>
-                    <span className="font-mono text-foreground">{c.toolName}</span>
-                    {c.details && <span className="text-muted-foreground">— {c.details}</span>}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {c.impact >= 2 && <Badge className="text-[10px] px-1 py-0" style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', color: 'var(--red)', border: 'none' }}>breaking</Badge>}
-                    <span className="text-muted-foreground">{ago}</span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="text-xs text-muted-foreground">No tool schema changes detected since startup. Checked on every tool list refresh.</div>
-        )}
-      </div>
-
-      {/* D1: Cross-Agent Impact Correlation (progressive disclosure) */}
-      {correlations.length > 0 && (
-        <div className="mb-7">
-          <SectionHeader title="Agent Impact Correlation" description="When one agent's behavior affects others on this server.">
-            <span className="text-xs font-mono text-muted-foreground">{correlations.length} pattern{correlations.length !== 1 ? 's' : ''}</span>
-          </SectionHeader>
-          <div className="divide-y divide-border/50">
-            {correlations.slice(-5).reverse().map((e, i) => (
-              <div key={i} className="py-2 text-xs">
-                <div className="flex items-center gap-1 mb-0.5">
-                  <span className="font-mono text-foreground font-medium">{e.triggerAgent}</span>
-                  <span className="text-muted-foreground">volume spike ({e.triggerSpike.toFixed(1)}x)</span>
-                  <span className="text-muted-foreground">→</span>
-                  <span className="font-mono text-foreground font-medium">{e.affectedAgent}</span>
-                  <span className="text-muted-foreground">error rate</span>
-                  <span className="font-mono" style={{ color: 'var(--red)' }}>{(e.affectedError * 100).toFixed(0)}%</span>
-                </div>
-                <div className="text-[11px] text-muted-foreground">
-                  {new Date(e.timestamp).toLocaleTimeString()}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   )
 }

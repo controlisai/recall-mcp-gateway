@@ -324,6 +324,11 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions` + Anthropic passthrou
 
 **Context extraction:** `internal/audit/framework/` leaf package (zero internal deps) provides `ParseAnthropicContext()` and `ParseOpenAIContext()`. Used by models/ handlers to avoid import cycle with audit/.
 
+**Audit statistics extensions:**
+- `TopToolStat` includes `Errors` count — per-tool error rate available in `/audit/stats` response
+- `TopSignalToolStat` — tracks which tools generate the most governance signals (tool, server, category, count). Populated by LIKE-based SQL grouping on the `signals` JSON column (SQLite) or in-memory iteration (Logger).
+- `ErrorCategories(server, from)` — interface method on `AuditStore`. Returns error counts grouped by `error_category` column: timeout, auth_error, circuit_open, network, session_error, application_error. Served via `GET /admin/v1/audit/stats/errors`.
+
 ## Rate Limiting
 
 Format: `N/period` where period is `s`, `m`, or `h`. Key: `agentID:toolName`. Both `2/m` and `2/1m` work.

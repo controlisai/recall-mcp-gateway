@@ -36,6 +36,9 @@ internal/
   config/                    YAML config loading, validation, persistence
   audit/                     AuditStore interface + SQLite/JSONL/memory impls. Compliance scores.
                              KnownProviders + KnownFrameworks canonical constants.
+                             ErrorCategories(server,from) for per-category error breakdown.
+                             TopToolStat includes per-tool error counts.
+                             TopSignalToolStat tracks signal hotspots by tool+category.
     framework/               Leaf package for LLM request context extraction (zero internal deps).
                              ParseAnthropicContext, ParseOpenAIContext — avoids import cycle.
   detect/                    Zero-config auto-detection: tool risk profiling, content regex,

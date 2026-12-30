@@ -610,6 +610,9 @@ func (s *SQLiteStore) Stats(filter StatsFilter) AuditStats {
 	// Hourly activity (24 buckets)
 	stats.HourlyActivity = s.queryHourlyActivity(dashWhere, dashArgs)
 
+	// Top signal tools (tools generating the most governance signals)
+	stats.TopSignalTools = s.queryTopSignalTools(dashWhere, dashArgs)
+
 	return stats
 }
 
@@ -675,7 +678,8 @@ func (s *SQLiteStore) queryTopAgents(whereClause string, whereArgs []any) []TopA
 
 func (s *SQLiteStore) queryTopTools(whereClause string, whereArgs []any) []TopToolStat {
 	rows, err := s.db.Query(store.RebindQuery(s.db,
-		`SELECT tool, server, COUNT(*) as cnt
+		`SELECT tool, server, COUNT(*) as cnt,
+			SUM(CASE WHEN is_error = 1 THEN 1 ELSE 0 END) as errs
 		FROM audit`+whereClause+` AND tool != 'tools/list'
 		GROUP BY tool, server ORDER BY cnt DESC LIMIT 10`), whereArgs...)
 	if err != nil {
@@ -685,11 +689,70 @@ func (s *SQLiteStore) queryTopTools(whereClause string, whereArgs []any) []TopTo
 	var result []TopToolStat
 	for rows.Next() {
 		var t TopToolStat
-		if err := rows.Scan(&t.Name, &t.Server, &t.Count); err == nil {
+		if err := rows.Scan(&t.Name, &t.Server, &t.Count, &t.Errors); err == nil {
 			result = append(result, t)
 		}
 	}
 	return result
+}
+
+func (s *SQLiteStore) queryTopSignalTools(whereClause string, whereArgs []any) []TopSignalToolStat {
+	// Find tools with signals by checking for non-empty signals JSON.
+	// We query entries that have signals and group by tool + rough category using LIKE.
+	rows, err := s.db.Query(store.RebindQuery(s.db,
+		`SELECT tool, server,
+			CASE
+				WHEN signals LIKE '%credential%' THEN 'credential'
+				WHEN signals LIKE '%pii%' THEN 'pii'
+				WHEN signals LIKE '%destructive%' THEN 'destructive'
+				ELSE 'other'
+			END as cat,
+			COUNT(*) as cnt
+		FROM audit`+whereClause+` AND signals != '' AND signals != '[]'
+		GROUP BY tool, server, cat ORDER BY cnt DESC LIMIT 5`), whereArgs...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []TopSignalToolStat
+	for rows.Next() {
+		var t TopSignalToolStat
+		if err := rows.Scan(&t.Tool, &t.Server, &t.Category, &t.Count); err == nil {
+			result = append(result, t)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) ErrorCategories(server string, from time.Time) map[string]int64 {
+	cats := map[string]int64{
+		"timeout": 0, "auth_error": 0, "network": 0,
+		"circuit_open": 0, "session_error": 0, "application_error": 0,
+	}
+	clause := " WHERE is_error = 1 AND agent_id NOT IN ('system','anonymous','unauthorized') AND tool != '(server-lifecycle)'"
+	var args []any
+	if server != "" {
+		clause += " AND server = ?"
+		args = append(args, server)
+	}
+	if !from.IsZero() {
+		clause += " AND timestamp >= ?"
+		args = append(args, from.Format(time.RFC3339Nano))
+	}
+	rows, err := s.db.Query(store.RebindQuery(s.db,
+		"SELECT COALESCE(error_category, 'unknown'), COUNT(*) FROM audit"+clause+" GROUP BY error_category"), args...)
+	if err != nil {
+		return cats
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cat string
+		var count int64
+		if rows.Scan(&cat, &count) == nil && cat != "" {
+			cats[cat] = count
+		}
+	}
+	return cats
 }
 
 func (s *SQLiteStore) queryHourlyActivity(whereClause string, whereArgs []any) []HourlyBucket {
