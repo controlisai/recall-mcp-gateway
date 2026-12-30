@@ -42,7 +42,6 @@ type Handler struct {
 	latency  *baseline.LatencyTracker
 	version       string
 	defaultAction  string // "allow" or "block"
-	mcpHeaderMode  string // "passthrough", "generate", "managed"
 	tracingEnabled bool
 	tracingEndpoint string
 	metricsEnabled bool
@@ -116,9 +115,8 @@ func NewHandler(pool *upstream.Pool, auditor audit.AuditStore, profiler *detect.
 
 
 // SetModeConfig sets the gateway mode config for dashboard display.
-func (h *Handler) SetModeConfig(defaultAction, mcpHeaderMode string) {
+func (h *Handler) SetModeConfig(defaultAction string) {
 	h.defaultAction = defaultAction
-	h.mcpHeaderMode = mcpHeaderMode
 }
 
 // SetAuthConfig sets auth config for dashboard display.
@@ -137,8 +135,6 @@ func (h *Handler) SetAuthServerDetails(audience, jwksURL string, maxDepth int) {
 // UpdateSettingValue updates a single setting for the next SSE init.
 func (h *Handler) UpdateSettingValue(key, value string) {
 	switch key {
-	case "mcpHeaderMode":
-		h.mcpHeaderMode = value
 	case "approvalTtl":
 		h.approvalTtl = value
 	}
@@ -417,9 +413,6 @@ func (h *Handler) buildInitMessage() map[string]any {
 	}
 	if h.defaultAction != "" {
 		msg["defaultAction"] = h.defaultAction
-	}
-	if h.mcpHeaderMode != "" {
-		msg["mcpHeaderMode"] = h.mcpHeaderMode
 	}
 	msg["tracingEnabled"] = h.tracingEnabled
 	if h.tracingEndpoint != "" {

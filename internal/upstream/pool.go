@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -52,7 +53,6 @@ type ServerStatus struct {
 	ServerEra          string            `json:"server_era,omitempty"`           // modern or legacy
 	lastKnownTools     []mcp.Tool        // preserved across idle close for registry
 	HeaderAnnotations  int               `json:"header_annotations,omitempty"`   // count of x-mcp-header annotated tools
-	McpHeaderMode      string            `json:"mcp_header_mode,omitempty"`      // effective header mode
 	AuthType           string            `json:"auth_type,omitempty"`            // none, bearer, basic, headers, oauth_client_credentials, mtls
 	InsecureSkipVerify bool              `json:"insecure_skip_verify,omitempty"` // TLS verification disabled
 	HasCACert          bool              `json:"has_ca_cert,omitempty"`          // custom CA certificate configured
@@ -101,9 +101,6 @@ type Pool struct {
 	// Schema change detection (C6)
 	previousSchemas map[string][]mcp.Tool     // serverName → tools from last rebuild
 	schemaChanges   map[string][]SchemaChange // serverName → ring buffer (max 50)
-
-	// Global MCP header mode default (per-server overrides in ServerConfig)
-	globalHeaderMode string
 }
 
 // NewPool creates a new upstream connection pool.
@@ -213,7 +210,7 @@ func (p *Pool) Connect(ctx context.Context) error {
 
 // CallTool routes a tool call to the correct upstream server.
 // Checks circuit breaker before calling. On session errors, auto-reconnects and retries once.
-func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]any) (*mcp.CallToolResult, error) {
+func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]any, mcpHeaders http.Header) (*mcp.CallToolResult, error) {
 	route, ok := p.registry.Resolve(toolName)
 	if !ok {
 		return nil, fmt.Errorf("unknown tool: %s", toolName)
@@ -259,7 +256,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 	defer p.inFlight.Done()
 	p.recordActivity(route.ServerName)
 
-	result, err := client.CallTool(ctx, route.OriginalName, args)
+	result, err := client.CallTool(ctx, route.OriginalName, args, mcpHeaders)
 	if err == nil {
 		if cb != nil {
 			cb.RecordSuccess()
@@ -295,7 +292,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 				p.mu.RUnlock()
 				if ok {
 					slog.Info("retrying tool after auth refresh", "component", "pool", "tool", route.OriginalName, "server", route.ServerName)
-					return client.CallTool(ctx, route.OriginalName, args)
+					return client.CallTool(ctx, route.OriginalName, args, mcpHeaders)
 				}
 			}
 		}
@@ -331,7 +328,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 	}
 
 	slog.Info("retrying tool after reconnect", "component", "pool", "tool", route.OriginalName, "server", route.ServerName)
-	retryResult, retryErr := client.CallTool(ctx, route.OriginalName, args)
+	retryResult, retryErr := client.CallTool(ctx, route.OriginalName, args, mcpHeaders)
 	if retryErr == nil && cb != nil {
 		cb.RecordSuccess()
 	} else if retryErr != nil && cb != nil {
@@ -342,7 +339,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 
 // CallToolWithMRTP routes a tool call with MultiRoundTripParams for upstream elicitation passthrough.
 // The MRTP params (InputResponses + RequestState) are forwarded to the upstream server.
-func (p *Pool) CallToolWithMRTP(ctx context.Context, toolName string, args map[string]any, mrtp mcp.MultiRoundTripParams) (*mcp.CallToolResult, error) {
+func (p *Pool) CallToolWithMRTP(ctx context.Context, toolName string, args map[string]any, mrtp mcp.MultiRoundTripParams, mcpHeaders http.Header) (*mcp.CallToolResult, error) {
 	route, ok := p.registry.Resolve(toolName)
 	if !ok {
 		return nil, fmt.Errorf("unknown tool: %s", toolName)
@@ -364,7 +361,7 @@ func (p *Pool) CallToolWithMRTP(ctx context.Context, toolName string, args map[s
 	defer p.inFlight.Done()
 	p.recordActivity(route.ServerName)
 
-	result, err := client.CallToolWithMRTP(ctx, route.OriginalName, args, mrtp)
+	result, err := client.CallToolWithMRTP(ctx, route.OriginalName, args, mrtp, mcpHeaders)
 	if err == nil {
 		if cb != nil {
 			cb.RecordSuccess()
@@ -1012,14 +1009,6 @@ func (p *Pool) OverrideRegistryForTest(r *Registry) {
 	p.registry = r
 }
 
-// SetGlobalHeaderMode sets the default mcp_header_mode for all servers.
-func (p *Pool) SetGlobalHeaderMode(mode string) {
-	p.globalHeaderMode = mode
-}
-
-// GlobalHeaderMode returns the current global header mode.
-func (p *Pool) GlobalHeaderMode() string { return p.globalHeaderMode }
-
 // findServerConfig returns the config for a named server, or nil.
 func (p *Pool) findServerConfig(name string) *config.ServerConfig {
 	for i := range p.configs {
@@ -1030,39 +1019,22 @@ func (p *Pool) findServerConfig(name string) *config.ServerConfig {
 	return nil
 }
 
-// startClientSubscription wires the OnToolsChanged callback, sets the header mode,
-// and starts the upstream tool subscription for a newly connected client.
+// startClientSubscription wires the OnToolsChanged callback and starts
+// the upstream tool subscription for a newly connected client.
 func (p *Pool) startClientSubscription(c *Client) {
-	// Resolve effective header mode for this server
-	serverCfg := p.findServerConfig(c.ServerName)
-	serverMode := ""
-	if serverCfg != nil {
-		serverMode = serverCfg.McpHeaderMode
-	}
-	c.McpHeaderMode = config.ResolveHeaderMode(serverMode, p.globalHeaderMode)
-
-	// Header expectation flagging: log when server has x-mcp-header annotations
-	// but is in passthrough mode (annotations won't be used for header generation)
+	// Log if server has x-mcp-header annotations (Mcp-Param-* headers are always
+	// generated by the tool call path when annotations exist).
 	if len(c.HeaderMap) > 0 {
-		if c.McpHeaderMode == "passthrough" {
-			slog.Info("server has x-mcp-header annotations but is in passthrough mode — consider enabling generate mode",
-				"component", "pool", "server", c.ServerName,
-				"annotated_tools", len(c.HeaderMap),
-				"mode", c.McpHeaderMode)
-		} else {
-			slog.Info("x-mcp-header generate mode active",
-				"component", "pool", "server", c.ServerName,
-				"annotated_tools", len(c.HeaderMap),
-				"mode", c.McpHeaderMode)
-		}
+		slog.Info("server has x-mcp-header annotations",
+			"component", "pool", "server", c.ServerName,
+			"annotated_tools", len(c.HeaderMap))
 	}
 
-	// Update server status with era and header info
+	// Update server status with era and header annotation count.
 	p.mu.Lock()
 	if s, ok := p.statuses[c.ServerName]; ok {
 		s.ServerEra = c.ServerEra
 		s.HeaderAnnotations = len(c.HeaderMap)
-		s.McpHeaderMode = c.McpHeaderMode
 	}
 	p.mu.Unlock()
 

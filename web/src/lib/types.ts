@@ -129,7 +129,6 @@ export interface InitMessage {
   recent: Entry[]
   user: string
   defaultAction?: string
-  mcpHeaderMode?: string
   authMode?: string
   tracingEnabled: boolean
   tracingEndpoint?: string

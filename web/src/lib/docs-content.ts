@@ -1159,7 +1159,7 @@ PUT /admin/v1/agents/{id}
 <table>
 <tr><th>Method</th><th>Path</th><th>Description</th></tr>
 <tr><td>GET</td><td><code>/admin/v1/config/runtime</code></td><td>Get current runtime settings</td></tr>
-<tr><td>PUT</td><td><code>/admin/v1/config/runtime</code></td><td>Hot-reload settings without restart. Fields: <code>mcpHeaderMode</code> (passthrough/generate/managed), <code>approvalTtl</code> (e.g. "5m"), <code>allowedOrigins</code> (string array)</td></tr>
+<tr><td>PUT</td><td><code>/admin/v1/config/runtime</code></td><td>Hot-reload settings without restart. Fields: <code>approvalTtl</code> (e.g. "5m"), <code>allowedOrigins</code> (string array)</td></tr>
 </table>
 
 <h3>Platform</h3>

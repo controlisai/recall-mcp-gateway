@@ -128,7 +128,6 @@ interface AddServerFormState {
   mtlsCert: string
   mtlsKey: string
   mtlsCa: string
-  mcpHeaderMode: string
   insecureSkipVerify: boolean
   caCert: string
   additionalAuthHeaders: string
@@ -162,7 +161,7 @@ const SERVER_TEMPLATES: ServerTemplate[] = [
 
 const emptyForm: AddServerFormState = {
   name: '', description: '', transport: 'http', url: '', command: '', args: '', envVars: '',
-  serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '', mcpHeaderMode: '',
+  serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '',
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
   insecureSkipVerify: false,
@@ -244,7 +243,6 @@ export function ServersList() {
         oauthClientSecret: cfg.auth?.clientSecret || '',
         oauthScopes: cfg.auth?.scopes?.join(', ') || '',
         serverType: cfg.serverType || '',
-        mcpHeaderMode: cfg.mcpHeaderMode || '',
         mtlsCert: cfg.auth?.clientCert || '',
         mtlsKey: cfg.auth?.clientKey || '',
         mtlsCa: cfg.auth?.caCert || '',
@@ -308,7 +306,6 @@ export function ServersList() {
         }
       }
     }
-    if (form.mcpHeaderMode) cfg.mcpHeaderMode = form.mcpHeaderMode
     if (form.authType !== 'none' || form.insecureSkipVerify || form.caCert.trim()) {
       cfg.auth = { type: form.authType === 'none' ? '' : form.authType }
       if (form.authType === 'bearer') cfg.auth.token = form.authToken

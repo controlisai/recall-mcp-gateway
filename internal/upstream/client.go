@@ -26,7 +26,6 @@ type Client struct {
 	AuthProvider     auth.Provider       // stored for refresh/reload on auth errors
 	ServerEra        string              // "modern" (2026-07-28+) or "legacy" (pre-2026-07-28), detected at connection time
 	HeaderMap        detect.ToolHeaderMap // x-mcp-header annotations per tool (parsed from schemas)
-	McpHeaderMode    string              // effective mode for this server: passthrough, generate, managed
 	OnToolsChanged   func()              // callback when upstream sends notifications/tools/list_changed
 	stopListen       func()              // stops the upstream subscriptions/listen stream
 }
@@ -185,37 +184,14 @@ func (c *Client) Tools() []mcp.Tool {
 }
 
 // CallTool forwards a tool call to this upstream server.
-// In generate/managed mode, adds Mcp-Param-* headers from tool argument values
-// based on x-mcp-header annotations discovered in the tool schema.
-func (c *Client) CallTool(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error) {
+func (c *Client) CallTool(ctx context.Context, name string, args map[string]any, mcpHeaders http.Header) (*mcp.CallToolResult, error) {
 	req := mcp.CallToolRequest{}
 	req.Params.Name = name
 	req.Params.Arguments = args
-
-	// Generate Mcp-Param headers from x-mcp-header annotations.
-	// Always generated when annotations exist — mcp-go enforces that annotated params
-	// have matching Mcp-Param-* headers at the transport layer. The mode controls
-	// client-sent header handling, not whether the gateway generates them.
-	if c.HeaderMap != nil {
-		if annotations, ok := c.HeaderMap[name]; ok && len(annotations) > 0 {
-			headers := make(http.Header)
-			for _, ann := range annotations {
-				val, exists := args[ann.ParamPath]
-				if !exists {
-					continue // optional param not provided — omit header
-				}
-				headerVal := formatHeaderValue(val, ann.ParamType)
-				if headerVal != "" {
-					headers.Set("Mcp-Param-"+ann.HeaderName, headerVal)
-				}
-			}
-			if len(headers) > 0 {
-				req.Header = headers
-				slog.Debug("generated Mcp-Param headers", "component", "client", "server", c.ServerName, "tool", name, "headers", len(headers))
-			}
-		}
+	// Forward agent's Mcp-Param-* headers to upstream (passthrough, not regenerated).
+	if len(mcpHeaders) > 0 {
+		req.Header = mcpHeaders
 	}
-
 	return c.mcpClient.CallTool(ctx, req)
 }
 
@@ -223,61 +199,16 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 // MultiRoundTripParams (InputResponses + RequestState) from the client.
 // Used for upstream elicitation passthrough — the client's retry carries
 // the upstream's opaque requestState back through the gateway.
-func (c *Client) CallToolWithMRTP(ctx context.Context, name string, args map[string]any, mrtp mcp.MultiRoundTripParams) (*mcp.CallToolResult, error) {
+func (c *Client) CallToolWithMRTP(ctx context.Context, name string, args map[string]any, mrtp mcp.MultiRoundTripParams, mcpHeaders http.Header) (*mcp.CallToolResult, error) {
 	req := mcp.CallToolRequest{}
 	req.Params.Name = name
 	req.Params.Arguments = args
 	req.Params.MultiRoundTripParams = mrtp
-
-	// Same header generation as CallTool — always when annotations exist
-	if c.HeaderMap != nil {
-		if annotations, ok := c.HeaderMap[name]; ok && len(annotations) > 0 {
-			headers := make(http.Header)
-			for _, ann := range annotations {
-				val, exists := args[ann.ParamPath]
-				if !exists {
-					continue
-				}
-				headerVal := formatHeaderValue(val, ann.ParamType)
-				if headerVal != "" {
-					headers.Set("Mcp-Param-"+ann.HeaderName, headerVal)
-				}
-			}
-			if len(headers) > 0 {
-				req.Header = headers
-			}
-		}
+	// Forward agent's Mcp-Param-* headers to upstream (passthrough, not regenerated).
+	if len(mcpHeaders) > 0 {
+		req.Header = mcpHeaders
 	}
-
 	return c.mcpClient.CallTool(ctx, req)
-}
-
-// formatHeaderValue converts a tool argument value to a header string per MCP spec.
-func formatHeaderValue(val any, paramType string) string {
-	switch paramType {
-	case "string":
-		s, _ := val.(string)
-		return s
-	case "integer":
-		switch v := val.(type) {
-		case float64:
-			return fmt.Sprintf("%d", int64(v))
-		case int:
-			return fmt.Sprintf("%d", v)
-		case int64:
-			return fmt.Sprintf("%d", v)
-		default:
-			return fmt.Sprintf("%v", v)
-		}
-	case "boolean":
-		b, _ := val.(bool)
-		if b {
-			return "true"
-		}
-		return "false"
-	default:
-		return fmt.Sprintf("%v", val)
-	}
 }
 
 // Close shuts down the MCP client connection and any active subscriptions.

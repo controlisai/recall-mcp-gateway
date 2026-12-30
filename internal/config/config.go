@@ -123,7 +123,8 @@ type ProxyConfig struct {
 	OAuthCallbackPort int    `yaml:"oauth_callback_port,omitempty"` // default 8091
 	ClientTTLMs       int64         `yaml:"client_ttl_ms,omitempty"`       // TTL in ms for ListTools response to clients (default 30000)
 	DefaultAction     string        `yaml:"default_action,omitempty"`      // "allow" (default) or "block" — action when no rule matches
-	McpHeaderMode     string        `yaml:"mcp_header_mode,omitempty"`     // "passthrough" (default), "generate", "managed" — x-mcp-header handling mode
+	// Deprecated: retained for YAML/DB backward compat only. No runtime effect.
+	McpHeaderMode     string        `yaml:"mcp_header_mode,omitempty"`
 	Tracing           TracingConfig `yaml:"tracing,omitempty"`
 	Approval          ApprovalConfig `yaml:"approval,omitempty"`
 	AllowedOrigins    []string      `yaml:"allowed_origins,omitempty"` // allowed Origin headers (empty = allow all)
@@ -153,18 +154,6 @@ type TracingConfig struct {
 	ServiceName string `yaml:"service_name,omitempty"`  // service name in traces (default "recall-mcp-gateway")
 }
 
-// ResolveHeaderMode returns the effective mcp_header_mode for a server.
-// Resolution: per-server → global → default "passthrough".
-func ResolveHeaderMode(serverMode, globalMode string) string {
-	if serverMode != "" {
-		return serverMode
-	}
-	if globalMode != "" {
-		return globalMode
-	}
-	return "passthrough"
-}
-
 // AuditConfig controls audit entry storage.
 type AuditConfig struct {
 	Storage    string `yaml:"storage,omitempty"`     // "db" (default, shared gateway DB), "jsonl", "memory". "sqlite" is alias for "db".
@@ -186,7 +175,8 @@ type ServerConfig struct {
 	CostPerCall float64           `yaml:"cost_per_call,omitempty" json:"cost_per_call,omitempty"`
 	Auth        *ServerAuthConfig `yaml:"auth,omitempty" json:"auth,omitempty"`
 	ServerType      string                   `yaml:"server_type,omitempty" json:"server_type,omitempty"`       // baseline profile: filesystem, github, database, slack, web-search, generic
-	McpHeaderMode   string                   `yaml:"mcp_header_mode,omitempty" json:"mcpHeaderMode,omitempty"` // per-server: passthrough, generate, managed (overrides global)
+	// Deprecated: retained for YAML/DB backward compat only. No runtime effect.
+	McpHeaderMode   string                   `yaml:"mcp_header_mode,omitempty" json:"mcpHeaderMode,omitempty"`
 	ToolAnnotations []ToolAnnotationOverride  `yaml:"tool_annotations,omitempty" json:"toolAnnotations,omitempty"` // per-tool annotation overrides
 }
 

@@ -151,7 +151,7 @@ func TestPool_FailedConnection_MarksDown(t *testing.T) {
 	}
 
 	// Tool calls should fail
-	_, err := pool.CallTool(ctx, "anything", nil)
+	_, err := pool.CallTool(ctx, "anything", nil, nil)
 	if err == nil {
 		t.Error("expected error calling tool on failed pool")
 	}
@@ -160,7 +160,7 @@ func TestPool_FailedConnection_MarksDown(t *testing.T) {
 func TestPool_CallTool_UnknownTool(t *testing.T) {
 	pool := NewPool(nil, nil)
 
-	_, err := pool.CallTool(context.Background(), "nonexistent", nil)
+	_, err := pool.CallTool(context.Background(), "nonexistent", nil, nil)
 	if err == nil {
 		t.Error("expected error for unknown tool")
 	}
@@ -169,7 +169,7 @@ func TestPool_CallTool_UnknownTool(t *testing.T) {
 func TestPool_CallToolWithMRTP_UnknownTool(t *testing.T) {
 	pool := NewPool(nil, nil)
 
-	_, err := pool.CallToolWithMRTP(context.Background(), "nonexistent", nil, mcp.MultiRoundTripParams{})
+	_, err := pool.CallToolWithMRTP(context.Background(), "nonexistent", nil, mcp.MultiRoundTripParams{}, nil)
 	if err == nil {
 		t.Error("expected error for unknown tool")
 	}
@@ -190,7 +190,7 @@ func TestPool_CallToolWithMRTP_NotConnected(t *testing.T) {
 
 	_, err := pool.CallToolWithMRTP(context.Background(), "test_tool", nil, mcp.MultiRoundTripParams{
 		RequestState: "some-state",
-	})
+	}, nil)
 	if err == nil {
 		t.Error("expected error for not-connected server")
 	}

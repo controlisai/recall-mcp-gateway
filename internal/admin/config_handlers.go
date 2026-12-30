@@ -7,13 +7,11 @@ import (
 
 	"github.com/controlisai/recall-mcp-gateway/internal/approval"
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
-	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
 )
 
 // ConfigHandlers provides runtime config update endpoints.
 type ConfigHandlers struct {
 	proxyServer    *proxy.Server
-	pool           *upstream.Pool
 	approvalStore  approval.StoreInterface
 	DashUpdater    func(key, value string) // callback to update dashboard SSE init values
 	OriginsUpdater func(origins []string)  // callback to update origin middleware
@@ -22,7 +20,6 @@ type ConfigHandlers struct {
 // ConfigHandlersConfig holds dependencies for config handlers.
 type ConfigHandlersConfig struct {
 	ProxyServer    *proxy.Server
-	Pool           *upstream.Pool
 	ApprovalStore  approval.StoreInterface
 	DashUpdater    func(key, value string)
 	OriginsUpdater func(origins []string)
@@ -32,7 +29,6 @@ type ConfigHandlersConfig struct {
 func NewConfigHandlers(cfg ConfigHandlersConfig) *ConfigHandlers {
 	return &ConfigHandlers{
 		proxyServer:    cfg.ProxyServer,
-		pool:           cfg.Pool,
 		approvalStore:  cfg.ApprovalStore,
 		DashUpdater:    cfg.DashUpdater,
 		OriginsUpdater: cfg.OriginsUpdater,
@@ -50,14 +46,10 @@ func (h *ConfigHandlers) handleRuntimeConfig(w http.ResponseWriter, r *http.Requ
 	switch r.Method {
 	case http.MethodGet:
 		resp := map[string]any{}
-		if h.pool != nil {
-			resp["mcpHeaderMode"] = h.pool.GlobalHeaderMode()
-		}
 		json.NewEncoder(w).Encode(resp)
 
 	case http.MethodPut:
 		var body struct {
-			McpHeaderMode  *string  `json:"mcpHeaderMode,omitempty"`
 			ApprovalTTL    *string  `json:"approvalTtl,omitempty"`
 			AllowedOrigins []string `json:"allowedOrigins,omitempty"`
 		}
@@ -68,23 +60,6 @@ func (h *ConfigHandlers) handleRuntimeConfig(w http.ResponseWriter, r *http.Requ
 		}
 
 		updated := map[string]string{}
-
-		if body.McpHeaderMode != nil {
-			mode := *body.McpHeaderMode
-			valid := map[string]bool{"passthrough": true, "generate": true, "managed": true}
-			if !valid[mode] {
-				w.WriteHeader(http.StatusBadRequest)
-				json.NewEncoder(w).Encode(map[string]string{"error": "mcpHeaderMode must be passthrough, generate, or managed"})
-				return
-			}
-			if h.pool != nil {
-				h.pool.SetGlobalHeaderMode(mode)
-			}
-			if h.DashUpdater != nil {
-				h.DashUpdater("mcpHeaderMode", mode)
-			}
-			updated["mcpHeaderMode"] = mode
-		}
 
 		if body.ApprovalTTL != nil {
 			d, err := time.ParseDuration(*body.ApprovalTTL)

@@ -336,13 +336,6 @@ func main() {
 		ruleEngine.SetDefaultAction(cfg.Proxy.DefaultAction)
 		slog.Info("default action configured", "action", cfg.Proxy.DefaultAction)
 	}
-	headerMode := cfg.Proxy.McpHeaderMode
-	if headerMode == "" {
-		headerMode = "passthrough"
-	}
-	slog.Info("mcp header mode", "mode", headerMode)
-	pool.SetGlobalHeaderMode(headerMode)
-
 	// Redis client (optional — for multi-pod shared state)
 	var redisClient *proxyredis.Client
 	if cfg.Redis != nil && cfg.Redis.URL != "" {
@@ -775,7 +768,6 @@ func main() {
 	// Runtime config handler — hot-reload header mode, approval TTL, origins
 	configHandlers := admin.NewConfigHandlers(admin.ConfigHandlersConfig{
 		ProxyServer:   proxyServer,
-		Pool:          pool,
 		ApprovalStore: approvalStore,
 	})
 	configHandlers.RegisterRoutes(mux)
@@ -1349,7 +1341,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("dashboard: %v", err)
 		}
-		dash.SetModeConfig(cfg.Proxy.DefaultAction, cfg.Proxy.McpHeaderMode)
+		dash.SetModeConfig(cfg.Proxy.DefaultAction)
 		metricsOn := cfg.Proxy.MetricsEnabled == nil || *cfg.Proxy.MetricsEnabled
 		dash.SetObservabilityConfig(cfg.Proxy.Tracing.Enabled, cfg.Proxy.Tracing.Endpoint, metricsOn)
 		authMode := "built-in"

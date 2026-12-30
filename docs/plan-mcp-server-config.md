@@ -22,7 +22,7 @@ Our add-server form has 5 fields (name, transport, URL, server type, auth). Bifr
 |---|---|---|---|---|
 | **P1-1** | Three-layer header system | 3 layers: metadata + extra secrets + auth | Form + merge + redact | **SHIPPED** |
 | **P1-2** | Env var expansion (URL, Command, Args, Env) | Runtime expansion in `NewClient()` | N/A (backend only) | **SHIPPED** |
-| **P1-3** | mcpHeaderMode dropdown | 3 modes supported (passthrough/generate/managed) | Form state exists but no control rendered | Not started |
+| **P1-3** | mcpHeaderMode dropdown | ~~removed — violated passthrough principle~~ | Removed | Removed |
 | **P1-4** | Server config detail display | All data available via API | Config tab shows only transport + era + tool count | Not started |
 
 ### P2 — Nice-to-have (not planned)
@@ -246,11 +246,9 @@ cd web && npx tsc --noEmit
 
 ## P1-3: mcpHeaderMode Dropdown
 
-**Status:** Not started — spec pending
+**Status:** Removed — feature violated passthrough principle.
 
-**Problem:** Backend supports 3 modes (passthrough/generate/managed) per server. Form state has the field but no dropdown is rendered.
-
-**Direction:** Add Select dropdown in advanced section. 3 options + "Global default" option.
+Gateway now forwards the agent's `Mcp-Param-*` headers to upstream servers unchanged. The gateway never re-generates or rewrites these headers. Annotation detection from upstream tool schemas continues to run at connection time for observability purposes only.
 
 ---
 
@@ -260,7 +258,7 @@ cd web && npx tsc --noEmit
 
 **Problem:** Config tab shows only transport + era + tool count. Doesn't show URL, auth type, headers, command — the actual connection config.
 
-**Direction:** Mirror the Provider Config tab pattern. Show URL, transport, auth type, server type, headers (redacted values), env vars (for stdio), mcpHeaderMode. 2-column layout.
+**Direction:** Mirror the Provider Config tab pattern. Show URL, transport, auth type, server type, headers (redacted values), env vars (for stdio). 2-column layout.
 
 ---
 
@@ -272,4 +270,4 @@ cd web && npx tsc --noEmit
 4. **P1-4** Server config detail display (pure UI, no backend)
 5. **P1-1** Static headers in form (pure UI, backend ready)
 6. **P1-2** URL env var expansion (one-line backend fix)
-7. **P1-3** mcpHeaderMode dropdown (pure UI, backend ready)
+7. ~~**P1-3** mcpHeaderMode dropdown~~ (removed — violated passthrough principle)

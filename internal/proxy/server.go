@@ -1096,13 +1096,26 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 		// not forwarded to upstream).
 		var result *mcp.CallToolResult
 		var err error
+		mcpHeaders := McpParamHeadersFromContext(ctx)
 		if !consentGranted && (len(req.Params.InputResponses) > 0 || req.Params.RequestState != "") {
-			result, err = s.pool.CallToolWithMRTP(ctx, exposedName, args, req.Params.MultiRoundTripParams)
+			result, err = s.pool.CallToolWithMRTP(ctx, exposedName, args, req.Params.MultiRoundTripParams, mcpHeaders)
 		} else {
-			result, err = s.pool.CallTool(ctx, exposedName, args)
+			result, err = s.pool.CallTool(ctx, exposedName, args, mcpHeaders)
 		}
 		latencyMs := time.Since(start).Milliseconds()
 		entry.LatencyMs = latencyMs
+
+		// Log forwarded Mcp-Param header names (not values — could be secrets) for debugging
+		if len(mcpHeaders) > 0 {
+			headerNames := make([]string, 0, len(mcpHeaders))
+			for k := range mcpHeaders {
+				headerNames = append(headerNames, k)
+			}
+			if entry.Arguments == nil {
+				entry.Arguments = make(map[string]any)
+			}
+			entry.Arguments["_mcpParamHeaders"] = headerNames
+		}
 
 		if err != nil {
 			entry.IsError = true
@@ -1120,6 +1133,16 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 					Category: "tool_removed",
 					Severity: "warning",
 					Message:  fmt.Sprintf("Tool %q no longer available on server %s", exposedName, route.ServerName),
+				})
+			}
+
+			// Detect header-related errors (missing/invalid Mcp-Param-* headers)
+			if containsHeaderError(err.Error()) {
+				signals = append(signals, detect.Signal{
+					Name:     "mcp_header_error",
+					Category: "protocol",
+					Severity: "warning",
+					Message:  "Upstream error may be related to missing or invalid Mcp-Param headers",
 				})
 			}
 		} else {
@@ -1288,10 +1311,31 @@ func (s *Server) httpContextFunc(ctx context.Context, r *http.Request) context.C
 		ctx = context.WithValue(ctx, claudeSessionIDKey, sid)
 	}
 
+	// Capture Mcp-Param-* headers from agent for passthrough to upstream.
+	// The agent's mcp-go client sets these from x-mcp-header annotations at the transport layer.
+	mcpHeaders := make(http.Header)
+	for k, v := range r.Header {
+		if len(k) > 10 && strings.EqualFold(k[:10], "mcp-param-") {
+			mcpHeaders[k] = v
+		}
+	}
+	if len(mcpHeaders) > 0 {
+		ctx = context.WithValue(ctx, mcpParamHeadersKey, mcpHeaders)
+	}
+
 	return ctx
 }
 
 const claudeSessionIDKey contextKey = "claude-session-id"
+const mcpParamHeadersKey contextKey = "mcp-param-headers"
+
+// McpParamHeadersFromContext extracts forwarded Mcp-Param-* headers from context.
+func McpParamHeadersFromContext(ctx context.Context) http.Header {
+	if h, ok := ctx.Value(mcpParamHeadersKey).(http.Header); ok {
+		return h
+	}
+	return nil
+}
 
 func (s *Server) afterCallTool(ctx context.Context, id any, message *mcp.CallToolRequest, result any) {}
 
@@ -1407,6 +1451,16 @@ func isUnknownToolError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unknown tool") || strings.Contains(msg, "-32602")
+}
+
+// containsHeaderError detects upstream errors related to missing or invalid Mcp-Param-* headers.
+func containsHeaderError(msg string) bool {
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "mcp-param") {
+		return true
+	}
+	return strings.Contains(lower, "header") &&
+		(strings.Contains(lower, "missing") || strings.Contains(lower, "required") || strings.Contains(lower, "invalid"))
 }
 
 func resultPreview(result *mcp.CallToolResult) string {

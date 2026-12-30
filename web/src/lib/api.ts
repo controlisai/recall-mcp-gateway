@@ -117,7 +117,6 @@ export interface ServerConfig {
     additionalHeaders?: Record<string, string>
   }
   serverType?: string
-  mcpHeaderMode?: string
   toolAnnotations?: Array<{
     tool: string
     title?: string
