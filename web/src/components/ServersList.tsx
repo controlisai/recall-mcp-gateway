@@ -408,7 +408,7 @@ export function ServersList() {
 
       {/* Add/Edit sheet */}
       <Sheet open={showForm} onOpenChange={open => { if (!open) resetForm() }}>
-        <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+        <SheetContent side="right" className="sm:max-w-xl overflow-y-auto p-0">
           <SheetHeader className="px-6 pt-6 pb-4">
             <SheetTitle>{editingServer ? `Edit — ${editingServer}` : 'Add Server'}</SheetTitle>
             <SheetDescription>
@@ -631,40 +631,40 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
           <div className="mb-7">
             <SectionHeader title="Server Identity" description="Connection settings for this upstream server." />
             <div className="divide-y divide-border/50">
-              {server.description && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Description</span>
-                  <span className="text-foreground">{server.description}</span>
-                </div>
-              )}
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Description</span>
+                <span className="text-foreground">{server.description || '—'}</span>
+              </div>
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Transport</span>
                 <span className="font-mono text-foreground">{server.transport || (server.status === 'connected' ? 'http' : '—')}</span>
               </div>
-              {server.server_era && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Protocol era</span>
-                  <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-xs px-1.5 py-0 font-normal">{server.server_era}</Badge>
-                </div>
-              )}
-              {server.auth_type && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Auth</span>
-                  <span className="font-mono text-foreground">{server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}</span>
-                </div>
-              )}
-              {server.insecure_skip_verify && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">TLS verification</span>
-                  <span className="font-mono text-amber-500">Disabled (insecure)</span>
-                </div>
-              )}
-              {server.has_ca_cert && !server.insecure_skip_verify && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">CA certificate</span>
-                  <span className="font-mono text-emerald-500">Custom CA configured</span>
-                </div>
-              )}
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Protocol era</span>
+                {server.server_era
+                  ? <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-xs px-1.5 py-0 font-normal">{server.server_era}</Badge>
+                  : <span className="font-mono text-muted-foreground">—</span>}
+              </div>
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Auth</span>
+                <span className="font-mono text-foreground">
+                  {server.auth_type
+                    ? (server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type)
+                    : 'none'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">TLS verification</span>
+                <span className={`font-mono ${server.insecure_skip_verify ? 'text-amber-500' : 'text-foreground'}`}>
+                  {server.insecure_skip_verify ? 'Disabled (insecure)' : 'Enabled'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">CA certificate</span>
+                <span className={`font-mono ${server.has_ca_cert ? 'text-emerald-500' : 'text-muted-foreground'}`}>
+                  {server.has_ca_cert ? 'Custom CA configured' : '—'}
+                </span>
+              </div>
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Tools discovered</span>
                 <span className="font-mono text-foreground">{tools.length}</span>
@@ -678,86 +678,82 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
               <SectionHeader title="Connection Details" description="Upstream server connection and authentication configuration." />
               <div className="divide-y divide-border/50">
                 {/* URL (http/sse) or Command+Args (stdio) */}
-                {serverConfig.url && (
+                {(serverConfig.transport === 'http' || serverConfig.transport === 'sse' || serverConfig.url) && (
                   <div className="flex items-center justify-between py-2 text-xs">
                     <span className="text-muted-foreground">URL</span>
-                    <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.url}</span>
+                    <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.url || '—'}</span>
                   </div>
                 )}
-                {serverConfig.command && (
-                  <div className="flex items-center justify-between py-2 text-xs">
-                    <span className="text-muted-foreground">Command</span>
-                    <span className="font-mono text-foreground">{serverConfig.command}</span>
-                  </div>
-                )}
-                {serverConfig.args && serverConfig.args.length > 0 && (
-                  <div className="flex items-center justify-between py-2 text-xs">
-                    <span className="text-muted-foreground">Args</span>
-                    <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.args.join(' ')}</span>
-                  </div>
-                )}
-                {serverConfig.serverType && (
-                  <div className="flex items-center justify-between py-2 text-xs">
-                    <span className="text-muted-foreground">Server type</span>
-                    <span className="font-mono text-foreground">{serverConfig.serverType}</span>
-                  </div>
-                )}
-                {/* Auth details */}
-                {serverConfig.auth?.type && serverConfig.auth.type !== 'none' && (
+                {(serverConfig.transport === 'stdio' || serverConfig.command) && (
                   <>
-                    {serverConfig.auth.type === 'oauth_client_credentials' && serverConfig.auth.tokenUrl && (
-                      <div className="flex items-center justify-between py-2 text-xs">
-                        <span className="text-muted-foreground">Token URL</span>
-                        <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.auth.tokenUrl}</span>
-                      </div>
-                    )}
-                    {serverConfig.auth.type === 'mtls' && (
-                      <>
-                        {serverConfig.auth.clientCert && (
-                          <div className="flex items-center justify-between py-2 text-xs">
-                            <span className="text-muted-foreground">Client cert</span>
-                            <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.auth.clientCert}</span>
-                          </div>
-                        )}
-                        {serverConfig.auth.clientKey && (
-                          <div className="flex items-center justify-between py-2 text-xs">
-                            <span className="text-muted-foreground">Client key</span>
-                            <span className="font-mono text-foreground truncate max-w-[70%] text-right">{serverConfig.auth.clientKey}</span>
-                          </div>
-                        )}
-                      </>
-                    )}
-                    {/* Additional auth headers (show keys only — values redacted) */}
-                    {serverConfig.auth.additionalHeaders && Object.keys(serverConfig.auth.additionalHeaders).length > 0 && (
-                      <div className="flex items-center justify-between py-2 text-xs">
-                        <span className="text-muted-foreground">Auth headers</span>
-                        <span className="font-mono text-foreground">
-                          {Object.keys(serverConfig.auth.additionalHeaders).join(', ')}
-                        </span>
-                      </div>
-                    )}
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Command</span>
+                      <span className="font-mono text-foreground">{serverConfig.command || '—'}</span>
+                    </div>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Args</span>
+                      <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.args?.join(' ') || '—'}</span>
+                    </div>
                   </>
                 )}
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Server type</span>
+                  <span className="font-mono text-foreground">{serverConfig.serverType || 'auto-detect'}</span>
+                </div>
+                {/* Auth details */}
+                {serverConfig.auth?.type === 'oauth_client_credentials' && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Token URL</span>
+                    <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.auth.tokenUrl || '—'}</span>
+                  </div>
+                )}
+                {serverConfig.auth?.type === 'mtls' && (
+                  <>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Client cert</span>
+                      <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.auth.clientCert || '—'}</span>
+                    </div>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Client key</span>
+                      <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.auth.clientKey || '—'}</span>
+                    </div>
+                  </>
+                )}
+                {/* Additional auth headers (show keys only — values redacted) */}
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Auth headers</span>
+                  <span className="font-mono text-foreground">
+                    {serverConfig.auth?.additionalHeaders && Object.keys(serverConfig.auth.additionalHeaders).length > 0
+                      ? Object.keys(serverConfig.auth.additionalHeaders).join(', ')
+                      : '—'}
+                  </span>
+                </div>
                 {/* Non-auth metadata headers */}
-                {serverConfig.headers && Object.keys(serverConfig.headers).length > 0 && (
-                  <div className="flex items-start justify-between py-2 text-xs">
-                    <span className="text-muted-foreground">Metadata headers</span>
+                <div className="flex items-start justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Metadata headers</span>
+                  {serverConfig.headers && Object.keys(serverConfig.headers).length > 0 ? (
                     <div className="font-mono text-foreground text-right">
                       {Object.entries(serverConfig.headers).map(([k, v]) => (
                         <div key={k}>{k}: {v}</div>
                       ))}
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <span className="font-mono text-muted-foreground">—</span>
+                  )}
+                </div>
                 {/* Env vars for stdio */}
-                {serverConfig.env && Object.keys(serverConfig.env).length > 0 && (
+                {(serverConfig.transport === 'stdio' || serverConfig.command) && (
                   <div className="flex items-start justify-between py-2 text-xs">
                     <span className="text-muted-foreground">Environment</span>
-                    <div className="font-mono text-foreground text-right">
-                      {Object.entries(serverConfig.env).map(([k, v]) => (
-                        <div key={k}>{k}={v.length > 20 ? v.slice(0, 20) + '...' : v}</div>
-                      ))}
-                    </div>
+                    {serverConfig.env && Object.keys(serverConfig.env).length > 0 ? (
+                      <div className="font-mono text-foreground text-right">
+                        {Object.entries(serverConfig.env).map(([k, v]) => (
+                          <div key={k}>{k}={v.length > 20 ? v.slice(0, 20) + '...' : v}</div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="font-mono text-muted-foreground">—</span>
+                    )}
                   </div>
                 )}
               </div>
