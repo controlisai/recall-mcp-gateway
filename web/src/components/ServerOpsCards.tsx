@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { SectionHeader } from '@/components/ui/section-header'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -192,6 +193,8 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
   const [recommendations, setRecommendations] = useState<Recommendation[]>([])
   const [ruleStats, setRuleStats] = useState<RuleStatsResult | null>(null)
   const [showBaselineDetail, setShowBaselineDetail] = useState(false)
+  const [showUngovernedSheet, setShowUngovernedSheet] = useState(false)
+  const [showConnectionSheet, setShowConnectionSheet] = useState(false)
 
   useEffect(() => {
     const now = Date.now()
@@ -395,24 +398,36 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
               <span className="font-mono" style={{ color: highRiskPct >= 80 ? 'var(--green)' : highRiskPct >= 50 ? 'var(--amber)' : 'var(--red)' }}>
                 {governedHighRisk.length} of {highRiskTools.length} governed ({highRiskPct.toFixed(0)}%)
               </span>
-              {/* Enhancement 2A: Ungoverned high-risk tool names */}
+              {/* Ungoverned high-risk tools — link to Sheet */}
               {ungovernedHighRisk.length > 0 ? (
-                <div className="mt-2 space-y-1">
-                  {ungovernedHighRisk.slice(0, 5).map(t => {
-                    const rt = t.riskTier || 'LOW'
-                    const br = t.blastRadius || 'LOW'
-                    return (
-                      <div key={t.name} className="flex items-center gap-1.5">
-                        <span className="font-mono text-foreground truncate">{t.name}</span>
-                        <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${riskColor[rt] || 'var(--muted)'} 12%, transparent)`, color: riskColor[rt] || 'var(--muted)', border: 'none' }}>{rt}</Badge>
-                        <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${blastColor[br] || 'var(--muted)'} 12%, transparent)`, color: blastColor[br] || 'var(--muted)', border: 'none' }}>{br}</Badge>
+                <>
+                  <div className="mt-1">
+                    <Button variant="link" className="text-xs h-auto p-0" onClick={() => setShowUngovernedSheet(true)}>
+                      View {ungovernedHighRisk.length} ungoverned tool{ungovernedHighRisk.length !== 1 ? 's' : ''} →
+                    </Button>
+                  </div>
+                  <Sheet open={showUngovernedSheet} onOpenChange={setShowUngovernedSheet}>
+                    <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+                      <SheetHeader className="px-6 pt-6 pb-4">
+                        <SheetTitle>Ungoverned High-Risk Tools ({ungovernedHighRisk.length})</SheetTitle>
+                        <SheetDescription>DESTRUCTIVE and SENSITIVE tools without governance rules on this server.</SheetDescription>
+                      </SheetHeader>
+                      <div className="divide-y divide-border">
+                        {ungovernedHighRisk.map(t => {
+                          const rt = t.riskTier || 'LOW'
+                          const br = t.blastRadius || 'LOW'
+                          return (
+                            <div key={t.name} className="flex items-center gap-2 px-6 py-2.5 text-xs">
+                              <span className="font-mono text-foreground truncate flex-1">{t.name}</span>
+                              <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${riskColor[rt] || 'var(--muted)'} 12%, transparent)`, color: riskColor[rt] || 'var(--muted)', border: 'none' }}>{rt}</Badge>
+                              <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${blastColor[br] || 'var(--muted)'} 12%, transparent)`, color: blastColor[br] || 'var(--muted)', border: 'none' }}>{br}</Badge>
+                            </div>
+                          )
+                        })}
                       </div>
-                    )
-                  })}
-                  {ungovernedHighRisk.length > 5 && (
-                    <div className="text-muted-foreground">+{ungovernedHighRisk.length - 5} more</div>
-                  )}
-                </div>
+                    </SheetContent>
+                  </Sheet>
+                </>
               ) : highRiskTools.length > 0 && (
                 <div className="mt-1" style={{ color: 'var(--green)' }}>All high-risk tools have governance rules.</div>
               )}
@@ -437,28 +452,36 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
 
       {/* Enhancement 5: Server-Scoped Recommendations (progressive disclosure) */}
       {recommendations.length > 0 && (
-        <div className="mb-7">
-          <SectionHeader title="Recommendations" description="Suggested governance actions for this server's tools.">
-            <span className="text-xs font-mono text-muted-foreground">{recommendations.length}</span>
-          </SectionHeader>
-          <div className="space-y-2">
-            {recommendations.map(rec => {
-              const sevColor = rec.severity === 'critical' ? 'var(--red)' : rec.severity === 'warning' ? 'var(--amber)' : 'var(--primary)'
-              return (
-                <div key={rec.id} className="border border-border/50 rounded-md p-3">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Badge className="text-[10px] px-1.5 py-0" style={{ background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: 'none' }}>{rec.severity}</Badge>
-                    <span className="text-xs font-medium text-foreground">{rec.title}</span>
-                  </div>
-                  {rec.evidence && <div className="text-xs text-muted-foreground mb-2">{rec.evidence}</div>}
-                  <div className="flex gap-2">
-                    <Button size="sm" className="h-6 text-xs px-2" onClick={() => handleApplyRec(rec.id)}>Apply Rule</Button>
-                    <Button size="sm" variant="ghost" className="h-6 text-xs px-2" onClick={() => handleDismissRec(rec.id)}>Dismiss</Button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+        <div className="grid grid-cols-2 gap-8 mb-7">
+          {/* Recommendations split across 2 columns */}
+          {[0, 1].map(col => (
+            <div key={col}>
+              {col === 0 && (
+                <SectionHeader title="Recommendations" description="Suggested governance actions for this server's tools.">
+                  <span className="text-xs font-mono text-muted-foreground">{recommendations.length}</span>
+                </SectionHeader>
+              )}
+              {col === 1 && <div className="h-[33px]" /> /* spacer to align with left header */}
+              <div className="divide-y divide-border/50">
+                {recommendations.filter((_, i) => i % 2 === col).map(rec => {
+                  const sevColor = rec.severity === 'critical' ? 'var(--red)' : rec.severity === 'warning' ? 'var(--amber)' : 'var(--primary)'
+                  return (
+                    <div key={rec.id} className="py-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Badge className="text-[10px] px-1 py-0 shrink-0" style={{ background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, color: sevColor, border: 'none' }}>{rec.severity}</Badge>
+                        <span className="font-medium text-foreground truncate">{rec.title}</span>
+                        <div className="flex gap-1 shrink-0 ml-auto">
+                          <Button size="sm" className="h-5 text-[10px] px-1.5" onClick={() => handleApplyRec(rec.id)}>Apply</Button>
+                          <Button size="sm" variant="ghost" className="h-5 text-[10px] px-1.5" onClick={() => handleDismissRec(rec.id)}>Dismiss</Button>
+                        </div>
+                      </div>
+                      {rec.evidence && <div className="text-muted-foreground mt-0.5 truncate">{rec.evidence}</div>}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -591,13 +614,15 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
 
           <div className="mt-5">
             <SectionHeader title="Connection History" description="Connection events — connects, disconnects, idle timeouts, circuit state changes.">
-              <Button variant="link" className="text-xs h-auto p-0" onClick={() => { window.location.hash = 'activity' }}>
-                View full history →
-              </Button>
+              {server.events && server.events.length > 5 && (
+                <Button variant="link" className="text-xs h-auto p-0" onClick={() => setShowConnectionSheet(true)}>
+                  View all {server.events.length} →
+                </Button>
+              )}
             </SectionHeader>
             {server.events && server.events.length > 0 ? (
               <div className="flex flex-col gap-1.5">
-                {server.events.slice(-8).reverse().map((evt: ConnectionEvent, i: number) => {
+                {server.events.slice(-5).reverse().map((evt: ConnectionEvent, i: number) => {
                   const dot = eventDot(evt)
                   return (
                     <div key={i} className="flex items-center gap-2 text-xs">
@@ -612,6 +637,27 @@ export default function ServerOperations({ server, tools, baselines, rules }: {
             ) : (
               <div className="text-xs text-muted-foreground">No connection events recorded.</div>
             )}
+            <Sheet open={showConnectionSheet} onOpenChange={setShowConnectionSheet}>
+              <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+                <SheetHeader className="px-6 pt-6 pb-4">
+                  <SheetTitle>Connection History ({server.events?.length || 0})</SheetTitle>
+                  <SheetDescription>All connection events for {server.name}.</SheetDescription>
+                </SheetHeader>
+                <div className="divide-y divide-border">
+                  {(server.events || []).slice().reverse().map((evt: ConnectionEvent, i: number) => {
+                    const dot = eventDot(evt)
+                    return (
+                      <div key={i} className="flex items-center gap-2 px-6 py-2 text-xs">
+                        <span className="w-3.5 text-center font-mono" style={{ color: dot.color }}>{dot.symbol}</span>
+                        <span className="text-muted-foreground font-mono min-w-[50px]">{timeAgo(evt.timestamp)}</span>
+                        <span style={{ color: dot.color }}>{evt.type.replace(/_/g, ' ')}</span>
+                        {evt.details && <span className="text-muted-foreground truncate">{evt.details}</span>}
+                      </div>
+                    )
+                  })}
+                </div>
+              </SheetContent>
+            </Sheet>
           </div>
         </div>
       </div>
