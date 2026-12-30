@@ -51,6 +51,8 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 
 **Server config fields:** `name` (required), `description` (optional), `url`, `transport` (http/sse/stdio), `command`+`args`+`env` (stdio), `auth`, `serverType`, `toolAnnotations`. All string fields support `${ENV_VAR}` expansion (resolved at connection time, templates preserved in DB/API).
 
+**`serverType` / `server_type`:** Displayed as **"Baseline Profile"** in the dashboard Server Config tab. Pre-seeds the anomaly detection baselines with expected behavior patterns for that server category, improving drift signal quality from the first call.
+
 **Server headers** (3 layers, all sent on every request):
 - `headers: {...}` (top-level, non-auth) — metadata like `X-Tenant-Id`. NOT redacted. Only active as metadata when `auth` block is present (otherwise treated as legacy auth headers).
 - `auth.additionalHeaders: {...}` — extra secret headers alongside any auth type. Redacted to `"****"` in GET responses.
@@ -124,7 +126,7 @@ web/src/
 
 **Routing:** Hash-based (`#activity`, `#servers`, etc.) via Layout.tsx page state — no React Router.
 
-**Data flow:** `useSSE()` → EventSource `/ws/audit` → `init` event hydrates stores → `entry` events prepend to feed (cap 500). Stats refreshed from `/admin/v1/audit/stats?from=24h` every 60s.
+**Data flow:** `useSSE()` → EventSource `/ws/audit` → `init` event hydrates stores → `entry` events inserted in timestamp-sorted order (newest first, cap 500) to handle out-of-order SSE delivery. Stats refreshed from `/admin/v1/audit/stats?from=24h` every 60s.
 
 **Serving:** Vite builds to `internal/dashboard/static/`. `//go:embed all:static` picks it up automatically.
 
@@ -179,9 +181,30 @@ web/src/
 - **ServerOpsCards** — health strip, risk profile, tool reliability, call activity, schema changes.
 - **ModelsPage** — 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers.
 
+### Server Detail Panel Layout
+
+**Server Config tab** uses a 2-row mixed layout:
+- **Row 1 (2-column):** Admin Config (name, description, Baseline Profile/serverType, transport, URL/command) | Connection Details (auth type, TLS settings, headers)
+- **Row 2 (2-column):** Server Info | Capabilities
+
+**Server Info section** (right panel row 2): Populated from server-reported MCP `initialize` response — name, version, title, description, website URL, instructions. Shows "Not reported" for absent fields. Read-only; reflects what the upstream server declared at connection time.
+
+**Capabilities section** (right panel row 2): Displays protocol version, tool/resource/prompt counts with "View →" links that open detail Sheets. Flags: logging support, elicitation support, completions support. All sourced from `ServerCapabilities` returned during `initialize`.
+
+**Resources Sheet** (slide-in): Lazy-fetched via `GET /admin/v1/servers/resources/{name}` on first open. Shows resource URI, name, description, MIME type. Empty state if server reported no resources.
+
+**Prompts Sheet** (slide-in): Lazy-fetched via `GET /admin/v1/servers/prompts/{name}` on first open. Shows prompt name, description, argument list. Empty state if server reported no prompt templates.
+
 ### SSE Init Message Wiring
 
 `dashboard/handler.go` builds the SSE init message as a manual `map[string]any` — it does NOT auto-serialize `ServerStatus`. When adding new fields to `ServerStatus` in `pool.go`, they must be explicitly added to the `srv` map in `handler.go` near the `auth_type` and `insecure_skip_verify` entries. Otherwise the dashboard will never see the new field.
+
+Fields currently wired into the `srv` map (reference list — update this when adding new ones):
+- `name`, `url`, `transport`, `description`, `server_type`
+- `auth_type`, `insecure_skip_verify`, `ca_cert`
+- `connected`, `tool_count`, `error`, `circuit_state`
+- `server_info` (object: `name`, `version`, `title`, `description`, `website`, `instructions`)
+- `capabilities` (object: `tools`, `resources`, `prompts`, `logging`, `elicitation`, `completions`, `protocol_version`)
 
 ### Model Proxy Dashboard Patterns
 

@@ -45,7 +45,9 @@ internal/
   baseline/                  EWMA behavioral baselines + drift scoring (5 dimensions)
   alerts/                    6 anomaly types with cooldown + webhook delivery
   approval/                  Pending approvals with TTL + reviewer webhooks
-  recommend/                 8 recommendation generators + optional LLM via Completer interface
+  recommend/                 7 recommendation generators (4 deterministic: unprotected_critical_tool,
+                             pii_exposure, destructive_sql, rate_limit; 3 eval-driven: high_friction_rule,
+                             unreliable_tool, dead_rules) + optional LLM via Completer interface
   review/                    Tool review/acknowledgment tracking
   engine/                    Recall engine /decide bridge (connected mode only)
   platform/                  Console-api client (connected mode)

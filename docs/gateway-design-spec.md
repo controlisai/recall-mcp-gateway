@@ -190,7 +190,7 @@ When adding new features to passthrough handlers:
 - **Signal Safety** — Inverse of unacknowledged signal rate (PII, credentials, destructive SQL)
 - **Ops Readiness** — 4 infra checks at 75 pts each (baselines, audit persistence, agent scoping, observability)
 - **Per-agent compliance** — Same 3 pillars scoped to one agent. Stored in `agent_compliance_scores` table. Computed every 5 min.
-- **Recommendation engine** — 4 types (unprotected_critical_tool, pii_exposure, destructive_sql, rate_limit)
+- **Recommendation engine** — 7 types: 4 deterministic (`unprotected_critical_tool`, `pii_exposure`, `destructive_sql`, `rate_limit`) + 3 eval-driven (`high_friction_rule`, `unreliable_tool`, `dead_rules`) + optional LLM generator via `Completer` interface
 - **Sequence Alerts** — detected suspicious call sequences (data exfiltration, bulk delete, privilege escalation)
 - **Score Trend** — 7-day sparkline, daily high scores persisted in `compliance_scores` table
 
@@ -319,7 +319,8 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions` + Anthropic passthrou
 - `retrySequence` — 0 for first call, 1+ for retries within same turn
 - `isSystemCall` — true when no user messages in request
 - `frameworkType` — agent client identity (NOT provider)
-- `promptPreview` / `responsePreview` — first 200 chars, redacted by backend
+- `promptPreview` / `responsePreview` — first 200 chars, redacted by backend. `promptPreview` skips synthetic Claude Code injections (`<system-reminder>`, `<local-command>`, `<command-name>`, `<task-notification>`) to surface the actual user input.
+- `sessionId` — layered identity for feed grouping: (1) `X-Claude-Code-Session-Id` header value if present, (2) JWT `sub` claim as `user:{sub}` for JWT-authenticated agents, (3) `agent:{agentId}` as final fallback. Stored on audit entries and used by the dashboard to group calls by session.
 
 **Context extraction:** `internal/audit/framework/` leaf package (zero internal deps) provides `ParseAnthropicContext()` and `ParseOpenAIContext()`. Used by models/ handlers to avoid import cycle with audit/.
 
