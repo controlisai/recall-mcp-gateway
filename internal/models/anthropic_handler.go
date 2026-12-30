@@ -369,6 +369,14 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		fctx := framework.ParseAnthropicContext(body)
 		retrySeq := trackRetrySequence(agentID, fctx.ContextID)
 
+		// Layered session identity for cross-call grouping
+		auditSessionID := ""
+		if sessionID != "" {
+			auditSessionID = sessionID // Priority 1: Claude Code session header
+		} else {
+			auditSessionID = "agent:" + agentID // Priority 3: agent (userId not in this path)
+		}
+
 		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
 			latencyMs:       latencyMs,
 			costUSD:         costUSD,
@@ -380,6 +388,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			promptPreview:   promptPreview,
 			responsePreview: responsePreview,
 			frameworkType:   frameworkType,
+			sessionID:       auditSessionID,
 			contextID:       fctx.ContextID,
 			groupingType:    fctx.GroupingType,
 			isSystemCall:    fctx.IsSystemCall,
@@ -935,6 +944,7 @@ type anthropicAuditData struct {
 	responsePreview string
 	// Phase 1: Framework metadata for multi-framework audit display
 	frameworkType   string // "claude-code"
+	sessionID       string // layered session identity for feed grouping
 	contextID       string // grouping key (system hash + turn)
 	groupingType    string // "conversation_turn"
 	isSystemCall    bool   // true for internal retries/cache checks
@@ -966,6 +976,7 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 		event.ResponsePreview = data.responsePreview
 		// Phase 1: Pass framework metadata through event
 		event.FrameworkType = data.frameworkType
+		event.SessionID = data.sessionID
 		event.ContextID = data.contextID
 		event.GroupingType = data.groupingType
 		event.IsSystemCall = data.isSystemCall

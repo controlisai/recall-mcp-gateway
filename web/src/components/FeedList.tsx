@@ -14,6 +14,7 @@ interface FlowGroup {
   entries: Entry[]
   contextId?: string    // set when group formed by contextId
   turnLabel?: string    // "Turn: {truncated prompt}" for contextId groups
+  sessionId?: string    // session bucket this group belongs to
 }
 
 function isSystemEntry(e: Entry): boolean {
@@ -21,60 +22,98 @@ function isSystemEntry(e: Entry): boolean {
 }
 
 function buildFlowGroups(entries: Entry[]): FlowGroup[] {
-  // Two-pass grouping: contextId first, then legacy time-window fallback
-  const contextBuckets = new Map<string, Entry[]>()
-  const legacy: Entry[] = []
-
+  // Step 1: Group all entries by sessionId (or agentId fallback)
+  const sessionBuckets = new Map<string, Entry[]>()
   for (const e of entries) {
-    if (e.contextId) {
-      const bucket = contextBuckets.get(e.contextId)
-      if (bucket) bucket.push(e)
-      else contextBuckets.set(e.contextId, [e])
-    } else {
-      legacy.push(e)
-    }
+    const key = e.sessionId || `agent:${e.agentId}`
+    const bucket = sessionBuckets.get(key)
+    if (bucket) bucket.push(e)
+    else sessionBuckets.set(key, [e])
   }
 
   const groups: FlowGroup[] = []
 
-  // Pass 1: contextId-based groups
-  for (const [ctxId, bucket] of contextBuckets) {
-    // Sort bucket by timestamp (oldest first) for consistent ordering within a turn
-    bucket.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
-    const primary = bucket.find(e => !e.isSystemCall && (e.retrySequence == null || e.retrySequence === 0)) || bucket[0]
-    const preview = primary.promptPreview
-    const turnLabel = preview
-      ? (preview.length > 50 ? preview.slice(0, 50) + '...' : preview)
-      : `Turn ${ctxId.slice(-8)}`
-    groups.push({
-      id: `ctx-${ctxId}`,
-      agent: primary.agentId,
-      entries: bucket,
-      contextId: ctxId,
-      turnLabel,
-    })
-  }
+  // Step 2: Within each session, build sub-groups
+  for (const [sessionKey, sessionEntries] of sessionBuckets) {
+    // Sort session entries by timestamp (oldest first)
+    sessionEntries.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
 
-  // Pass 2: legacy time-window + agent grouping (for entries without contextId)
-  let current: FlowGroup | null = null
-  for (let i = 0; i < legacy.length; i++) {
-    const e = legacy[i]
-    if (
-      !isSystemEntry(e) && current && !isSystemEntry(current.entries[0]) &&
-      e.agentId === current.agent
-    ) {
-      const lastTs = new Date(current.entries[current.entries.length - 1].timestamp).getTime()
-      const thisTs = new Date(e.timestamp).getTime()
-      if (Math.abs(lastTs - thisTs) < 10000) {
-        current.entries.push(e)
-        continue
+    // Sub-group by contextId for entries that have it (LLM turns)
+    const contextGroups = new Map<string, Entry[]>()
+    const noContext: Entry[] = []
+
+    for (const e of sessionEntries) {
+      if (e.contextId) {
+        const bucket = contextGroups.get(e.contextId)
+        if (bucket) bucket.push(e)
+        else contextGroups.set(e.contextId, [e])
+      } else {
+        noContext.push(e)
       }
     }
-    current = { id: `flow-${groups.length + i}`, agent: e.agentId, entries: [e] }
-    groups.push(current)
+
+    // Build contextId-based turn groups
+    for (const [ctxId, bucket] of contextGroups) {
+      const primary = bucket.find(e => !e.isSystemCall && (e.retrySequence == null || e.retrySequence === 0)) || bucket[0]
+      const preview = primary.promptPreview
+      const turnLabel = preview
+        ? (preview.length > 50 ? preview.slice(0, 50) + '...' : preview)
+        : `Turn ${ctxId.slice(-8)}`
+      groups.push({
+        id: `ctx-${ctxId}`,
+        agent: primary.agentId,
+        entries: bucket,
+        contextId: ctxId,
+        turnLabel,
+        sessionId: sessionKey,
+      })
+    }
+
+    // Merge tool calls (no contextId) into nearest preceding turn from same session,
+    // or create standalone flow groups
+    const sessionTurnGroups = groups.filter(g => g.sessionId === sessionKey && g.contextId)
+    let currentTurnGroup: FlowGroup | null = null
+
+    for (const e of noContext) {
+      const eTime = new Date(e.timestamp).getTime()
+
+      // Find the nearest preceding turn group within 30 seconds
+      let merged = false
+      for (let i = sessionTurnGroups.length - 1; i >= 0; i--) {
+        const tg = sessionTurnGroups[i]
+        const tgLatest = new Date(tg.entries[tg.entries.length - 1].timestamp).getTime()
+        if (eTime >= tgLatest && eTime - tgLatest < 30000) {
+          tg.entries.push(e)
+          merged = true
+          break
+        }
+      }
+
+      if (!merged) {
+        // Group with other nearby tool calls from same session within 10 seconds
+        if (
+          currentTurnGroup &&
+          currentTurnGroup.sessionId === sessionKey &&
+          !currentTurnGroup.contextId
+        ) {
+          const lastTs = new Date(currentTurnGroup.entries[currentTurnGroup.entries.length - 1].timestamp).getTime()
+          if (Math.abs(eTime - lastTs) < 10000) {
+            currentTurnGroup.entries.push(e)
+            continue
+          }
+        }
+        currentTurnGroup = {
+          id: `flow-${groups.length}`,
+          agent: e.agentId,
+          entries: [e],
+          sessionId: sessionKey,
+        }
+        groups.push(currentTurnGroup)
+      }
+    }
   }
 
-  // Sort groups by newest entry timestamp (most recently active group first)
+  // Step 3: Sort groups by newest entry timestamp (most recently active group first)
   const newestTs = (g: FlowGroup) => {
     let max = g.entries[0]?.timestamp || ''
     for (const e of g.entries) {
@@ -183,27 +222,49 @@ const SimpleFeedList = memo(function SimpleFeedList({
   showSensitive: boolean
   onAgentClick?: (agentId: string) => void
 }) {
+  const uniqueSessions = new Set(flowGroups.map(g => g.sessionId).filter(Boolean))
+  const showSessionHeaders = uniqueSessions.size > 1
+
+  let prevSessionId: string | undefined = undefined
+
   return (
     <div style={{ height: '100%', overflow: 'auto' }}>
-      {flowGroups.map(group => (
-        <div key={group.id}>
-          {group.entries.length === 1 ? (
-            <FeedRow
-              entry={group.entries[0]}
-              category={toolCategories.get(group.entries[0].tool)}
-              showSensitive={showSensitive}
-              onAgentClick={onAgentClick}
-            />
-          ) : (
-            <FlowGroupRow
-              group={group}
-              toolCategories={toolCategories}
-              showSensitive={showSensitive}
-              onAgentClick={onAgentClick}
-            />
-          )}
-        </div>
-      ))}
+      {flowGroups.map(group => {
+        const showHeader = showSessionHeaders && group.sessionId !== prevSessionId
+        prevSessionId = group.sessionId
+        return (
+          <div key={group.id}>
+            {showHeader && group.sessionId && (
+              <div style={{
+                fontSize: '11px',
+                color: 'var(--muted)',
+                padding: '6px 16px',
+                background: 'rgba(255,255,255,0.02)',
+                borderBottom: '1px solid var(--border)',
+                fontWeight: 500,
+                fontFamily: MONO,
+              }}>
+                Session: {group.agent} ({group.sessionId.slice(-8)})
+              </div>
+            )}
+            {group.entries.length === 1 ? (
+              <FeedRow
+                entry={group.entries[0]}
+                category={toolCategories.get(group.entries[0].tool)}
+                showSensitive={showSensitive}
+                onAgentClick={onAgentClick}
+              />
+            ) : (
+              <FlowGroupRow
+                group={group}
+                toolCategories={toolCategories}
+                showSensitive={showSensitive}
+                onAgentClick={onAgentClick}
+              />
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 })

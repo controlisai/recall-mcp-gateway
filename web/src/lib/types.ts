@@ -40,6 +40,7 @@ export interface Entry {
   outcomeStatus?: string // SUCCESS | FAILURE | ERROR | ""
   // Framework metadata — agent client identity (provider is in the 'provider' field)
   frameworkType?: string    // "claude-code", "n8n", "langchain", "unknown"
+  sessionId?: string        // Layered session identity for grouping (Claude Code session → JWT userId → agentId fallback)
   contextId?: string        // Conversation turn / execution context ID
   groupingType?: string     // "conversation_turn", "dag_node", "agent_input", etc.
   isSystemCall?: boolean    // true for system prompts, false for user messages

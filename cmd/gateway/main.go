@@ -1128,6 +1128,7 @@ func main() {
 				Mode: event.BillingMode,
 				// Phase 1: Framework metadata for multi-framework audit display
 				FrameworkType: event.FrameworkType,
+				SessionID:     event.SessionID,
 				ContextID:     event.ContextID,
 				GroupingType:  event.GroupingType,
 				IsSystemCall:  event.IsSystemCall,

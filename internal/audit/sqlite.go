@@ -248,6 +248,8 @@ func migrateSchema(db *sql.DB) {
 		// framework_type should only hold agent framework values (claude-code, n8n, langchain, unknown),
 		// not provider values (openai, anthropic, ollama). Provider is already in the 'provider' column.
 		{31, "UPDATE audit SET framework_type = 'unknown' WHERE framework_type IN ('openai', 'anthropic', 'ollama')"},
+		// Migration 32: Layered session identity for cross-call grouping in the feed.
+		{32, "ALTER TABLE audit ADD COLUMN session_id TEXT DEFAULT ''"},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -309,25 +311,25 @@ func (s *SQLiteStore) Log(entry Entry) {
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
-		framework_type, context_id, grouping_type, is_system_call, retry_sequence,
+		framework_type, session_id, context_id, grouping_type, is_system_call, retry_sequence,
 		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
-		framework_type, context_id, grouping_type, is_system_call, retry_sequence,
+		framework_type, session_id, context_id, grouping_type, is_system_call, retry_sequence,
 		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45)`,
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46)`,
 		entry.Timestamp.Format(time.RFC3339Nano),
 		entry.RequestID, entry.AgentID, entry.UserID, entry.ActingFor, entry.DelegationDepth, entry.OrgID, entry.Tool, entry.Server,
 		entry.Decision, entry.DecisionReason, entry.MatchedRule, entry.MatchedRuleIndex, entry.MatchedRuleAction,
 		entry.Mode, entry.LatencyMs, argsJSON, entry.ResultPreview,
 		isErr, entry.ErrorMessage, entry.ErrorCategory, entry.CostPerCall, entry.EngineDecisionID, signalsJSON,
 		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType, entry.OutcomeStatus,
-		entry.FrameworkType, entry.ContextID, entry.GroupingType, isSystemCall, entry.RetrySequence,
+		entry.FrameworkType, entry.SessionID, entry.ContextID, entry.GroupingType, isSystemCall, entry.RetrySequence,
 		entry.Model, entry.OutboundModel, entry.Provider, entry.InputTokens, entry.OutputTokens, cachedTokens, entry.Cost, entry.PromptPreview, entry.ResponsePreview, entry.BillingMode,
 	)
 	if err != nil {
@@ -372,7 +374,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
 		COALESCE(outcome_status, ''),
-		COALESCE(framework_type, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
+		COALESCE(framework_type, ''), COALESCE(session_id, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
 		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
 		COALESCE(model, ''), COALESCE(outbound_model, ''), COALESCE(provider, ''),
 		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_tokens, 0),
@@ -403,7 +405,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 			&e.OutcomeStatus,
-			&e.FrameworkType, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
+			&e.FrameworkType, &e.SessionID, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
 			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
 			&e.Cost, &e.PromptPreview, &e.ResponsePreview, &e.BillingMode,
 		)
@@ -445,7 +447,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
 		COALESCE(outcome_status, ''),
-		COALESCE(framework_type, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
+		COALESCE(framework_type, ''), COALESCE(session_id, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
 		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
 		COALESCE(model, ''), COALESCE(outbound_model, ''), COALESCE(provider, ''),
 		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_tokens, 0),
@@ -519,7 +521,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 			&e.OutcomeStatus,
-			&e.FrameworkType, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
+			&e.FrameworkType, &e.SessionID, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
 			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
 			&e.Cost, &e.PromptPreview, &e.ResponsePreview, &e.BillingMode,
 		)

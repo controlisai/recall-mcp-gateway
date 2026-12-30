@@ -39,6 +39,7 @@ type Entry struct {
 
 	// Framework metadata — agent client identity (not provider, which is in the Provider field)
 	FrameworkType string `json:"frameworkType,omitempty"` // "claude-code", "n8n", "langchain", "unknown"
+	SessionID     string `json:"sessionId,omitempty"`     // layered session identity for feed grouping
 	ContextID     string `json:"contextId,omitempty"`     // grouping key: system hash, turn ID, DAG node, agent step
 	GroupingType  string `json:"groupingType,omitempty"`  // "conversation_turn", "dag_node", "agent_step"
 	IsSystemCall  bool   `json:"isSystemCall,omitempty"`  // true for internal retries, cache checks, background ops

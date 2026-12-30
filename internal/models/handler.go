@@ -43,6 +43,7 @@ type ModelCallEvent struct {
 	BillingMode    string // "subscription-passthrough" or "api-key"
 	// Phase 1: Framework metadata — agent client identity (not provider)
 	FrameworkType string // "claude-code", "n8n", "langchain", "unknown"
+	SessionID     string // layered session identity for feed grouping
 	ContextID     string // grouping key
 	GroupingType  string // "conversation_turn"
 	IsSystemCall  bool   // true for internal retries/cache checks
@@ -499,6 +500,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				BillingMode:    "api-key", // OpenAI path always injects gateway credentials
 				// Phase 1: Framework metadata
 				FrameworkType: frameworkType,
+				SessionID:     "agent:" + agentID, // OpenAI path uses agent identity (no session header)
 				ContextID:     contextID,
 				GroupingType:  groupingType,
 				IsSystemCall:  isSystemCall,
@@ -638,6 +640,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			BillingMode:    "api-key", // OpenAI path always injects gateway credentials
 			// Phase 1: Framework metadata
 			FrameworkType: frameworkType,
+			SessionID:     "agent:" + agentID, // OpenAI path uses agent identity (no session header)
 			ContextID:     contextID,
 			GroupingType:  groupingType,
 			IsSystemCall:  isSystemCall,
