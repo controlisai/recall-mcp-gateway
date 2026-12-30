@@ -22,10 +22,25 @@ function isSystemEntry(e: Entry): boolean {
 }
 
 function buildFlowGroups(entries: Entry[]): FlowGroup[] {
-  // Step 1: Group all entries by sessionId (or agentId fallback)
+  // Step 1: Group entries by effective session.
+  // Use real session IDs when available, but collapse "agent:X" fallback entries
+  // into the same bucket as real-session entries from the same agent.
+  // This prevents tool calls (no session header) from being separated from
+  // LLM calls (with session header) for the same agent.
+  const agentToSession = new Map<string, string>() // agentId → best real sessionId
+  for (const e of entries) {
+    if (e.sessionId && !e.sessionId.startsWith('agent:')) {
+      agentToSession.set(e.agentId, e.sessionId) // real session wins
+    }
+  }
   const sessionBuckets = new Map<string, Entry[]>()
   for (const e of entries) {
-    const key = e.sessionId || `agent:${e.agentId}`
+    // If this entry has a fallback sessionId ("agent:X"), check if the same agent
+    // has a real session elsewhere — use that for grouping
+    let key = e.sessionId || `agent:${e.agentId}`
+    if (key.startsWith('agent:') && agentToSession.has(e.agentId)) {
+      key = agentToSession.get(e.agentId)!
+    }
     const bucket = sessionBuckets.get(key)
     if (bucket) bucket.push(e)
     else sessionBuckets.set(key, [e])
