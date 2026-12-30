@@ -1,0 +1,177 @@
+# Gateway Usage Spec
+
+API endpoints, configuration, dashboard components, and deployment for the recall-mcp-gateway.
+
+For project structure, build commands, and coding standards, see `CLAUDE.md`.
+For internal architecture and algorithms, see `docs/gateway-design-spec.md`.
+
+---
+
+## Claude Code LLM Gateway
+
+Anthropic-native `/v1/messages` passthrough — Claude Code routes all LLM calls through the gateway via `ANTHROPIC_BASE_URL`. Two billing modes detected at runtime on first call:
+- **API key mode**: agent authenticates with gateway token (`rp_...`), gateway injects Anthropic API key from credential pool. Pay-per-token, full budget enforcement.
+- **Subscription passthrough**: developer's claude.ai auth forwarded unchanged, subscription billing, governance + audit only.
+
+**Endpoints:**
+- `POST /v1/messages` — Anthropic Messages API passthrough (streaming + non-streaming)
+- `GET /v1/models` — model listing (Anthropic format for Claude Code, OpenAI format for others)
+- `POST /v1/messages/count_tokens` — returns 501 (Claude Code estimates from character counts)
+- `GET /api/hello` — connection warming probe (200 OK)
+
+**Agent identity resolution (3-tier):**
+1. Gateway token (`rp_...`) in Authorization or X-Api-Key → token-mapped agent (API key mode)
+2. Session store lookup via `X-Claude-Code-Session-Id` → MCP-mapped agent (subscription passthrough)
+3. Fallback: `claude-code` (if session header present) or `passthrough` (no session header)
+
+**Session store:** `MemorySessionStore` (in-memory, 30min TTL, touch-on-access). Populated by MCP `tools/list` path — session→agent mapping. Shared between MCP proxy and `/v1/messages` handler.
+
+**Agent auto-registration:** Agents are auto-registered on first `/v1/messages` call (same as MCP path), controlled by `auto_registration` setting. `OnAgentSeen` callback fires before budget check and model access check.
+
+**Model access enforcement:** `HasModelAccess(provider, model)` check applies to both billing modes. `OnDeniedModelAction: "use-default"` triggers model downgrade with beta header stripping.
+
+**Transparent compression passthrough:** Gateway uses `Transport.DisableCompression: true` to preserve raw bytes, forwarding client's `Accept-Encoding` and Anthropic's `Content-Encoding` unchanged. No intermediate decompression/recompression.
+
+**Gateway agent settings (Settings page):**
+- `auto_registration` (true/false, default: true) — whether agents auto-register on first contact
+- `default_model_access` (unrestricted/restricted, default: unrestricted) — model access for auto-registered agents
+
+Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v1/models/config`.
+
+## Server Management API
+
+- `POST /admin/v1/servers/add` — add upstream server
+- `DELETE /admin/v1/servers/remove/{name}` — remove server
+- `GET /admin/v1/servers/config/{name}` — get server config (secrets redacted)
+- `PUT /admin/v1/servers/update/{name}` — update server config (merge semantics)
+- `GET /admin/v1/servers/schema-changes/{name}` — tool schema change history
+- `GET /admin/v1/servers/correlations/{name}` — cross-agent correlation
+
+## Model Proxy API
+
+- `POST /v1/chat/completions` — OpenAI-compatible LLM proxy (streaming + non-streaming)
+- `GET /v1/models` — model list (aliases + provider models, filtered by agent access)
+- `GET/POST/PUT/DELETE /admin/v1/providers` — provider CRUD
+- `GET/POST /admin/v1/models/aliases`, `PUT/DELETE /admin/v1/models/aliases/{name}` — alias CRUD
+- `GET/PUT /admin/v1/models/pricing` — price table management
+- `GET /admin/v1/models/usage` — per-call usage records (filterable)
+- `GET /admin/v1/models/usage/summary` — aggregated stats
+- `GET /admin/v1/models/usage/trend?period=7d` — daily cost/token totals
+- `GET/PUT /admin/v1/models/config` — global model settings
+- `GET /admin/v1/models/budget/status?agent=X` — budget spend vs limits
+- `GET /admin/v1/models/routing` — agent→model default mapping
+- `PUT /admin/v1/models/routing/bulk` — bulk assign default model
+- `POST /admin/v1/providers/{name}/discover` — probe provider for available models
+- `GET/POST/DELETE /admin/v1/providers/credentials/{name}[/{credID}]` — credential pool
+
+## Audit API
+
+- `GET /admin/v1/audit/entries` — consolidated audit with framework/provider/callType/signal/agent filtering, cursor pagination
+- `GET /admin/v1/audit/stats?from=24h` — aggregated stats
+- `GET /admin/v1/audit/verify` — hash chain integrity check
+
+## CI/CD
+
+GitHub Actions workflows in `.github/workflows/`:
+- **ci.yml** — runs on push and PR: build, test, vet
+- **release.yml** — release workflow: cross-compile, package, Docker image (with `latest` tag for prerelease), Helm chart
+
+## Docker
+
+- Image includes Node.js + Python for stdio MCP servers
+- Zero-config mode sets default dashboard auth (admin/admin) with WARN log
+- `--reset` flag deletes gateway DB and exits
+- Mount volume for persistent state: `-v gateway-data:/data`
+
+---
+
+## React Dashboard (web/)
+
+Sidebar-based layout with 8 pages, shadcn/ui component library.
+
+**Stack:** Vite 6 + React 19 + TypeScript 5 + Tailwind 4 + Zustand 5 + shadcn/ui + Radix UI + Lucide icons
+
+**Architecture:**
+```
+web/src/
+  components/
+    layout/     Layout.tsx (sidebar + content), Sidebar.tsx (collapsible nav)
+    ui/         shadcn components: Button, Badge, Card, Input, Label, Dialog, Tooltip, etc.
+    ActivityPage.tsx, InsightsPage.tsx, ServersList.tsx, AgentsList.tsx,
+    AgentOpsCards.tsx, ServerOpsCards.tsx, RulesEditor.tsx, ModelsPage.tsx, SettingsTab.tsx, DocsTab.tsx
+  hooks/        use-sse.ts (EventSource + auto-reconnect), use-theme.ts (dark/light)
+  stores/       gateway-store.ts (SSE init config), feed-store.ts (live entries), stats-store.ts
+  lib/          types.ts, api.ts (typed fetch wrappers), utils.ts (cn() helper), audit-grouping.ts
+```
+
+**Navigation:** Sidebar with 3 sections: OBSERVE (Activity, Insights), GOVERN (Servers, Models, Agents, Rules), CONFIGURE (Settings, Docs)
+
+**Routing:** Hash-based (`#activity`, `#servers`, etc.) via Layout.tsx page state — no React Router.
+
+**Data flow:** `useSSE()` → EventSource `/ws/audit` → `init` event hydrates stores → `entry` events prepend to feed (cap 500). Stats refreshed from `/admin/v1/audit/stats?from=24h` every 60s.
+
+**Serving:** Vite builds to `internal/dashboard/static/`. `//go:embed all:static` picks it up automatically.
+
+**Dev workflow:** Terminal 1: `make run`, Terminal 2: `make web-dev` (Vite on :5173 proxies API to :8090).
+
+### Design System
+
+- **Tailwind-first:** All structural layout uses Tailwind classes. These reference `--c-*` raw HSL triplet vars.
+- **Inline styles only for dynamic colors:** `color-mix()`, conditional `var(--red/green/amber)`, `rgba()` badge backgrounds. Never use inline styles for layout, spacing, or typography.
+- **Cards:** `border border-border` (no shadows). Shadows only on floating elements.
+- **Buttons:** Always shadcn `Button` with appropriate variant. Never hand-style buttons.
+- **Inputs/Selects:** shadcn `Input` and `Select` components. No native elements (except checkboxes).
+- **Page layout pattern:** Padded PageHeader on top → `border-t` separator → edge-to-edge content below.
+- **Master-detail pages** (Servers, Agents): `bg-card border-t border-border` full-bleed.
+- **Sidebar:** 13rem width, `border-b` header separator, bg-only active state, `scrollbar-gutter: stable`.
+- Font: Inter body, JetBrains Mono for code/numbers (`font-mono` class, not inline `fontFamily`)
+- Decision colors: `--c-decision-allow`, `--c-decision-block`, `--c-decision-defer`, `--c-decision-rate-limited`
+- Light + dark themes via `data-theme` attribute
+
+**CSS scoping rule:** Never use `div[style]` selectors in `<style>` tags — they leak globally. Use `.docs-content` or component-specific class selectors.
+
+### Standardized UI Primitives
+
+**SubTab** (`web/src/components/ui/sub-tab.tsx`): Underline-style tab buttons. `SubTabBar` for containers, `SubTab` for individual tabs, `DetailTabBar` variant for master-detail panels.
+
+**DataTable** (`web/src/components/ui/data-table.tsx`): Flat table primitives — `TableHeader`, `TableRow`, `TableAction`, `CellPrimary`, `CellSecondary`. Grid-based with `template` prop.
+
+**StatsStrip** (page-level): Rendered by `Layout.tsx` via `usePageStats` hook. All pages use `variant: 'detailed'`. Never render inline stats inside a page.
+
+**SectionHeader** (`web/src/components/ui/section-header.tsx`): Title + description for detail panels. Default `border-b border-border pb-2`. Always use this — never use `text-[10px] uppercase tracking-wider`.
+
+### Content Area Layout Patterns
+
+**Section headers:** `text-sm font-semibold text-foreground` (use `SectionHeader` component). Description line under each.
+
+**Row separators:** `divide-y divide-border/50`. No bordered section wrappers in detail panels.
+
+**Section content:** Flush-left with title. `py-2` rows. `divide-y divide-border/50` for structure.
+
+**Section spacing:** `space-y-7` within column, `gap-8` between columns, `mb-7` between full-width sections.
+
+**Two-column vs single-column:** Based on content growth. Fixed config in one column, growing lists in the other.
+
+**Sheet pattern:** Server Access, Model Access, Provider Allowed Models use slide-in Sheets for editing.
+
+### Key Component Catalog
+
+- **ConfirmModal** — shadcn Dialog for destructive confirmations. Never use native `confirm()`.
+- **PageHeader** — shared page header with title, icon, action slot.
+- **SectionCard** — bordered card with optional title/icon/accent bar.
+- **AgentOpsCards** — 5 grouped sections: Behavioral Intelligence, Evals, Governance, Activity, Trends.
+- **ServerOpsCards** — health strip, risk profile, tool reliability, call activity, schema changes.
+- **ModelsPage** — 3 top-level tabs (Providers/Aliases/Pricing), master-detail providers.
+
+### SSE Init Message Wiring
+
+`dashboard/handler.go` builds the SSE init message as a manual `map[string]any` — it does NOT auto-serialize `ServerStatus`. When adding new fields to `ServerStatus` in `pool.go`, they must be explicitly added to the `srv` map in `handler.go` near the `auth_type` and `insecure_skip_verify` entries. Otherwise the dashboard will never see the new field.
+
+### Model Proxy Dashboard Patterns
+
+- Agent Model Access: Sheet-based editor with provider-grouped checkboxes
+- Agent Budget: Bordered card with 2px progress bars, compact edit form
+- Alias form: `ProviderModelSelect` — Select dropdown or text input fallback
+- Routing tab: Global default model + selection strategy + bulk assign
+- Provider Config: Discover Models, Allowed Models tags, API Keys credential list
+- Provider Operations: Circuit breaker (always visible), selection metrics

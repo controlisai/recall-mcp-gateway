@@ -128,6 +128,7 @@ interface AddServerFormState {
   mtlsKey: string
   mtlsCa: string
   mcpHeaderMode: string
+  insecureSkipVerify: boolean
 }
 
 interface ServerTemplate {
@@ -160,6 +161,7 @@ const emptyForm: AddServerFormState = {
   serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '', mcpHeaderMode: '',
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
+  insecureSkipVerify: false,
 }
 
 export function ServersList() {
@@ -238,6 +240,7 @@ export function ServersList() {
         mtlsCert: cfg.auth?.clientCert || '',
         mtlsKey: cfg.auth?.clientKey || '',
         mtlsCa: cfg.auth?.caCert || '',
+        insecureSkipVerify: cfg.auth?.insecureSkipVerify || false,
       })
       setEditingServer(name)
       setShowForm(true)
@@ -294,8 +297,8 @@ export function ServersList() {
       }
     }
     if (form.mcpHeaderMode) cfg.mcpHeaderMode = form.mcpHeaderMode
-    if (form.authType !== 'none') {
-      cfg.auth = { type: form.authType }
+    if (form.authType !== 'none' || form.insecureSkipVerify) {
+      cfg.auth = { type: form.authType === 'none' ? '' : form.authType }
       if (form.authType === 'bearer') cfg.auth.token = form.authToken
       if (form.authType === 'basic') { cfg.auth.username = form.authUser; cfg.auth.password = form.authPass }
       if (form.authType === 'headers' && form.authHeaders.trim()) {
@@ -316,6 +319,7 @@ export function ServersList() {
         cfg.auth.clientKey = form.mtlsKey
         if (form.mtlsCa.trim()) cfg.auth.caCert = form.mtlsCa
       }
+      if (form.insecureSkipVerify) cfg.auth.insecureSkipVerify = true
     }
     return cfg
   }
@@ -602,6 +606,12 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
                   <span className="font-mono text-foreground">{server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}</span>
                 </div>
               )}
+              {server.insecure_skip_verify && (
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">TLS verification</span>
+                  <span className="font-mono text-amber-500">Disabled (insecure)</span>
+                </div>
+              )}
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Tools discovered</span>
                 <span className="font-mono text-foreground">{tools.length}</span>
@@ -796,12 +806,36 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
         </div>
 
         {form.transport !== 'stdio' ? (
-          <div className="space-y-2">
-            <Label className="text-xs font-medium">URL</Label>
-            <Input value={form.url} placeholder="https://mcp.example.com/sse"
-              autoComplete="off" className="font-mono text-xs h-9"
-              onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
-            />
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">URL</Label>
+              <Input value={form.url} placeholder="https://mcp.example.com/sse"
+                autoComplete="off" className="font-mono text-xs h-9"
+                onChange={e => {
+                  const url = e.target.value
+                  setForm(f => ({
+                    ...f, url,
+                    insecureSkipVerify: url.startsWith('https') ? f.insecureSkipVerify : false,
+                  }))
+                }}
+              />
+            </div>
+            {form.url.startsWith('https') && (
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={form.insecureSkipVerify}
+                    onChange={e => setForm(f => ({ ...f, insecureSkipVerify: e.target.checked }))}
+                    className="rounded border-border"
+                  />
+                  <span className="text-xs">Skip TLS verification</span>
+                </label>
+                {form.insecureSkipVerify && (
+                  <p className="text-xs text-amber-500 pl-5">
+                    Disables certificate verification. Use only in trusted dev/staging environments.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <>

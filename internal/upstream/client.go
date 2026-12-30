@@ -55,12 +55,15 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 		}
 		if provider.Name() != "none" {
 			slog.Info("upstream auth configured", "component", "client", "server", cfg.Name, "auth", provider.Name())
-			// Transport-level auth (mTLS) uses custom http.Client
-			if tp, ok := provider.(auth.TransportProvider); ok {
-				opts = append(opts, transport.WithHTTPBasicClient(tp.HTTPClient()))
-			} else {
-				opts = append(opts, transport.WithHTTPHeaderFunc(provider.Headers))
-			}
+		}
+		// Transport-level providers (mTLS, insecure TLS) supply a custom http.Client.
+		// Header-based providers (bearer, oauth, etc.) inject auth via headerFunc.
+		// Both can coexist — mcp-go applies headerFunc to the request, then calls httpClient.Do().
+		if tp, ok := provider.(auth.TransportProvider); ok {
+			opts = append(opts, transport.WithHTTPBasicClient(tp.HTTPClient()))
+		}
+		if provider.Name() != "none" {
+			opts = append(opts, transport.WithHTTPHeaderFunc(provider.Headers))
 		}
 		mcpClient, err = client.NewStreamableHttpClient(cfg.URL, opts...)
 		if err != nil {
@@ -150,12 +153,12 @@ func NewClient(ctx context.Context, cfg config.ServerConfig, oauth *OAuthConnect
 // SSE transport requires Start() to connect to the SSE endpoint before Initialize().
 func newSSEClient(ctx context.Context, cfg config.ServerConfig, provider auth.Provider) (*client.Client, error) {
 	sseOpts := []transport.ClientOption{}
+	// Transport + headers can coexist — mcp-go applies both independently.
+	if tp, ok := provider.(auth.TransportProvider); ok {
+		sseOpts = append(sseOpts, transport.WithHTTPClient(tp.HTTPClient()))
+	}
 	if provider.Name() != "none" {
-		if tp, ok := provider.(auth.TransportProvider); ok {
-			sseOpts = append(sseOpts, transport.WithHTTPClient(tp.HTTPClient()))
-		} else {
-			sseOpts = append(sseOpts, transport.WithHeaderFunc(provider.Headers))
-		}
+		sseOpts = append(sseOpts, transport.WithHeaderFunc(provider.Headers))
 	}
 	c, err := client.NewSSEMCPClient(cfg.URL, sseOpts...)
 	if err != nil {
@@ -431,7 +434,7 @@ func buildAuthProvider(cfg config.ServerConfig) (auth.Provider, error) {
 		if len(cfg.Headers) > 0 {
 			slog.Warn("both auth and headers configured; using auth (headers ignored)", "component", "client", "server", cfg.Name)
 		}
-		return auth.NewProvider(&auth.Config{
+		p, err := auth.NewProvider(&auth.Config{
 			Type:         cfg.Auth.Type,
 			Token:        cfg.Auth.Token,
 			Username:     cfg.Auth.Username,
@@ -444,7 +447,18 @@ func buildAuthProvider(cfg config.ServerConfig) (auth.Provider, error) {
 			ClientCert:   cfg.Auth.ClientCert,
 			ClientKey:    cfg.Auth.ClientKey,
 			CACert:       cfg.Auth.CACert,
+			InsecureSkipVerify: cfg.Auth.InsecureSkipVerify,
 		})
+		if err != nil {
+			return nil, err
+		}
+		// For non-mTLS providers, wrap with insecure transport if requested
+		if cfg.Auth.InsecureSkipVerify {
+			if _, ok := p.(auth.TransportProvider); !ok {
+				p = auth.WrapInsecureTransport(p)
+			}
+		}
+		return p, nil
 	}
 	// Backward compat: legacy headers map → HeadersProvider with env var expansion
 	if len(cfg.Headers) > 0 {

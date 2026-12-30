@@ -14,42 +14,46 @@ import (
 
 // MTLSProvider authenticates via mutual TLS client certificates.
 type MTLSProvider struct {
-	httpClient *http.Client
-	certPath   string
-	keyPath    string
-	caPath     string
-	mu         sync.Mutex
+	httpClient         *http.Client
+	certPath           string
+	keyPath            string
+	caPath             string
+	insecureSkipVerify bool
+	mu                 sync.Mutex
 }
 
 // MTLSConfig configures the mTLS provider.
 type MTLSConfig struct {
-	ClientCert string // path to PEM client certificate
-	ClientKey  string // path to PEM client private key
-	CACert     string // optional: path to CA cert for verifying the server (empty = system roots)
+	ClientCert         string // path to PEM client certificate
+	ClientKey          string // path to PEM client private key
+	CACert             string // optional: path to CA cert for verifying the server (empty = system roots)
+	InsecureSkipVerify bool   // disable server certificate verification (dev/staging only)
 }
 
 // NewMTLSProvider creates an mTLS provider by loading the client cert/key pair.
 func NewMTLSProvider(cfg MTLSConfig) (*MTLSProvider, error) {
-	httpClient, err := buildMTLSClient(cfg.ClientCert, cfg.ClientKey, cfg.CACert)
+	httpClient, err := buildMTLSClient(cfg.ClientCert, cfg.ClientKey, cfg.CACert, cfg.InsecureSkipVerify)
 	if err != nil {
 		return nil, err
 	}
 	return &MTLSProvider{
-		httpClient: httpClient,
-		certPath:   cfg.ClientCert,
-		keyPath:    cfg.ClientKey,
-		caPath:     cfg.CACert,
+		httpClient:         httpClient,
+		certPath:           cfg.ClientCert,
+		keyPath:            cfg.ClientKey,
+		caPath:             cfg.CACert,
+		insecureSkipVerify: cfg.InsecureSkipVerify,
 	}, nil
 }
 
-func buildMTLSClient(certPath, keyPath, caPath string) (*http.Client, error) {
+func buildMTLSClient(certPath, keyPath, caPath string, insecureSkipVerify bool) (*http.Client, error) {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("load client cert/key: %w", err)
 	}
 
 	tlsConfig := &tls.Config{
-		Certificates: []tls.Certificate{cert},
+		Certificates:       []tls.Certificate{cert},
+		InsecureSkipVerify: insecureSkipVerify, //nolint:gosec // configurable for dev/staging
 	}
 
 	// Load custom CA if provided (for self-signed server certs)
@@ -87,7 +91,7 @@ func (p *MTLSProvider) HTTPClient() *http.Client {
 
 // Reload re-reads the cert/key from disk. Supports cert rotation without restart.
 func (p *MTLSProvider) Reload() error {
-	httpClient, err := buildMTLSClient(p.certPath, p.keyPath, p.caPath)
+	httpClient, err := buildMTLSClient(p.certPath, p.keyPath, p.caPath, p.insecureSkipVerify)
 	if err != nil {
 		return fmt.Errorf("reload: %w", err)
 	}

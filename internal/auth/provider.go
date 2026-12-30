@@ -2,10 +2,13 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 // Provider adds authentication to outgoing HTTP requests to upstream MCP servers.
@@ -52,7 +55,8 @@ type Config struct {
 	ClientCert   string            `yaml:"client_cert,omitempty" json:"clientCert,omitempty"`     // mTLS client certificate path
 	ClientKey    string            `yaml:"client_key,omitempty" json:"clientKey,omitempty"`       // mTLS client private key path
 	CACert       string            `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // mTLS CA cert for server verification
-	Issuer       string            `yaml:"issuer,omitempty" json:"issuer,omitempty"`              // expected JWT issuer for iss validation (oauth_client_credentials)
+	Issuer             string `yaml:"issuer,omitempty" json:"issuer,omitempty"` // expected JWT issuer for iss validation (oauth_client_credentials)
+	InsecureSkipVerify bool   // disable upstream TLS certificate verification
 }
 
 // NewProvider creates an auth provider from config.
@@ -117,15 +121,42 @@ func NewProvider(cfg *Config) (Provider, error) {
 		}
 		caPath := ExpandEnv(cfg.CACert)
 		return NewMTLSProvider(MTLSConfig{
-			ClientCert: certPath,
-			ClientKey:  keyPath,
-			CACert:     caPath,
+			ClientCert:         certPath,
+			ClientKey:          keyPath,
+			CACert:             caPath,
+			InsecureSkipVerify: cfg.InsecureSkipVerify,
 		})
 
 	default:
 		return nil, fmt.Errorf("auth: unsupported type %q", cfg.Type)
 	}
 }
+
+// WrapInsecureTransport wraps a header-based provider with an insecure http.Client
+// that skips TLS certificate verification. Used for dev/staging environments with
+// self-signed certs. The wrapper implements TransportProvider so the upstream client
+// uses the insecure transport while the inner provider still handles auth headers.
+func WrapInsecureTransport(p Provider) Provider {
+	slog.Warn("TLS verification disabled for upstream server", "component", "auth")
+	return &insecureTransportWrapper{
+		Provider: p,
+		client: &http.Client{
+			Timeout: 30 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // intentional for dev/staging
+			},
+		},
+	}
+}
+
+// insecureTransportWrapper wraps a header-based auth provider to also provide
+// an http.Client with TLS verification disabled.
+type insecureTransportWrapper struct {
+	Provider
+	client *http.Client
+}
+
+func (w *insecureTransportWrapper) HTTPClient() *http.Client { return w.client }
 
 // ExpandEnv replaces ${VAR} patterns in s with environment variable values.
 // Only ${VAR} syntax is supported (not $VAR). Unknown variables resolve to empty string.
@@ -147,6 +178,7 @@ var (
 	_ Provider          = (*OAuthClientCredentialsProvider)(nil)
 	_ Provider            = (*MTLSProvider)(nil)
 	_ TransportProvider   = (*MTLSProvider)(nil)
+	_ TransportProvider   = (*insecureTransportWrapper)(nil)
 	_ ReloadableProvider  = (*MTLSProvider)(nil)
 	_ RefreshableProvider = (*OAuthClientCredentialsProvider)(nil)
 )

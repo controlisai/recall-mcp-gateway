@@ -382,6 +382,9 @@ func (h *Handler) buildInitMessage() map[string]any {
 		if s.AuthType != "" {
 			srv["auth_type"] = s.AuthType
 		}
+		if s.InsecureSkipVerify {
+			srv["insecure_skip_verify"] = true
+		}
 		if !s.LastReconnectAt.IsZero() {
 			srv["last_reconnect_at"] = s.LastReconnectAt
 		}

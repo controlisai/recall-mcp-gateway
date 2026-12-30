@@ -112,6 +112,7 @@ export interface ServerConfig {
     clientKey?: string
     caCert?: string
     issuer?: string
+    insecureSkipVerify?: boolean
   }
   serverType?: string
   mcpHeaderMode?: string

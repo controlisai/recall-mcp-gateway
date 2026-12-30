@@ -214,7 +214,8 @@ type ServerAuthConfig struct {
 	ClientCert   string            `yaml:"client_cert,omitempty" json:"clientCert,omitempty"`     // mTLS client certificate path
 	ClientKey    string            `yaml:"client_key,omitempty" json:"clientKey,omitempty"`       // mTLS client private key path
 	CACert       string            `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // mTLS CA cert for server verification
-	Issuer       string            `yaml:"issuer,omitempty" json:"issuer,omitempty"`              // expected JWT issuer for iss validation (oauth_client_credentials)
+	Issuer             string `yaml:"issuer,omitempty" json:"issuer,omitempty"`                            // expected JWT issuer for iss validation (oauth_client_credentials)
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty" json:"insecureSkipVerify,omitempty"` // disable upstream TLS certificate verification
 }
 
 // ProductConfig maps a logical product name to an SDK API key (connected mode).
