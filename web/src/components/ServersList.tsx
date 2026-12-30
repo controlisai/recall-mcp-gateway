@@ -129,6 +129,7 @@ interface AddServerFormState {
   mtlsCa: string
   mcpHeaderMode: string
   insecureSkipVerify: boolean
+  caCert: string
 }
 
 interface ServerTemplate {
@@ -162,6 +163,7 @@ const emptyForm: AddServerFormState = {
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
   insecureSkipVerify: false,
+  caCert: '',
 }
 
 export function ServersList() {
@@ -241,6 +243,7 @@ export function ServersList() {
         mtlsKey: cfg.auth?.clientKey || '',
         mtlsCa: cfg.auth?.caCert || '',
         insecureSkipVerify: cfg.auth?.insecureSkipVerify || false,
+        caCert: cfg.auth?.caCert || '',
       })
       setEditingServer(name)
       setShowForm(true)
@@ -297,7 +300,7 @@ export function ServersList() {
       }
     }
     if (form.mcpHeaderMode) cfg.mcpHeaderMode = form.mcpHeaderMode
-    if (form.authType !== 'none' || form.insecureSkipVerify) {
+    if (form.authType !== 'none' || form.insecureSkipVerify || form.caCert.trim()) {
       cfg.auth = { type: form.authType === 'none' ? '' : form.authType }
       if (form.authType === 'bearer') cfg.auth.token = form.authToken
       if (form.authType === 'basic') { cfg.auth.username = form.authUser; cfg.auth.password = form.authPass }
@@ -320,6 +323,8 @@ export function ServersList() {
         if (form.mtlsCa.trim()) cfg.auth.caCert = form.mtlsCa
       }
       if (form.insecureSkipVerify) cfg.auth.insecureSkipVerify = true
+      // Always send caCert (empty string clears it on the backend)
+      if (!form.insecureSkipVerify) cfg.auth.caCert = form.caCert.trim()
     }
     return cfg
   }
@@ -612,6 +617,12 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
                   <span className="font-mono text-amber-500">Disabled (insecure)</span>
                 </div>
               )}
+              {server.has_ca_cert && !server.insecure_skip_verify && (
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">CA certificate</span>
+                  <span className="font-mono text-emerald-500">Custom CA configured</span>
+                </div>
+              )}
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Tools discovered</span>
                 <span className="font-mono text-foreground">{tools.length}</span>
@@ -815,7 +826,9 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
                   const url = e.target.value
                   setForm(f => ({
                     ...f, url,
+                    // Clear TLS options when URL is not HTTPS
                     insecureSkipVerify: url.startsWith('https') ? f.insecureSkipVerify : false,
+                    caCert: url.startsWith('https') ? f.caCert : '',
                   }))
                 }}
               />
@@ -834,6 +847,21 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
                     Disables certificate verification. Use only in trusted dev/staging environments.
                   </p>
                 )}
+              </div>
+            )}
+            {form.url.startsWith('https') && !form.insecureSkipVerify && form.authType !== 'mtls' && (
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">CA Certificate <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <textarea
+                  value={form.caCert}
+                  onChange={e => setForm(f => ({ ...f, caCert: e.target.value }))}
+                  placeholder={"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n\nor file path: /etc/ssl/certs/internal-ca.pem"}
+                  rows={3}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs font-mono resize-y min-h-[60px] placeholder:text-muted-foreground/50"
+                />
+                <p className="text-xs text-muted-foreground">
+                  PEM-encoded CA certificate for verifying upstream server connections with private PKI.
+                </p>
               </div>
             )}
           </div>

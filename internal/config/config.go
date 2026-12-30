@@ -213,7 +213,7 @@ type ServerAuthConfig struct {
 	Scopes       []string          `yaml:"scopes,omitempty" json:"scopes,omitempty"`              // OAuth scopes
 	ClientCert   string            `yaml:"client_cert,omitempty" json:"clientCert,omitempty"`     // mTLS client certificate path
 	ClientKey    string            `yaml:"client_key,omitempty" json:"clientKey,omitempty"`       // mTLS client private key path
-	CACert       string            `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // mTLS CA cert for server verification
+	CACert       string            `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // CA cert for server verification (file path, inline PEM, or ${ENV_VAR})
 	Issuer             string `yaml:"issuer,omitempty" json:"issuer,omitempty"`                            // expected JWT issuer for iss validation (oauth_client_credentials)
 	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty" json:"insecureSkipVerify,omitempty"` // disable upstream TLS certificate verification
 }

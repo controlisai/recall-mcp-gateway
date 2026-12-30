@@ -385,6 +385,9 @@ func (h *Handler) buildInitMessage() map[string]any {
 		if s.InsecureSkipVerify {
 			srv["insecure_skip_verify"] = true
 		}
+		if s.HasCACert {
+			srv["has_ca_cert"] = true
+		}
 		if !s.LastReconnectAt.IsZero() {
 			srv["last_reconnect_at"] = s.LastReconnectAt
 		}

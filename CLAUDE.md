@@ -52,7 +52,7 @@ internal/
   dashboard/                 go:embed React v2 dashboard + SSE feed
   admin/                     Admin REST API handlers
   auth/                      6 upstream auth providers: bearer, basic, headers, oauth_cc, mtls.
-                             insecureTransportWrapper for TLS skip-verify on any auth type.
+                             tlsTransportWrapper for skip-verify + custom CA on any auth type.
   tracing/                   OpenTelemetry trace setup (OTLP exporter)
   sanitize/                  Credential redaction for audit/logs
   jsonrpc/                   JSON-RPC 2.0 message types

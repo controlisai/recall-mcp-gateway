@@ -50,9 +50,9 @@ The gateway implements the MCP 2026-07-28 stateless protocol specification:
 
 Interfaces: `Provider` (Headers/Name), `TransportProvider` (HTTPClient), `RefreshableProvider` (InvalidateToken), `ReloadableProvider` (Reload)
 
-**TLS skip verification:** `InsecureSkipVerify bool` on `ServerAuthConfig`. Works with ALL auth types. For non-mTLS providers, `insecureTransportWrapper` wraps the provider with an insecure `http.Client` implementing `TransportProvider`. For mTLS, the flag is set directly on `tls.Config`. Dashboard shows amber warning when enabled. Outbound only — no effect on gateway's own HTTPS.
+**TLS configuration:** `InsecureSkipVerify bool` and `CACert string` on `ServerAuthConfig`. Both work with ALL auth types. `NewProvider()` handles TLS wrapping internally — `wrapTLSTransport()` builds a `tls.Config` with skip-verify and/or custom `RootCAs`. For mTLS, both flags are set directly on the mTLS `tls.Config`. `loadCACert()` supports inline PEM (`-----BEGIN...`), file path, and env var expansion (`${VAR}`). Skip-verify takes precedence over CA cert (CA is not loaded when skip-verify is on, with a warning log). Dashboard: amber warning for skip-verify, emerald indicator for custom CA.
 
-**Transport + headers coexistence:** `client.go` passes both `WithHTTPBasicClient` and `WithHTTPHeaderFunc` to mcp-go when both apply. mcp-go applies headerFunc to the request object first, then calls `httpClient.Do()`. This means custom transports (mTLS, insecure TLS) and auth headers (bearer, oauth) work together.
+**Transport + headers coexistence:** `client.go` passes both `WithHTTPBasicClient` and `WithHTTPHeaderFunc` to mcp-go when both apply. mcp-go applies headerFunc to the request object first, then calls `httpClient.Do()`. This means custom transports (mTLS, insecure TLS, custom CA) and auth headers (bearer, oauth) work together.
 
 ## Auth & Security Features
 

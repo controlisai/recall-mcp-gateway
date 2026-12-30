@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -54,25 +55,33 @@ type Config struct {
 	Scopes       []string          `yaml:"scopes,omitempty" json:"scopes,omitempty"`              // OAuth scopes
 	ClientCert   string            `yaml:"client_cert,omitempty" json:"clientCert,omitempty"`     // mTLS client certificate path
 	ClientKey    string            `yaml:"client_key,omitempty" json:"clientKey,omitempty"`       // mTLS client private key path
-	CACert       string            `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // mTLS CA cert for server verification
-	Issuer             string `yaml:"issuer,omitempty" json:"issuer,omitempty"` // expected JWT issuer for iss validation (oauth_client_credentials)
+	CACert             string `yaml:"ca_cert,omitempty" json:"caCert,omitempty"`             // CA cert for server verification (file path, inline PEM, or ${ENV_VAR})
+	Issuer             string `yaml:"issuer,omitempty" json:"issuer,omitempty"`              // expected JWT issuer for iss validation (oauth_client_credentials)
 	InsecureSkipVerify bool   // disable upstream TLS certificate verification
 }
 
 // NewProvider creates an auth provider from config.
 // If cfg is nil or type is empty/"none", returns NoneProvider.
+// After constructing the base provider, wraps with custom TLS transport if
+// InsecureSkipVerify or CACert is set (applies to ALL auth types).
 func NewProvider(cfg *Config) (Provider, error) {
-	if cfg == nil || cfg.Type == "" || cfg.Type == "none" {
+	if cfg == nil {
 		return &NoneProvider{}, nil
 	}
 
+	var p Provider
+	var err error
+
 	switch cfg.Type {
+	case "", "none":
+		p = &NoneProvider{}
+
 	case "bearer":
 		token := ExpandEnv(cfg.Token)
 		if token == "" {
 			return nil, fmt.Errorf("auth: bearer requires token")
 		}
-		return &BearerProvider{token: token}, nil
+		p = &BearerProvider{token: token}
 
 	case "basic":
 		username := ExpandEnv(cfg.Username)
@@ -80,14 +89,14 @@ func NewProvider(cfg *Config) (Provider, error) {
 		if username == "" {
 			return nil, fmt.Errorf("auth: basic requires username")
 		}
-		return NewBasicProvider(username, password), nil
+		p = NewBasicProvider(username, password)
 
 	case "headers":
 		headers := make(map[string]string, len(cfg.Headers))
 		for k, v := range cfg.Headers {
 			headers[k] = ExpandEnv(v)
 		}
-		return &HeadersProvider{headers: headers}, nil
+		p = &HeadersProvider{headers: headers}
 
 	case "oauth_client_credentials":
 		tokenURL := ExpandEnv(cfg.TokenURL)
@@ -102,13 +111,13 @@ func NewProvider(cfg *Config) (Provider, error) {
 		if clientSecret == "" {
 			return nil, fmt.Errorf("auth: oauth_client_credentials requires client_secret")
 		}
-		return NewOAuthClientCredentialsProvider(OAuthClientCredentialsConfig{
+		p = NewOAuthClientCredentialsProvider(OAuthClientCredentialsConfig{
 			TokenURL:       tokenURL,
 			ClientID:       clientID,
 			ClientSecret:   clientSecret,
 			Scopes:         cfg.Scopes,
 			ExpectedIssuer: cfg.Issuer,
-		}), nil
+		})
 
 	case "mtls":
 		certPath := ExpandEnv(cfg.ClientCert)
@@ -120,43 +129,105 @@ func NewProvider(cfg *Config) (Provider, error) {
 			return nil, fmt.Errorf("auth: mtls requires client_key")
 		}
 		caPath := ExpandEnv(cfg.CACert)
-		return NewMTLSProvider(MTLSConfig{
+		p, err = NewMTLSProvider(MTLSConfig{
 			ClientCert:         certPath,
 			ClientKey:          keyPath,
 			CACert:             caPath,
 			InsecureSkipVerify: cfg.InsecureSkipVerify,
 		})
+		if err != nil {
+			return nil, err
+		}
 
 	default:
 		return nil, fmt.Errorf("auth: unsupported type %q", cfg.Type)
 	}
+
+	// Wrap non-TransportProvider with custom TLS if skip-verify or CA cert is configured.
+	// mTLS already handles these via its own tls.Config, so skip wrapping for TransportProviders.
+	if _, isTP := p.(TransportProvider); !isTP {
+		caCert := ExpandEnv(cfg.CACert)
+		if cfg.InsecureSkipVerify || caCert != "" {
+			wrapped, wrapErr := wrapTLSTransport(p, cfg.InsecureSkipVerify, caCert)
+			if wrapErr != nil {
+				return nil, wrapErr
+			}
+			p = wrapped
+		}
+	}
+
+	return p, nil
 }
 
-// WrapInsecureTransport wraps a header-based provider with an insecure http.Client
-// that skips TLS certificate verification. Used for dev/staging environments with
-// self-signed certs. The wrapper implements TransportProvider so the upstream client
-// uses the insecure transport while the inner provider still handles auth headers.
-func WrapInsecureTransport(p Provider) Provider {
-	slog.Warn("TLS verification disabled for upstream server", "component", "auth")
-	return &insecureTransportWrapper{
+// wrapTLSTransport wraps a header-based provider with a custom TLS http.Client.
+// Handles InsecureSkipVerify, custom CA certificates, or both.
+// CACert can be a file path, inline PEM content (starts with "-----BEGIN"), or empty.
+func wrapTLSTransport(p Provider, insecureSkipVerify bool, caCert string) (Provider, error) {
+	tlsCfg := &tls.Config{
+		InsecureSkipVerify: insecureSkipVerify, //nolint:gosec // configurable for dev/staging
+	}
+
+	if insecureSkipVerify {
+		slog.Warn("TLS verification disabled for upstream server", "component", "auth")
+		if caCert != "" {
+			slog.Warn("CA certificate ignored — InsecureSkipVerify takes precedence", "component", "auth")
+		}
+	}
+
+	// Load custom CA cert (file path or inline PEM)
+	if caCert != "" && !insecureSkipVerify {
+		pool, err := loadCACert(caCert)
+		if err != nil {
+			return nil, fmt.Errorf("auth: load CA cert: %w", err)
+		}
+		tlsCfg.RootCAs = pool
+		slog.Info("custom CA certificate configured for upstream server", "component", "auth")
+	}
+
+	return &tlsTransportWrapper{
 		Provider: p,
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // intentional for dev/staging
+				TLSClientConfig: tlsCfg,
 			},
 		},
-	}
+	}, nil
 }
 
-// insecureTransportWrapper wraps a header-based auth provider to also provide
-// an http.Client with TLS verification disabled.
-type insecureTransportWrapper struct {
+// loadCACert loads a CA certificate from inline PEM content or a file path.
+func loadCACert(caCert string) (*x509.CertPool, error) {
+	var pemData []byte
+	var source string
+	if strings.HasPrefix(strings.TrimSpace(caCert), "-----BEGIN") {
+		// Inline PEM content
+		pemData = []byte(caCert)
+		source = "inline PEM"
+	} else {
+		// File path
+		source = caCert
+		var err error
+		pemData, err = os.ReadFile(caCert)
+		if err != nil {
+			return nil, fmt.Errorf("read CA cert %s: %w", caCert, err)
+		}
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemData) {
+		return nil, fmt.Errorf("failed to parse CA certificate PEM (%s)", source)
+	}
+	return pool, nil
+}
+
+// tlsTransportWrapper wraps a header-based auth provider to also provide
+// an http.Client with custom TLS configuration (skip-verify and/or custom CA).
+type tlsTransportWrapper struct {
 	Provider
 	client *http.Client
 }
 
-func (w *insecureTransportWrapper) HTTPClient() *http.Client { return w.client }
+func (w *tlsTransportWrapper) HTTPClient() *http.Client { return w.client }
 
 // ExpandEnv replaces ${VAR} patterns in s with environment variable values.
 // Only ${VAR} syntax is supported (not $VAR). Unknown variables resolve to empty string.
@@ -178,7 +249,7 @@ var (
 	_ Provider          = (*OAuthClientCredentialsProvider)(nil)
 	_ Provider            = (*MTLSProvider)(nil)
 	_ TransportProvider   = (*MTLSProvider)(nil)
-	_ TransportProvider   = (*insecureTransportWrapper)(nil)
+	_ TransportProvider   = (*tlsTransportWrapper)(nil)
 	_ ReloadableProvider  = (*MTLSProvider)(nil)
 	_ RefreshableProvider = (*OAuthClientCredentialsProvider)(nil)
 )

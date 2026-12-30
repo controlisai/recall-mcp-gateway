@@ -54,6 +54,7 @@ type ServerStatus struct {
 	McpHeaderMode      string            `json:"mcp_header_mode,omitempty"`      // effective header mode
 	AuthType           string            `json:"auth_type,omitempty"`            // none, bearer, basic, headers, oauth_client_credentials, mtls
 	InsecureSkipVerify bool              `json:"insecure_skip_verify,omitempty"` // TLS verification disabled
+	HasCACert          bool              `json:"has_ca_cert,omitempty"`          // custom CA certificate configured
 	Transport          string            `json:"transport,omitempty"`            // http, sse, stdio
 }
 
@@ -631,6 +632,9 @@ func (p *Pool) Statuses() []ServerStatus {
 				if cfg.Auth != nil && cfg.Auth.InsecureSkipVerify {
 					ss.InsecureSkipVerify = true
 				}
+				if cfg.Auth != nil && cfg.Auth.CACert != "" {
+					ss.HasCACert = true
+				}
 				break
 			}
 		}
@@ -901,9 +905,7 @@ func mergeAuth(existing *config.ServerConfig, newAuth *config.ServerAuthConfig) 
 	if newAuth.ClientKey != "" {
 		old.ClientKey = newAuth.ClientKey
 	}
-	if newAuth.CACert != "" {
-		old.CACert = newAuth.CACert
-	}
+	old.CACert = newAuth.CACert // unconditional — empty string clears the CA cert
 	old.InsecureSkipVerify = newAuth.InsecureSkipVerify
 }
 

@@ -199,11 +199,17 @@ cd web && npx tsc --noEmit
 
 ## P0-2: CA Certificate for Non-mTLS Connections
 
-**Status:** Not started — spec pending
+**Status:** SHIPPED (feat/optimization)
 
-**Problem:** `ca_cert` only works with `auth.type: mtls`. Bearer/OAuth/no-auth connections to servers with private CA certs have no way to add the CA to the trust store.
+**Solution:** Generalized `insecureTransportWrapper` into `tlsTransportWrapper` that handles both `InsecureSkipVerify` AND custom CA certs. Moved all TLS wrapping INTO `NewProvider()` — `client.go` no longer wraps externally.
 
-**Direction:** Move `CACert` handling into the `insecureTransportWrapper` pattern — any auth type can have a custom CA cert. Alternatively, promote `ca_cert` to a `ServerConfig`-level field (not auth-level). Needs further analysis.
+**Key changes:**
+- `NewProvider()` handles TLS config for ALL auth types after the switch (not just mTLS)
+- `wrapTLSTransport()` builds `tls.Config` with skip-verify and/or custom `RootCAs`
+- `loadCACert()` supports inline PEM (`-----BEGIN...`), file path, and env var expansion
+- Dashboard: PEM textarea below URL (hidden for mTLS which has its own CA field, hidden when skip-verify is on)
+- Config tab shows "Custom CA configured" (emerald) when CA cert is set
+- `has_ca_cert` boolean on `ServerStatus` → SSE init → dashboard
 
 ---
 

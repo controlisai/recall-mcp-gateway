@@ -42,10 +42,16 @@ Stored in `model_config` table (key-value). Runtime-changeable via `PUT /admin/v
 
 - `POST /admin/v1/servers/add` — add upstream server
 - `DELETE /admin/v1/servers/remove/{name}` — remove server
-- `GET /admin/v1/servers/config/{name}` — get server config (secrets redacted)
+- `GET /admin/v1/servers/config/{name}` — get server config (secrets redacted, CA cert unredacted)
 - `PUT /admin/v1/servers/update/{name}` — update server config (merge semantics)
 - `GET /admin/v1/servers/schema-changes/{name}` — tool schema change history
 - `GET /admin/v1/servers/correlations/{name}` — cross-agent correlation
+
+**Server TLS config** (on `auth` object, works with all auth types):
+- `insecureSkipVerify: true` — skip TLS certificate verification (dev/staging only)
+- `caCert: "..."` — CA certificate for private PKI (inline PEM, file path, or `${ENV_VAR}`)
+- Skip-verify takes precedence over CA cert when both are set
+- `mergeAuth` uses unconditional assignment for `caCert` — sending empty string clears it
 
 ## Model Proxy API
 

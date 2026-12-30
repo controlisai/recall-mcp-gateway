@@ -90,6 +90,7 @@ export interface Server {
   sampleCount?: number
   auth_type?: string
   insecure_skip_verify?: boolean
+  has_ca_cert?: boolean
   transport?: string
   events?: ConnectionEvent[]
 }

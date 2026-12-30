@@ -3,11 +3,9 @@ package auth
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 )
@@ -56,15 +54,11 @@ func buildMTLSClient(certPath, keyPath, caPath string, insecureSkipVerify bool) 
 		InsecureSkipVerify: insecureSkipVerify, //nolint:gosec // configurable for dev/staging
 	}
 
-	// Load custom CA if provided (for self-signed server certs)
+	// Load custom CA if provided (file path or inline PEM — uses shared loadCACert)
 	if caPath != "" {
-		caCert, err := os.ReadFile(caPath)
+		pool, err := loadCACert(caPath)
 		if err != nil {
-			return nil, fmt.Errorf("read CA cert %s: %w", caPath, err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse CA cert %s", caPath)
+			return nil, err
 		}
 		tlsConfig.RootCAs = pool
 	}

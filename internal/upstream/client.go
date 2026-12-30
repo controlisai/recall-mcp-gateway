@@ -434,31 +434,21 @@ func buildAuthProvider(cfg config.ServerConfig) (auth.Provider, error) {
 		if len(cfg.Headers) > 0 {
 			slog.Warn("both auth and headers configured; using auth (headers ignored)", "component", "client", "server", cfg.Name)
 		}
-		p, err := auth.NewProvider(&auth.Config{
-			Type:         cfg.Auth.Type,
-			Token:        cfg.Auth.Token,
-			Username:     cfg.Auth.Username,
-			Password:     cfg.Auth.Password,
-			Headers:      cfg.Auth.Headers,
-			TokenURL:     cfg.Auth.TokenURL,
-			ClientID:     cfg.Auth.ClientID,
-			ClientSecret: cfg.Auth.ClientSecret,
-			Scopes:       cfg.Auth.Scopes,
-			ClientCert:   cfg.Auth.ClientCert,
-			ClientKey:    cfg.Auth.ClientKey,
-			CACert:       cfg.Auth.CACert,
+		return auth.NewProvider(&auth.Config{
+			Type:               cfg.Auth.Type,
+			Token:              cfg.Auth.Token,
+			Username:           cfg.Auth.Username,
+			Password:           cfg.Auth.Password,
+			Headers:            cfg.Auth.Headers,
+			TokenURL:           cfg.Auth.TokenURL,
+			ClientID:           cfg.Auth.ClientID,
+			ClientSecret:       cfg.Auth.ClientSecret,
+			Scopes:             cfg.Auth.Scopes,
+			ClientCert:         cfg.Auth.ClientCert,
+			ClientKey:          cfg.Auth.ClientKey,
+			CACert:             cfg.Auth.CACert,
 			InsecureSkipVerify: cfg.Auth.InsecureSkipVerify,
 		})
-		if err != nil {
-			return nil, err
-		}
-		// For non-mTLS providers, wrap with insecure transport if requested
-		if cfg.Auth.InsecureSkipVerify {
-			if _, ok := p.(auth.TransportProvider); !ok {
-				p = auth.WrapInsecureTransport(p)
-			}
-		}
-		return p, nil
 	}
 	// Backward compat: legacy headers map → HeadersProvider with env var expansion
 	if len(cfg.Headers) > 0 {
