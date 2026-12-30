@@ -627,8 +627,9 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
       {/* Configuration tab */}
       {detailTab === 'config' && (
         <>
-          {/* Server Identity */}
-          <div className="mb-7">
+          {/* Server Identity + Connection Details — 2-column layout */}
+          <div className="grid grid-cols-2 gap-8 mb-7">
+          <div>
             <SectionHeader title="Server Identity" description="Connection settings for this upstream server." />
             <div className="divide-y divide-border/50">
               <div className="flex items-center justify-between py-2 text-xs">
@@ -672,9 +673,10 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
             </div>
           </div>
 
-          {/* Connection Details — from fetched ServerConfig */}
-          {serverConfig && (
-            <div className="mb-7">
+          {/* Connection Details — right column */}
+          <div>
+          {serverConfig ? (
+            <>
               <SectionHeader title="Connection Details" description="Upstream server connection and authentication configuration." />
               <div className="divide-y divide-border/50">
                 {/* URL (http/sse) or Command+Args (stdio) */}
@@ -757,8 +759,15 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
                   </div>
                 )}
               </div>
+            </>
+          ) : (
+            <div>
+              <SectionHeader title="Connection Details" description="Loading connection configuration..." />
+              <div className="text-xs text-muted-foreground py-4">Loading...</div>
             </div>
           )}
+          </div>
+          </div>
 
           {/* Tools grouped by risk */}
           <div className="mb-5">
