@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3 } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3, HelpCircle, X } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { DetailTabBar, SubTab } from '@/components/ui/sub-tab'
@@ -572,6 +572,7 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
   const [resources, setResources] = useState<McpResource[]>([])
   const [showPromptsSheet, setShowPromptsSheet] = useState(false)
   const [prompts, setPrompts] = useState<McpPrompt[]>([])
+  const [showBadgeLegend, setShowBadgeLegend] = useState(false)
   const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
   // Fetch full server config on selection or after edit (sub-ms — reads from in-memory pool)
@@ -899,7 +900,20 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
 
           {/* Tools grouped by risk */}
           <div className="mb-5">
-            <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk tier. Click a tool to manage governance." />
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-sm mb-1">Tools ({tools.length})</h3>
+                <p className="text-xs text-muted-foreground">Discovered tools grouped by risk level. Click a tool to manage governance.</p>
+              </div>
+              <button
+                onClick={() => setShowBadgeLegend(!showBadgeLegend)}
+                className="p-1.5 hover:bg-muted rounded transition-colors"
+                title="View badge legend"
+                aria-label="View badge legend"
+              >
+                <HelpCircle size={18} className="text-muted-foreground hover:text-foreground" />
+              </button>
+            </div>
             {riskOrder.map(risk => {
               const riskTools = toolsByRisk[risk]
               if (!riskTools?.length) return null
@@ -1030,6 +1044,132 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
               </div>
             </SheetContent>
           </Sheet>
+
+          {/* Tool Badge Legend Modal */}
+          {showBadgeLegend && (
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowBadgeLegend(false)}>
+              <div className="bg-popover border border-border rounded-lg shadow-lg max-w-2xl w-full max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+                <div className="sticky top-0 bg-popover border-b border-border p-4 flex items-center justify-between">
+                  <h2 className="font-semibold text-sm">Tool Badge Legend</h2>
+                  <button
+                    onClick={() => setShowBadgeLegend(false)}
+                    className="p-1 hover:bg-muted rounded transition-colors"
+                    aria-label="Close legend"
+                  >
+                    <X size={18} className="text-muted-foreground" />
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-5">
+                  {/* MCP Annotations Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">MCP Server Annotations</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Hints from the upstream MCP server about tool behavior.</p>
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)', fontWeight: 500, flexShrink: 0 }}>RO</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Read-Only</div>
+                          <div className="text-xs text-muted-foreground">Server declares this tool has no side effects.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6', fontWeight: 500, flexShrink: 0 }}>IK</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Idempotent</div>
+                          <div className="text-xs text-muted-foreground">Multiple calls produce the same result.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500, flexShrink: 0 }}>OW</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Open World</div>
+                          <div className="text-xs text-muted-foreground">Tool can reach external systems (network, APIs, etc).</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Governance Status Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Governance Status</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Whether rules exist to control this tool.</p>
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500, flexShrink: 0 }}>✓ governed</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Tool is Governed</div>
+                          <div className="text-xs text-muted-foreground">One or more rules exist for this high-risk tool.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500, flexShrink: 0 }}>⚠ ungoverned</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Tool is Ungoverned</div>
+                          <div className="text-xs text-muted-foreground">No rules exist — agents can call this high-risk tool without restrictions.</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Operation Type Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Operation Type</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Auto-detected from tool name, description, and schema.</p>
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--muted) 15%, transparent)', color: 'var(--muted)', flexShrink: 0 }}>READ</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Read-Only Retrieval</div>
+                          <div className="text-xs text-muted-foreground">List, get, fetch, search, describe — no data modifications.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--amber) 15%, transparent)', color: 'var(--amber)', flexShrink: 0 }}>WRITE</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Create or Modify</div>
+                          <div className="text-xs text-muted-foreground">Create, update, insert, modify, patch — reversible changes.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--red) 15%, transparent)', color: 'var(--red)', flexShrink: 0 }}>DELETE</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Destructive</div>
+                          <div className="text-xs text-muted-foreground">Delete, drop, remove, purge, truncate — irreversible operations.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--red) 15%, transparent)', color: 'var(--red)', flexShrink: 0 }}>EXEC</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Code Execution</div>
+                          <div className="text-xs text-muted-foreground">Execute, run, eval, shell, script — highest risk category.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', fontWeight: 500, flexShrink: 0 }}>⚠D</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Destructive Signal</div>
+                          <div className="text-xs text-muted-foreground">In addition to operation type, MCP server or schema hints destructive behavior.</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Risk Levels Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Risk Levels (Group Headers)</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Tools are grouped by this overall risk classification.</p>
+                    <div className="space-y-2">
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--red)' }}>CRITICAL</span> — Code execution or destructive operations (DELETE, EXEC).</div>
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--amber)' }}>HIGH</span> — Data writes, transfers, external comms with side effects.</div>
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--accent)' }}>MEDIUM</span> — Bounded writes, specific record modifications.</div>
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--muted)' }}>LOW</span> — Read-only operations with no side effects.</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 

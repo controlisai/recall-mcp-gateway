@@ -25,14 +25,12 @@ export function TopBar() {
   const connected = useGatewayStore((s) => s.connected)
 
   const [approvals, setApprovals] = useState<Approval[]>([])
-  const [alerts, setAlerts] = useState<Array<{ type: string; message: string; severity: string }>>([])
-  const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set())
+  const [alerts, setAlerts] = useState<Array<{ id: string; type: string; message: string; severity: string }>>([])
   const [showApprovals, setShowApprovals] = useState(false)
   const [showAlerts, setShowAlerts] = useState(false)
   const [, setTick] = useState(0)
 
-  const activeAlerts = alerts.filter((_, i) => !dismissedAlerts.has(`${i}-${alerts[i]?.message}`))
-  const alertCount = activeAlerts.length
+  const alertCount = alerts.length
 
   const loadApprovals = useCallback(async () => {
     try {
@@ -49,6 +47,15 @@ export function TopBar() {
       const data = await resp.json()
       setAlerts(data.alerts || [])
     } catch { /* ignore */ }
+  }, [])
+
+  const dismissAlert = useCallback(async (id: string) => {
+    try {
+      await fetch(`/admin/v1/alerts/${id}/dismiss`, {
+        method: 'POST', credentials: 'same-origin',
+      })
+    } catch { /* ignore — UI state clears regardless */ }
+    setAlerts(prev => prev.filter(a => a.id !== id))
   }, [])
 
   useEffect(() => {
@@ -186,18 +193,17 @@ export function TopBar() {
                 <span className="text-sm font-bold" style={{ color: 'var(--amber)' }}>Alerts & Signals</span>
                 <span className="text-xs text-muted-foreground font-mono">{alertCount} active</span>
               </div>
-              {activeAlerts.length === 0 ? (
+              {alerts.length === 0 ? (
                 <div className="p-6 text-center text-sm text-muted-foreground">No alerts — everything looks normal</div>
               ) : (
-                activeAlerts.map((a, i) => {
+                alerts.map(a => {
                   const color = a.severity === 'critical' ? 'var(--red)' : a.severity === 'warning' ? 'var(--amber)' : 'var(--muted)'
-                  const key = `${i}-${a.message}`
                   return (
-                    <div key={key} className="flex items-center gap-2 px-3 py-2.5 border-b border-border text-xs">
+                    <div key={a.id} className="flex items-center gap-2 px-3 py-2.5 border-b border-border text-xs">
                       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: color }} />
                       <span className="flex-1 text-foreground">{a.message}</span>
                       <Button variant="outline" size="sm" className="h-5 text-[10px] px-1.5"
-                        onClick={() => setDismissedAlerts(prev => new Set(prev).add(key))}>
+                        onClick={() => dismissAlert(a.id)}>
                         Dismiss
                       </Button>
                     </div>

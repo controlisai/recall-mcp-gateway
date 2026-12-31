@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/controlisai/recall-mcp-gateway/internal/alerts"
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
@@ -22,6 +23,7 @@ func NewAlertHandlers(detector *alerts.Detector, dataTracker *detect.DataFlowTra
 // RegisterRoutes mounts alert routes on the mux.
 func (h *AlertHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/alerts/recent", h.handleRecent)
+	mux.HandleFunc("/admin/v1/alerts/", h.handleByID)
 	mux.HandleFunc("/admin/v1/data-flows", h.handleDataFlows)
 }
 
@@ -80,4 +82,26 @@ func (h *AlertHandlers) handleDataFlows(w http.ResponseWriter, r *http.Request) 
 		flows = []detect.DataFlow{}
 	}
 	json.NewEncoder(w).Encode(map[string]any{"flows": flows})
+}
+
+func (h *AlertHandlers) handleByID(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	path := strings.TrimPrefix(r.URL.Path, "/admin/v1/alerts/")
+	parts := strings.SplitN(path, "/", 2)
+	if len(parts) != 2 || parts[1] != "dismiss" {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id := parts[0]
+	if h.detector == nil || !h.detector.Dismiss(id) {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "alert not found"})
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]string{"status": "dismissed"})
 }
