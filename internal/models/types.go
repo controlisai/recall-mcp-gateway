@@ -118,11 +118,44 @@ type Choice struct {
 }
 
 // Usage holds token counts from the provider response.
+// PromptTokensDetails holds nested token details from OpenAI's response.
+type PromptTokensDetails struct {
+	CachedTokens int `json:"cached_tokens"`
+}
+
+// Usage holds token counts from a model call. After parsing, PromptTokens is ALWAYS
+// normalized to mean "new, non-cached input tokens" (billable at input rate).
+// CachedTokens is ALWAYS the cached portion (billable at reduced cache rate).
+// Normalization happens at the provider adapter boundary — see NormalizeForCost().
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
-	CachedTokens     int `json:"cached_tokens,omitempty"`
+	PromptTokens        int                   `json:"prompt_tokens"`
+	CompletionTokens    int                   `json:"completion_tokens"`
+	TotalTokens         int                   `json:"total_tokens"`
+	CachedTokens        int                   `json:"cached_tokens,omitempty"`
+	PromptTokensDetails *PromptTokensDetails  `json:"prompt_tokens_details,omitempty"`
+}
+
+// NormalizeForCost ensures PromptTokens means "new non-cached input" and CachedTokens
+// is populated, regardless of which provider returned the data.
+//
+// - Anthropic: input_tokens is already non-cached, cache_read_input_tokens is separate → no-op
+// - OpenAI: prompt_tokens includes cached, prompt_tokens_details.cached_tokens is the cache count
+//   → subtract cached from prompt, populate CachedTokens
+//
+// Call this after JSON unmarshal, before cost calculation or DB storage.
+func (u *Usage) NormalizeForCost() {
+	if u == nil {
+		return
+	}
+	// Extract cached tokens from OpenAI's nested details if present and CachedTokens not already set
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 && u.CachedTokens == 0 {
+		u.CachedTokens = u.PromptTokensDetails.CachedTokens
+		// OpenAI's prompt_tokens includes cached — subtract to get new input only
+		u.PromptTokens = u.PromptTokens - u.CachedTokens
+		if u.PromptTokens < 0 {
+			u.PromptTokens = 0
+		}
+	}
 }
 
 // ChatCompletionChunk is a single streaming chunk (SSE data).

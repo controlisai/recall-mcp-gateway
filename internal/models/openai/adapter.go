@@ -98,6 +98,11 @@ func (a *Adapter) Complete(ctx context.Context, req *models.ChatCompletionReques
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
+	// Normalize: OpenAI's prompt_tokens includes cached — extract and subtract.
+	if result.Usage != nil {
+		result.Usage.NormalizeForCost()
+	}
+
 	return &result, nil
 }
 
@@ -169,6 +174,7 @@ func (a *Adapter) StreamComplete(ctx context.Context, req *models.ChatCompletion
 		// Parse chunk to extract usage from final chunk
 		var chunk models.ChatCompletionChunk
 		if json.Unmarshal([]byte(data), &chunk) == nil && chunk.Usage != nil {
+			chunk.Usage.NormalizeForCost()
 			usage = chunk.Usage
 		}
 

@@ -300,6 +300,16 @@ OpenAI-compatible LLM proxy at `POST /v1/chat/completions` + Anthropic passthrou
 
 **Provider adapters:** OpenAI (passthrough), Anthropic (OpenAI→Messages API translation), Ollama (OpenAI-compat). Each implements `Adapter` interface with `Complete()` and `StreamComplete()`.
 
+**Token normalization contract:** The `Usage` struct has a canonical semantic: `PromptTokens` ALWAYS means "new, non-cached input tokens" (billable at input rate), `CachedTokens` ALWAYS means "cached tokens" (billable at reduced cache rate). Providers report tokens differently — normalization happens at the adapter boundary via `Usage.NormalizeForCost()`:
+
+| Provider | Raw `prompt_tokens` means | Raw `cached_tokens` source | Normalization |
+|---|---|---|---|
+| Anthropic | Non-cached input only | `cache_read_input_tokens` (separate) | No-op — already correct |
+| OpenAI | Total (includes cached) | `prompt_tokens_details.cached_tokens` (nested) | Subtract: `PromptTokens -= CachedTokens` |
+| Ollama | Total (no caching) | N/A | No-op |
+
+**Cost formula (single, provider-agnostic):** `cost = PromptTokens × inputRate + CachedTokens × cachedRate + CompletionTokens × outputRate`. No conditional logic — normalization ensures each bucket is clean.
+
 **Resolution flow:** Alias → explicit prefix → strategy-based scan → inference fallback. Agent access filter applied at every step.
 
 **Key features:** Model mappings (Azure deployment names), request overrides, credential pool (weighted round-robin), provider circuit breakers, budget enforcement, model baselines, cost-aware selection, fallback chains.

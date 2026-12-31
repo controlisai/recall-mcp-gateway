@@ -147,6 +147,7 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 11. **Mcp-Param header passthrough** — agent's `Mcp-Param-*` headers forwarded to upstream unchanged. Gateway detects x-mcp-header annotations for observability but never re-generates or rewrites headers. `mcpHeaderMode` removed (was no-op)
 12. **Server metadata discovery** — gateway captures server identity (name, version, title, description, instructions), capabilities (tools, resources, prompts, logging, elicitation, completions), and resource/prompt lists from MCP initialize response. Instructions capped at 4KB. Discovery calls have 10s timeout.
 13. **Dual-table model calls** — Every model call writes to BOTH `audit` (governance journal: 46 fields, hash-chained, immutable) AND `model_usage` (metering ledger: 15 fields, aggregatable, purgeable). Budget enforcement queries `model_usage` — skipping it breaks spend caps. All model handlers (OpenAI + Anthropic) must call both `emitEvent` → audit and `RecordModelUsage` → model_usage.
+14. **Token normalization at adapter boundary** — `Usage.PromptTokens` ALWAYS means "new non-cached input". Providers report differently (Anthropic: already non-cached; OpenAI: total including cached). Each adapter calls `Usage.NormalizeForCost()` after JSON unmarshal. Cost formula is provider-agnostic: `PromptTokens × inputRate + CachedTokens × cachedRate + CompletionTokens × outputRate`. No conditional adjustment.
 
 ## Module Path
 
