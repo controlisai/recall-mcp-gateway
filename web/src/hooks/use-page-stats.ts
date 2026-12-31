@@ -162,7 +162,7 @@ export function usePageStats(page: PageId): PageStats | null {
       const { providers, aliases, summary } = modelData
       const enabledCount = providers.filter(p => p.enabled).length
       const totalCalls = summary?.total_calls ?? 0
-      const totalTokens = (summary?.total_input_tokens ?? 0) + (summary?.total_output_tokens ?? 0)
+      const totalTokens = (summary?.total_input_tokens ?? 0) + (summary?.total_output_tokens ?? 0) + (summary?.total_cached_tokens ?? 0)
       const totalCost = summary?.total_cost_usd ?? 0
       const fmtTokens = totalTokens >= 1_000_000 ? `${(totalTokens / 1_000_000).toFixed(1)}M`
         : totalTokens >= 1_000 ? `${(totalTokens / 1_000).toFixed(1)}K` : String(totalTokens)
