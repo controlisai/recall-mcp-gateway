@@ -337,8 +337,9 @@ Model calls write to **two tables with distinct purposes**. Both MUST be populat
 **Design rules:**
 1. **Every model handler** (OpenAI `ChatCompletionsHandler`, Anthropic `AnthropicPassthroughHandler`) MUST call both `emitEvent` → audit AND `RecordModelUsage` → model_usage.
 2. **Budget enforcement** queries `model_usage` synchronously during requests. If a handler skips `RecordModelUsage`, budget limits won't accumulate and agents can exceed spend caps.
-3. **Dashboard provider ops** queries `model_usage` for usage summaries, trends, and error breakdowns. Audit is used as a migration safety net for data recorded before all handlers were fixed.
+3. **`model_usage` is the single source of truth** for usage summaries, trends, error breakdowns, and budget spend. Provider ops endpoints query ONLY `model_usage` — no audit fallback. If data is missing from `model_usage`, the fix is to ensure the handler writes there, not to query audit as a workaround.
 4. **Never merge the tables.** They serve different retention, query, and compliance needs.
+5. **`billing_mode` column** on `model_usage` enables filtering by `api-key` (operator pays) vs `subscription-passthrough` (client subscription covers cost). Dashboard provides All / API Key / Passthrough toggle.
 
 ## Audit Display & Governance Signals
 
