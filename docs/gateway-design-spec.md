@@ -213,7 +213,11 @@ Quick triage for dashboard badges, compliance denominator, recommendations.
 | Blast Radius | `blastRadius` | LOW / MEDIUM / HIGH / CRITICAL | Scope keywords, operation-aware capping |
 | Reversible | `reversible` | boolean | Irreversible patterns → false |
 | Data Sensitivity | `dataSensitivity` | MINIMAL / PII / PHI | PII/PHI patterns in name/description/schema |
-| Authority | `authorityRequirement` | NONE / CONDITIONAL / ALWAYS | Query-time, derived from rules |
+| Authority | `authorityRequirement` | NONE / CONDITIONAL / ALWAYS | Derived from riskTier + blastRadius + dataSensitivity |
+
+**Authority Requirement Heuristic:** Destructive riskTier or Critical blastRadius → ALWAYS. Sensitive riskTier, High blastRadius, or PHI data → CONDITIONAL. Otherwise → NONE.
+
+**Attribute Overrides:** Users can override any governance dimension via the dashboard. Overrides persist to the `tool_overrides` table and are stored in the `Profiler.overrides` map. After every `ProfileTools` call (server connect/reconnect), stored overrides are automatically re-applied, so they survive re-profiling.
 
 **Backward compatibility:** `RuleConfig.UnmarshalJSON` accepts both old `"classification"` and new `"category"` keys in stored rules JSON.
 
@@ -278,9 +282,9 @@ Real-time structural limits in `internal/detect/safety.go`. All observe-only by 
 | **Single-pod (PostgreSQL)** | `postgres.url` set, no `redis` | PostgreSQL | none |
 | **Multi-pod** | `postgres.url` + `redis.url` | PostgreSQL (shared) | rate limit + SSE only |
 
-### Database Tables (20 tables, identical schema on both backends)
+### Database Tables (22 tables, identical schema on both backends)
 
-`servers`, `agents`, `rules`, `audit`, `compliance_scores`, `approvals`, `revocations`, `jti_cache`, `reviews`, `baselines`, `server_health`, `oauth_tokens`, `schema_version`, `providers`, `model_pricing`, `model_usage`, `model_aliases`, `model_config`, `provider_credentials`, `agent_compliance_scores`
+`servers`, `agents`, `rules`, `audit`, `compliance_scores`, `approvals`, `revocations`, `jti_cache`, `reviews`, `baselines`, `server_health`, `oauth_tokens`, `schema_version`, `providers`, `model_pricing`, `model_usage`, `model_aliases`, `model_config`, `provider_credentials`, `agent_compliance_scores`, `tool_overrides`, `tool_acknowledgments`
 
 ### SQL Dialect
 

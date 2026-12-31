@@ -20,17 +20,17 @@ export function TableHeader({ columns, template, align, borderTop = true }: {
   columns: string[]
   template: string
   /** Per-column text alignment. Defaults to 'left'. Sparse — undefined entries stay left-aligned. */
-  align?: (('left' | 'right') | undefined)[]
+  align?: (('left' | 'right' | 'center') | undefined)[]
   /** Show top border. Set false when table sits directly below a bordered element (tabs, search bar). Default true. */
   borderTop?: boolean
 }) {
   return (
     <div
-      className={`grid gap-3 text-[11px] font-medium text-muted-foreground uppercase tracking-wider px-5 py-2 border-b border-border bg-muted/30 ${borderTop ? 'border-t' : ''}`}
+      className={`grid gap-3 text-xs font-medium text-muted-foreground px-5 py-2 border-b border-border bg-muted/30 ${borderTop ? 'border-t' : ''}`}
       style={{ gridTemplateColumns: template, alignItems: 'center' }}
     >
       {columns.map((col, i) => (
-        <span key={i} style={align?.[i] === 'right' ? { textAlign: 'right' } : undefined}>{col}</span>
+        <span key={i} style={align?.[i] ? { textAlign: align[i] as any } : undefined}>{col}</span>
       ))}
     </div>
   )
@@ -89,12 +89,12 @@ export function SortableTableHeader({ columns, template, sortCol, sortAsc, onSor
   sortCol: string
   sortAsc: boolean
   onSort: (key: string) => void
-  align?: (('left' | 'right') | undefined)[]
+  align?: (('left' | 'right' | 'center') | undefined)[]
   borderTop?: boolean
 }) {
   return (
     <div
-      className={`grid gap-3 text-[11px] font-medium text-muted-foreground uppercase tracking-wider px-5 py-2 border-b border-border bg-muted/30 sticky top-0 z-[1] ${borderTop ? 'border-t' : ''}`}
+      className={`grid gap-3 text-xs font-medium text-muted-foreground px-5 py-2 border-b border-border bg-muted/30 sticky top-0 z-[1] ${borderTop ? 'border-t' : ''}`}
       style={{ gridTemplateColumns: template, alignItems: 'center' }}
     >
       {columns.map((col, i) => (
@@ -102,7 +102,7 @@ export function SortableTableHeader({ columns, template, sortCol, sortAsc, onSor
           key={col.key}
           onClick={() => onSort(col.key)}
           className="cursor-pointer select-none hover:text-foreground transition-colors"
-          style={align?.[i] === 'right' ? { textAlign: 'right' } : undefined}
+          style={align?.[i] ? { textAlign: align[i] as any } : undefined}
         >
           {col.label}
           {sortCol === col.key && <span className="ml-1 text-[10px]">{sortAsc ? '▲' : '▼'}</span>}

@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { Search, Download, ChevronRight, Layers, List } from 'lucide-react'
 import { fetchConsolidatedAudit, type ConsolidatedAuditParams } from '@/lib/api'
+import { useGatewayStore } from '@/stores/gateway-store'
 import type { Entry, PaginationCursor } from '@/lib/types'
 import { KnownFrameworks, KnownProviders } from '@/lib/types'
 import { groupEntriesByTurn } from '@/lib/audit-grouping'
@@ -42,11 +43,14 @@ function rangeToISO(range: TimeRange): string {
 type ViewMode = 'grouped' | 'flat'
 
 export function AuditHistory() {
+  const toolFilterSearch = useGatewayStore(s => s.toolFilterSearch)
+  const setToolFilterSearch = useGatewayStore(s => s.setToolFilterSearch)
   const [agent, setAgent] = useState('')
   const [framework, setFramework] = useState('')
   const [provider, setProvider] = useState('')
   const [callType, setCallType] = useState('')
   const [signal, setSignal] = useState('')
+  const [toolFilter, setToolFilter] = useState(toolFilterSearch || '')
   const [range, setRange] = useState<TimeRange>('24h')
   const [viewMode, setViewMode] = useState<ViewMode>('flat')
   const [results, setResults] = useState<Entry[] | null>(null)
@@ -57,6 +61,14 @@ export function AuditHistory() {
   // Client-side grouping by contextId
   const groups = useMemo(() => groupEntriesByTurn(results || []), [results])
 
+  // Consume tool filter from store (set by View Decisions button in tool catalog)
+  useEffect(() => {
+    if (toolFilterSearch) {
+      setToolFilter(toolFilterSearch)
+      setToolFilterSearch(null) // consume once
+    }
+  }, [toolFilterSearch])
+
   const runSearch = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -66,6 +78,7 @@ export function AuditHistory() {
         limit: 50,
       }
       if (agent) params.agent = agent
+      if (toolFilter) params.tool = toolFilter
       if (framework) params.framework = framework
       if (provider) params.provider = provider
       if (callType) params.callType = callType
@@ -83,7 +96,7 @@ export function AuditHistory() {
     } finally {
       setLoading(false)
     }
-  }, [agent, framework, provider, callType, signal, range])
+  }, [agent, toolFilter, framework, provider, callType, signal, range])
 
   const loadNext = useCallback(async () => {
     if (!cursor) return
@@ -94,6 +107,7 @@ export function AuditHistory() {
         cursor: btoa(JSON.stringify(cursor)),
       }
       if (agent) params.agent = agent
+      if (toolFilter) params.tool = toolFilter
       if (framework) params.framework = framework
       if (provider) params.provider = provider
       if (callType) params.callType = callType
@@ -137,6 +151,13 @@ export function AuditHistory() {
       <div className="shrink-0 px-3.5 py-2.5 border-b border-border flex gap-2 flex-wrap items-center">
         <Input className="h-8 w-[120px] text-xs" placeholder="Agent" value={agent}
           onChange={e => setAgent(e.target.value)} />
+        {toolFilter && (
+          <div className="h-8 flex items-center gap-1 px-2 rounded-md border border-border bg-muted/30 text-xs">
+            <span className="text-muted-foreground">Tool:</span>
+            <span className="font-mono text-foreground">{toolFilter}</span>
+            <button onClick={() => setToolFilter('')} className="ml-1 text-muted-foreground hover:text-foreground">×</button>
+          </div>
+        )}
 
         <Select value={framework || '__all__'} onValueChange={v => setFramework(v === '__all__' ? '' : v)}>
           <SelectTrigger className="h-8 w-auto min-w-[120px] text-xs">

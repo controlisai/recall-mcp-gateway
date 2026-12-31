@@ -14,12 +14,28 @@ import { AgentPanel } from './AgentPanel'
 type SubTab = 'live' | 'audit' | 'sequences'
 
 export function ActivityPage() {
-  const [subTab, setSubTab] = useState<SubTab>('live')
+  // Check if hash requests audit tab
+  const getInitialSubTab = (): SubTab => {
+    const hash = window.location.hash.slice(1)
+    if (hash === 'activity-audit') return 'audit'
+    return 'live'
+  }
+
+  const [subTab, setSubTab] = useState<SubTab>(getInitialSubTab())
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
-  const [toolSearch, setToolSearch] = useState<string | null>(null)
+  const toolFilterSearch = useGatewayStore(s => s.toolFilterSearch)
+  const setToolFilterSearch = useGatewayStore(s => s.setToolFilterSearch)
+  const [toolSearch, setToolSearch] = useState<string | null>(toolFilterSearch)
   const toggleDrawer = useCallback(() => setDrawerCollapsed(c => !c), [])
   const totalCount = useFeedStore(s => s.totalCount)
+
+  // Clear the global filter when leaving the page
+  useEffect(() => {
+    return () => {
+      setToolFilterSearch(null)
+    }
+  }, [])
   const [sequences, setSequences] = useState<SequenceAlert[]>([])
   const [dismissedSeqs, setDismissedSeqs] = useState<Set<number>>(new Set())
 

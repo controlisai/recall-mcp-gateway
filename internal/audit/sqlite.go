@@ -628,6 +628,10 @@ func buildDashboardWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 		clause += " AND server = ?"
 		args = append(args, filter.ServerID)
 	}
+	if filter.ToolID != "" {
+		clause += " AND tool = ?"
+		args = append(args, filter.ToolID)
+	}
 	if !filter.From.IsZero() {
 		clause += " AND timestamp >= ?"
 		args = append(args, filter.From.Format(time.RFC3339Nano))
@@ -818,6 +822,10 @@ func buildTimeWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 	if filter.ServerID != "" {
 		clause += " AND server = ?"
 		args = append(args, filter.ServerID)
+	}
+	if filter.ToolID != "" {
+		clause += " AND tool = ?"
+		args = append(args, filter.ToolID)
 	}
 	if !filter.From.IsZero() {
 		clause += " AND timestamp >= ?"

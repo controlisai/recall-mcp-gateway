@@ -533,6 +533,7 @@ export interface ConsolidatedAuditParams {
   framework?: string    // agent client: "claude-code", "n8n", "langchain", "unknown"
   provider?: string     // LLM provider: "openai", "anthropic", "ollama"
   agent?: string        // filter by agent ID
+  tool?: string         // filter by tool name
   signal?: string       // filter by signal name
   callType?: string     // "tool" or "model"
   limit?: number        // results per page (default 50)
@@ -546,6 +547,7 @@ export function fetchConsolidatedAudit(params: ConsolidatedAuditParams) {
   if (params.framework) qs.set('framework', params.framework)
   if (params.provider) qs.set('provider', params.provider)
   if (params.agent) qs.set('agent', params.agent)
+  if (params.tool) qs.set('tool', params.tool)
   if (params.signal) qs.set('signal', params.signal)
   if (params.callType) qs.set('callType', params.callType)
   if (params.limit) qs.set('limit', String(params.limit))

@@ -297,6 +297,25 @@ func (g *GatewayDB) createSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_model_usage_agent ON model_usage(agent_id);
 	CREATE INDEX IF NOT EXISTS idx_model_usage_model ON model_usage(model);
 	CREATE INDEX IF NOT EXISTS idx_model_usage_provider ON model_usage(provider);
+
+	CREATE TABLE IF NOT EXISTS tool_acknowledgments (
+		server TEXT NOT NULL,
+		tool   TEXT NOT NULL,
+		acknowledged_at TEXT NOT NULL,
+		PRIMARY KEY (server, tool)
+	);
+
+	CREATE TABLE IF NOT EXISTS tool_overrides (
+		server TEXT NOT NULL,
+		tool   TEXT NOT NULL,
+		risk_tier          TEXT DEFAULT '',
+		blast_radius       TEXT DEFAULT '',
+		reversible         TEXT DEFAULT '',
+		data_sensitivity   TEXT DEFAULT '',
+		authority_requirement TEXT DEFAULT '',
+		updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+		PRIMARY KEY (server, tool)
+	);
 	`
 	_, err := g.db.Exec(schema)
 	if err != nil {

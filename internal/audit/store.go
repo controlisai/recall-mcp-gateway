@@ -81,6 +81,7 @@ type StatsFilter struct {
 	To       time.Time
 	AgentID  string // optional — scope stats to one agent
 	ServerID string // optional — scope stats to one server
+	ToolID   string // optional — scope stats to one tool
 }
 
 // AuditStats holds aggregated audit statistics.

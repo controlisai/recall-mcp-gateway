@@ -219,6 +219,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		if filter.ServerID != "" && e.Server != filter.ServerID {
 			continue
 		}
+		if filter.ToolID != "" && e.Tool != filter.ToolID {
+			continue
+		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {
 			continue
 		}
@@ -323,6 +326,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 			continue
 		}
 		if filter.ServerID != "" && e.Server != filter.ServerID {
+			continue
+		}
+		if filter.ToolID != "" && e.Tool != filter.ToolID {
 			continue
 		}
 		if !filter.From.IsZero() && e.Timestamp.Before(filter.From) {

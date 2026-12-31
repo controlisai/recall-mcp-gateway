@@ -118,14 +118,17 @@ export interface ToolProfile {
   name: string
   server: string
   category: string
+  description?: string
   riskLevel?: string
   riskReasons?: string[]
   inputRisk?: string
+  errorRate?: number
   // Governance dimensions (Phase 3A)
   riskTier?: 'LOW' | 'SENSITIVE' | 'DESTRUCTIVE'
   blastRadius?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   reversible?: boolean
   dataSensitivity?: 'MINIMAL' | 'PII' | 'PHI'
+  authorityRequirement?: 'NONE' | 'CONDITIONAL' | 'ALWAYS'
 }
 
 export interface ToolAnnotation {

@@ -21,7 +21,10 @@ const sidebarStyle = {
 
 function getHashPage(): PageId {
   const hash = window.location.hash.slice(1)
+  // Handle subtab hashes like #activity-audit
+  const basePage = hash.split('-')[0]
   const valid: PageId[] = ['activity', 'insights', 'servers', 'models', 'agents', 'rules', 'settings', 'docs']
+  if (valid.includes(basePage as PageId)) return basePage as PageId
   if (valid.includes(hash as PageId)) return hash as PageId
   if (hash === 'discover') return 'activity'
   if (hash === 'understand') return 'insights'

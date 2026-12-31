@@ -242,3 +242,64 @@ Fields currently wired into the `srv` map (reference list — update this when a
 - Routing tab: Global default model + selection strategy + bulk assign
 - Provider Config: Discover Models, Allowed Models tags, API Keys credential list
 - Provider Operations: 3-category layout (USAGE / OPERATIONS / GOVERNANCE) with health strip, token breakdown with cache hit rate, 7-day cost trend chart, status/error breakdowns, circuit breaker, top agents/models with error rate + Sheet slide-ins, model rule coverage, recommendations
+
+### Tool Catalog UI
+
+**Tool Catalog Tab** (Server detail panel, third tab): Displays all MCP tools from a server with governance status and risk classification.
+
+**Governance Rule Display Logic:**
+
+When a tool is selected, the detail Sheet shows governance status as follows:
+
+1. **Explicit Rules (tool-specific or wildcard rules with tool !== '*'):**
+   - Shows "Matching Rules: N" with count badge
+   - Lists user-created rules that apply to this tool
+   - Button: "Review Rules →" navigates to `#rules` for editing
+
+2. **Default Rule Only (no explicit rules, only system default):**
+   - Shows "No explicit rules govern this tool. Only governed by default rule: ALLOW/BLOCK"
+   - Displays the global `defaultAction` setting (`allow` or `block`) from gateway config
+   - Color-coded: green for ALLOW, red for BLOCK
+   - Button: "Create Rule" navigates to `#rules` to add an explicit rule
+
+**Default Rule Semantics:**
+
+- Backend does NOT return the default rule in the `/admin/v1/rules` endpoint response
+- Frontend filters matching rules to exclude wildcard rules (`tool === '*'`)
+- When `explicitRules.length === 0`, the tool is explicitly ungoverned — only the default rule applies
+- Default rule is a system-wide fallback: if no explicit rule matches, the `defaultAction` determines the outcome
+- Note: Default ALLOW is permissive (may not be secure for sensitive tools); default BLOCK requires explicit rules for all tools
+
+**Tool Acknowledgment** (persisted to `tool_acknowledgments` table):
+
+- `POST /admin/v1/tools/acknowledge` — records that a user has reviewed an ungoverned tool
+  - Request: `{ tool: string, server: string }`
+  - Response: `{ status: "success", tool, server, acknowledged_at }`
+- `GET /admin/v1/tools/acknowledge/check?tool=X&server=Y` — checks acknowledgment status
+  - Response: `{ acknowledged: true, acknowledged_at }` or `{ acknowledged: false }`
+- Button appears only for ungoverned tools (no explicit rules)
+- After acknowledgment, button shows "✓ Acknowledged" and remains disabled
+- Acknowledgments survive gateway restarts (DB-persisted)
+
+**Tool Attribute Overrides** (persisted to `tool_overrides` table):
+
+The gateway auto-detects 5 governance attributes for each tool. Users can override any of these via the tool detail slide-in. Overrides persist to DB and survive both gateway restarts and server reconnects.
+
+- `POST /admin/v1/tools/override` — saves attribute overrides
+  - Request: `{ server, tool, riskTier?, blastRadius?, reversible?, dataSensitivity?, authorityRequirement? }`
+  - Validates values: riskTier (LOW/SENSITIVE/DESTRUCTIVE), blastRadius (LOW/MEDIUM/HIGH/CRITICAL), reversible ("true"/"false"), dataSensitivity (MINIMAL/PII/PHI), authorityRequirement (NONE/CONDITIONAL/ALWAYS)
+  - Response: `{ status: "success" }`
+  - Persists to DB and applies to in-memory profiler
+- `GET /admin/v1/tools/override/get?tool=X&server=Y` — loads saved overrides
+  - Response: `{ server, tool, riskTier, blastRadius, reversible, dataSensitivity, authorityRequirement, updatedAt }`
+- Overrides are re-applied after each `ProfileTools` call (server reconnect), so they survive re-profiling
+
+**Audit Stats Tool Filter:**
+
+- `GET /admin/v1/audit/stats?tool=X&from=T` — supports `tool` query parameter to scope stats to a single tool. Used by the tool detail slide-in to show real Decision History (24h).
+
+**Tool Detail Slide-In Actions:**
+
+- "Create Rule" / "Review Rules →" — closes slide-in, navigates to `#rules`, prefills tool/server in rule form via `createRuleContext` store
+- "View Decisions" — closes slide-in, navigates to `#activity-audit` with tool filter
+- "Acknowledge Ungoverned Risk" — appears only for ungoverned tools, persists acknowledgment

@@ -134,6 +134,21 @@ export function RulesEditor() {
     }
   }, [])
 
+  // Check for prefilled rule context from tool catalog slide-in
+  const createRuleContext = useGatewayStore(s => s.createRuleContext)
+  const setCreateRuleContext = useGatewayStore(s => s.setCreateRuleContext)
+  useEffect(() => {
+    if (createRuleContext) {
+      setForm(f => ({
+        ...f,
+        tool: createRuleContext.tool || '',
+        server: createRuleContext.server || '',
+      }))
+      setShowForm(true)
+      setCreateRuleContext(null) // consume once
+    }
+  }, [createRuleContext])
+
   // Derive default action from stored * rule (source of truth), fall back to SSE init value
   const defaultAction = useMemo(() => {
     const starRule = rules.find(r => r.tool === '*')
