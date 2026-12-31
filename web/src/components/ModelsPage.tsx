@@ -869,14 +869,14 @@ function ProviderOperations({ provider, circuitState }: {
             <div className="text-xs text-muted-foreground font-semibold mb-1">Selection Metrics</div>
             <div className="divide-y divide-border/50">
               <div className="flex items-center justify-between py-1.5 text-xs">
-                <span className="text-muted-foreground">Effective Cost/Token</span>
+                <span className="text-muted-foreground">Blended Cost/Token</span>
                 <span className="font-mono">{(() => {
                   const allTokens = inputTokens + outputTokens + cachedTokens
                   return allTokens > 0 ? `$${(totalCost / allTokens * 1_000_000).toFixed(2)}/M` : '—'
                 })()}</span>
               </div>
             </div>
-            <div className="text-[10px] text-muted-foreground mt-1">Blended rate across input, output, and cached tokens. Lower = better cache utilization.</div>
+            <div className="text-[10px] text-muted-foreground mt-1">Weighted average of input (${ inputTokens > 0 ? 'full rate' : '—'}), output, and cached (reduced rate) token costs.</div>
           </div>
         </div>
 
