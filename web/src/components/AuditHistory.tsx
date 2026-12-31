@@ -317,7 +317,7 @@ export function AuditHistory() {
                 align={[undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'right', 'right']}
                 borderTop={false}
               />
-              {results.map(e => (
+              {[...results].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()).map(e => (
                 <ConsolidatedAuditRow key={e.requestId} entry={e} />
               ))}
             </div>
