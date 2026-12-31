@@ -114,11 +114,11 @@ export function AuditHistory() {
 
   const exportCSV = useCallback(() => {
     if (!results || results.length === 0) return
-    const headers = ['timestamp', 'agent', 'framework', 'provider', 'callType', 'tool', 'decision', 'signals', 'inputTokens', 'outputTokens', 'cost', 'contextId']
+    const headers = ['timestamp', 'agent', 'framework', 'provider', 'callType', 'tool', 'decision', 'signals', 'inputTokens', 'outputTokens', 'cachedTokens', 'cost', 'contextId']
     const rows = results.map(e => [
       e.timestamp, e.agentId, e.frameworkType || '', e.provider || '', e.callType || 'tool', e.tool, e.decision,
       (e.signals || []).map(s => s.name).join(';'),
-      String(e.inputTokens || 0), String(e.outputTokens || 0), String(e.cost || 0),
+      String(e.inputTokens || 0), String(e.outputTokens || 0), String(e.cachedTokens || 0), String(e.cost || 0),
       e.contextId || '',
     ])
     const csv = [headers.join(','), ...rows.map(r => r.map(v => `"${v}"`).join(','))].join('\n')
@@ -242,7 +242,7 @@ export function AuditHistory() {
           frameworks[e.frameworkType || 'unknown'] = (frameworks[e.frameworkType || 'unknown'] || 0) + 1
           if (e.provider) providers[e.provider] = (providers[e.provider] || 0) + 1
           callTypes[e.callType || 'tool'] = (callTypes[e.callType || 'tool'] || 0) + 1
-          totalTokens += (e.inputTokens || 0) + (e.outputTokens || 0)
+          totalTokens += (e.inputTokens || 0) + (e.outputTokens || 0) + (e.cachedTokens || 0)
           totalCost += e.cost || 0
         }
         return (
@@ -276,7 +276,7 @@ export function AuditHistory() {
                 </span>
               ))}
             </span>
-            {totalTokens > 0 && <span>Total tokens: <strong className="text-foreground">{totalTokens}</strong></span>}
+            {totalTokens > 0 && <span>Total tokens: <strong className="text-foreground">{totalTokens >= 1_000_000 ? `${(totalTokens / 1_000_000).toFixed(1)}M` : totalTokens >= 1_000 ? `${(totalTokens / 1_000).toFixed(1)}K` : totalTokens}</strong></span>}
             {totalCost > 0 && <span>Total cost: <strong className="text-foreground">${totalCost.toFixed(4)}</strong></span>}
           </div>
         )
@@ -352,7 +352,7 @@ function ConsolidatedAuditRow({ entry }: { entry: Entry }) {
   })()
 
   const shortContextId = entry.contextId ? entry.contextId.slice(-8) : '—'
-  const tokens = (entry.inputTokens || 0) + (entry.outputTokens || 0)
+  const tokens = (entry.inputTokens || 0) + (entry.outputTokens || 0) + (entry.cachedTokens || 0)
   const cost = entry.cost ? `$${entry.cost.toFixed(4)}` : '—'
 
   return (
@@ -377,7 +377,7 @@ function ConsolidatedAuditRow({ entry }: { entry: Entry }) {
         ))}
         {!entry.signals?.length && <span className="text-muted-foreground">—</span>}
       </div>
-      <CellSecondary className="font-mono text-xs text-right">{tokens > 0 ? tokens : '—'}</CellSecondary>
+      <CellSecondary className="font-mono text-xs text-right">{tokens > 0 ? (tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : tokens >= 1_000 ? `${(tokens / 1_000).toFixed(1)}K` : tokens) : '—'}</CellSecondary>
       <CellSecondary className="font-mono text-xs text-right">{cost}</CellSecondary>
       <div title={entry.contextId} className="font-mono text-xs text-muted-foreground truncate">{shortContextId}</div>
     </TableRow>

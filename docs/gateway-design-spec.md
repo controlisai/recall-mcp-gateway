@@ -340,6 +340,7 @@ Model calls write to **two tables with distinct purposes**. Both MUST be populat
 3. **`model_usage` is the single source of truth** for usage summaries, trends, error breakdowns, and budget spend. Provider ops endpoints query ONLY `model_usage` — no audit fallback. If data is missing from `model_usage`, the fix is to ensure the handler writes there, not to query audit as a workaround.
 4. **Never merge the tables.** They serve different retention, query, and compliance needs.
 5. **`billing_mode` column** on `model_usage` enables filtering by `api-key` (operator pays) vs `subscription-passthrough` (client subscription covers cost). Dashboard provides All / API Key / Passthrough toggle.
+6. **Token data in audit is a denormalized copy** (`input_tokens`, `output_tokens`, `cached_tokens`, `cost` — 32 bytes/row). Kept for display performance: the audit feed, history table, SSE broadcast, search, and export all read from audit directly without joining `model_usage`. Cost: ~1MB/month per 1K daily calls. Alternative (JOIN on `request_id`) would require a new index + touching 6+ read paths + adding latency to real-time SSE. `model_usage` remains the authoritative metering source for budget, summaries, and trends.
 
 ## Audit Display & Governance Signals
 
