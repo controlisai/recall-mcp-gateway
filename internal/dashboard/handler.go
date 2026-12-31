@@ -42,7 +42,6 @@ type Handler struct {
 	latency  *baseline.LatencyTracker
 	version       string
 	defaultAction  string // "allow" or "block"
-	mcpHeaderMode  string // "passthrough", "generate", "managed"
 	tracingEnabled bool
 	tracingEndpoint string
 	metricsEnabled bool
@@ -116,9 +115,8 @@ func NewHandler(pool *upstream.Pool, auditor audit.AuditStore, profiler *detect.
 
 
 // SetModeConfig sets the gateway mode config for dashboard display.
-func (h *Handler) SetModeConfig(defaultAction, mcpHeaderMode string) {
+func (h *Handler) SetModeConfig(defaultAction string) {
 	h.defaultAction = defaultAction
-	h.mcpHeaderMode = mcpHeaderMode
 }
 
 // SetAuthConfig sets auth config for dashboard display.
@@ -137,8 +135,6 @@ func (h *Handler) SetAuthServerDetails(audience, jwksURL string, maxDepth int) {
 // UpdateSettingValue updates a single setting for the next SSE init.
 func (h *Handler) UpdateSettingValue(key, value string) {
 	switch key {
-	case "mcpHeaderMode":
-		h.mcpHeaderMode = value
 	case "approvalTtl":
 		h.approvalTtl = value
 	}
@@ -379,8 +375,17 @@ func (h *Handler) buildInitMessage() map[string]any {
 		if s.ServerEra != "" {
 			srv["server_era"] = s.ServerEra
 		}
+		if s.Description != "" {
+			srv["description"] = s.Description
+		}
 		if s.AuthType != "" {
 			srv["auth_type"] = s.AuthType
+		}
+		if s.InsecureSkipVerify {
+			srv["insecure_skip_verify"] = true
+		}
+		if s.HasCACert {
+			srv["has_ca_cert"] = true
 		}
 		if !s.LastReconnectAt.IsZero() {
 			srv["last_reconnect_at"] = s.LastReconnectAt
@@ -396,6 +401,50 @@ func (h *Handler) buildInitMessage() map[string]any {
 		if len(s.Events) > 0 {
 			srv["events"] = s.Events
 		}
+		// Server-reported identity
+		if s.ServerSelfName != "" {
+			srv["server_self_name"] = s.ServerSelfName
+		}
+		if s.ServerVersion != "" {
+			srv["server_version"] = s.ServerVersion
+		}
+		if s.ServerTitle != "" {
+			srv["server_title"] = s.ServerTitle
+		}
+		if s.ServerDescription != "" {
+			srv["server_description"] = s.ServerDescription
+		}
+		if s.ServerWebsiteURL != "" {
+			srv["server_website_url"] = s.ServerWebsiteURL
+		}
+		if s.ServerInstructions != "" {
+			srv["server_instructions"] = s.ServerInstructions
+		}
+		if s.ProtocolVersion != "" {
+			srv["protocol_version"] = s.ProtocolVersion
+		}
+		// Capabilities
+		if s.SupportsResources {
+			srv["supports_resources"] = true
+		}
+		if s.SupportsPrompts {
+			srv["supports_prompts"] = true
+		}
+		if s.SupportsLogging {
+			srv["supports_logging"] = true
+		}
+		if s.SupportsElicitation {
+			srv["supports_elicitation"] = true
+		}
+		if s.SupportsCompletions {
+			srv["supports_completions"] = true
+		}
+		if s.ResourceCount > 0 {
+			srv["resource_count"] = s.ResourceCount
+		}
+		if s.PromptCount > 0 {
+			srv["prompt_count"] = s.PromptCount
+		}
 		servers[i] = srv
 	}
 
@@ -408,9 +457,6 @@ func (h *Handler) buildInitMessage() map[string]any {
 	}
 	if h.defaultAction != "" {
 		msg["defaultAction"] = h.defaultAction
-	}
-	if h.mcpHeaderMode != "" {
-		msg["mcpHeaderMode"] = h.mcpHeaderMode
 	}
 	msg["tracingEnabled"] = h.tracingEnabled
 	if h.tracingEndpoint != "" {

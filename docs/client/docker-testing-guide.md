@@ -831,4 +831,4 @@ docker run -p 8090:8090 \
   controlisai/recall-mcp-gateway:latest
 ```
 
-All `${VAR}` references in YAML are expanded from the container's environment at startup.
+All `${VAR}` references in YAML are expanded from the container's environment. Server connection fields (URL, command, args, auth) are expanded at connection time — enabling fresh DNS resolution on reconnect. Global fields (admin key, postgres URL) are expanded at startup.

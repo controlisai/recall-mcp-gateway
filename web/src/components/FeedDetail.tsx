@@ -93,33 +93,15 @@ function ArgDiffSection({ agentId, tool }: { agentId: string; tool: string }) {
 export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensitive?: boolean }) {
   const isModel = entry.callType === 'model'
   const args = entry.arguments as Record<string, number | string | boolean | null | undefined> | undefined
-  const hasTokens = isModel && args && (args.input_tokens != null || args.output_tokens != null)
-  const outboundModel = isModel && args?.outbound_model ? String(args.outbound_model) : ''
+  // Use top-level Entry fields for outboundModel (prioritize), fall back to Arguments
+  const outboundModel = (isModel && entry.outboundModel) ? entry.outboundModel : (isModel && args?.outbound_model ? String(args.outbound_model) : '')
 
   return (
     <div
       onClick={e => e.stopPropagation()}
       className="mt-1.5 p-3 rounded-md border border-border"
     >
-      {/* Token Usage — model calls only */}
-      {hasTokens && args && (
-        <Section label="Usage">
-          <div className="flex items-center gap-4 text-xs font-mono">
-            {args.input_tokens != null && (
-              <span><span className="text-muted-foreground">Input:</span> {Number(args.input_tokens).toLocaleString()} tokens</span>
-            )}
-            {args.output_tokens != null && (
-              <span><span className="text-muted-foreground">Output:</span> {Number(args.output_tokens).toLocaleString()} tokens</span>
-            )}
-            {args.cached_tokens != null && Number(args.cached_tokens) > 0 && (
-              <span><span className="text-muted-foreground">Cached:</span> {Number(args.cached_tokens).toLocaleString()} tokens</span>
-            )}
-            {entry.costPerCall != null && entry.costPerCall > 0 && (
-              <span><span className="text-muted-foreground">Cost:</span> ${entry.costPerCall.toFixed(6)}</span>
-            )}
-          </div>
-        </Section>
-      )}
+      {/* Token usage shown in summary line — no duplicate here */}
 
       {/* Deployment name — model calls only, when outbound differs from canonical */}
       {outboundModel && (
@@ -201,7 +183,7 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
       <div className="text-[11px] font-mono text-muted-foreground mb-2">
         ID: {entry.requestId}
         {entry.mode && <> · Mode: {entry.mode}</>}
-        {entry.identitySource && <> · Identity: {entry.identitySource}</>}
+        {/* Identity shown as badge in summary — not repeated here */}
         {entry.protocolEra && <> · Era: {entry.protocolEra}</>}
         {entry.traceId && <> · Trace: {entry.traceId.slice(0, 16)}</>}
         {entry.callType === 'model' && <> · Role: {getCallLabel(entry)}</>}

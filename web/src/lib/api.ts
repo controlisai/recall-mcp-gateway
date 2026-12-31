@@ -91,6 +91,7 @@ export interface AgentConfig {
 
 export interface ServerConfig {
   name: string
+  description?: string
   url?: string
   transport?: string
   command?: string
@@ -112,9 +113,10 @@ export interface ServerConfig {
     clientKey?: string
     caCert?: string
     issuer?: string
+    insecureSkipVerify?: boolean
+    additionalHeaders?: Record<string, string>
   }
   serverType?: string
-  mcpHeaderMode?: string
   toolAnnotations?: Array<{
     tool: string
     title?: string
@@ -405,9 +407,17 @@ export interface UsageTrendPoint {
   cost_usd: number
 }
 
-export function fetchUsageTrend(period?: string) {
-  const q = period ? `?period=${period}` : ''
-  return apiFetch<{ trend: UsageTrendPoint[]; period: string }>(`/admin/v1/models/usage/trend${q}`)
+export function fetchUsageTrend(period?: string, provider?: string) {
+  const q = new URLSearchParams()
+  if (period) q.set('period', period)
+  if (provider) q.set('provider', provider)
+  const qs = q.toString()
+  return apiFetch<{ trend: UsageTrendPoint[]; period: string }>(`/admin/v1/models/usage/trend${qs ? '?' + qs : ''}`)
+}
+
+export function fetchModelErrorCategories(provider: string, from: string) {
+  const q = new URLSearchParams({ provider, from })
+  return apiFetch<{ categories: Record<string, number> }>(`/admin/v1/models/usage/errors?${q.toString()}`)
 }
 
 // --- Model Usage ---
@@ -416,17 +426,22 @@ export interface ModelUsageSummary {
   total_calls: number
   total_input_tokens: number
   total_output_tokens: number
+  total_cached_tokens: number
   total_cost_usd: number
-  by_agent?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
-  by_model?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
+  total_errors: number
+  avg_latency_ms: number
+  by_status?: Record<string, number>
+  by_agent?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number; errors: number }>
+  by_model?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number; errors: number }>
   by_provider?: Record<string, { calls: number; input_tokens: number; output_tokens: number; cost_usd: number }>
 }
 
-export function fetchModelUsageSummary(params?: { agent?: string; provider?: string; from?: string }) {
+export function fetchModelUsageSummary(params?: { agent?: string; provider?: string; from?: string; billing_mode?: string }) {
   const q = new URLSearchParams()
   if (params?.agent) q.set('agent', params.agent)
   if (params?.provider) q.set('provider', params.provider)
   if (params?.from) q.set('from', params.from)
+  if (params?.billing_mode) q.set('billing_mode', params.billing_mode)
   const qs = q.toString()
   return apiFetch<ModelUsageSummary>(`/admin/v1/models/usage/summary${qs ? '?' + qs : ''}`)
 }
@@ -443,6 +458,14 @@ export interface TopToolStat {
   name: string
   count: number
   server: string
+  errors?: number
+}
+
+export interface TopSignalToolStat {
+  tool: string
+  server: string
+  category: string
+  count: number
 }
 
 export interface HourlyBucket {
@@ -463,14 +486,23 @@ export interface AuditStatsResponse {
   errorCount: number
   hourlyActivity: HourlyBucket[] | null
   byOutcome?: Record<string, number>
+  topSignalTools?: TopSignalToolStat[] | null
 }
 
-export function fetchAuditStats(from: string, agentId?: string, serverId?: string) {
+export function fetchAuditStats(from: string, agentId?: string, serverId?: string, to?: string) {
   const qs = new URLSearchParams()
   qs.set('from', from)
   if (agentId) qs.set('agent', agentId)
   if (serverId) qs.set('server', serverId)
+  if (to) qs.set('to', to)
   return apiFetch<AuditStatsResponse>(`/admin/v1/audit/stats?${qs.toString()}`)
+}
+
+export function fetchErrorCategories(server: string, from: string) {
+  const qs = new URLSearchParams()
+  qs.set('server', server)
+  qs.set('from', from)
+  return apiFetch<{ categories: Record<string, number> }>(`/admin/v1/audit/stats/errors?${qs.toString()}`)
 }
 
 export interface AuditSearchParams {
@@ -498,7 +530,8 @@ export function fetchAuditSearch(params: AuditSearchParams) {
 }
 
 export interface ConsolidatedAuditParams {
-  framework?: string    // "anthropic", "openai", "ollama", etc.
+  framework?: string    // agent client: "claude-code", "n8n", "langchain", "unknown"
+  provider?: string     // LLM provider: "openai", "anthropic", "ollama"
   agent?: string        // filter by agent ID
   signal?: string       // filter by signal name
   callType?: string     // "tool" or "model"
@@ -511,6 +544,7 @@ export interface ConsolidatedAuditParams {
 export function fetchConsolidatedAudit(params: ConsolidatedAuditParams) {
   const qs = new URLSearchParams()
   if (params.framework) qs.set('framework', params.framework)
+  if (params.provider) qs.set('provider', params.provider)
   if (params.agent) qs.set('agent', params.agent)
   if (params.signal) qs.set('signal', params.signal)
   if (params.callType) qs.set('callType', params.callType)
@@ -1145,4 +1179,30 @@ export function fetchServerCorrelations(serverName: string) {
 
 export function fetchDecisionQualitySummary() {
   return apiFetch<DecisionQualitySummary>('/admin/v1/evals/decision-quality-summary')
+}
+
+// --- Server Resources and Prompts ---
+
+export interface McpResource {
+  uri: string
+  name: string
+  title?: string
+  description?: string
+  mimeType?: string
+  size?: number
+}
+
+export interface McpPrompt {
+  name: string
+  title?: string
+  description?: string
+  arguments?: Array<{ name: string; title?: string; description?: string; required?: boolean }>
+}
+
+export function fetchServerResources(name: string) {
+  return apiFetch<{ resources: McpResource[] }>(`/admin/v1/servers/resources/${encodeURIComponent(name)}`)
+}
+
+export function fetchServerPrompts(name: string) {
+  return apiFetch<{ prompts: McpPrompt[] }>(`/admin/v1/servers/prompts/${encodeURIComponent(name)}`)
 }

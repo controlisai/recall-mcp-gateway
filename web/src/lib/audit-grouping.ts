@@ -69,7 +69,7 @@ export function groupEntriesByTurn(entries: Entry[]): TurnGroup[] {
     groups.push({
       contextId,
       entries: bucket,
-      frameworkType: primaryEntry.frameworkType || 'calls',
+      frameworkType: primaryEntry.frameworkType || 'unknown',
       agentId: primaryEntry.agentId,
       model: primaryEntry.model || '',
       firstTimestamp: bucket[0].timestamp,

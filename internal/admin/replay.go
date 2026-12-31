@@ -65,7 +65,7 @@ func ReplayHandler(deps ReplayDeps) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 
-		result, err := deps.Pool.CallTool(ctx, original.Tool, args)
+		result, err := deps.Pool.CallTool(ctx, original.Tool, args, nil)
 
 		w.Header().Set("Content-Type", "application/json")
 

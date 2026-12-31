@@ -198,12 +198,19 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	}
 	type toolAcc struct {
 		count  int64
+		errors int64
 		server string
+	}
+	type signalToolKey struct {
+		tool     string
+		server   string
+		category string
 	}
 	dashAgents := make(map[string]*agentAcc)
 	dashTools := make(map[string]*toolAcc)
 	dashUniqueTools := make(map[string]bool)
 	dashUniqueAgents := make(map[string]bool)
+	signalToolCounts := make(map[signalToolKey]int64)
 
 	for _, e := range l.recent {
 		if filter.AgentID != "" && e.AgentID != filter.AgentID {
@@ -243,6 +250,7 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		for _, sig := range e.Signals {
 			if sig.Category == "pii" || sig.Category == "credential" || sig.Category == "destructive" {
 				signalCounts[sig.Category]++
+				signalToolCounts[signalToolKey{tool: e.Tool, server: e.Server, category: sig.Category}]++
 			}
 		}
 		// Top agents
@@ -264,6 +272,9 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 				dashTools[e.Tool] = ta
 			}
 			ta.count++
+			if e.IsError {
+				ta.errors++
+			}
 			dashUniqueTools[e.Tool] = true
 		}
 	}
@@ -292,7 +303,7 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 	// Build top tools sorted
 	topTools := make([]TopToolStat, 0, len(dashTools))
 	for name, t := range dashTools {
-		topTools = append(topTools, TopToolStat{Name: name, Count: t.count, Server: t.server})
+		topTools = append(topTools, TopToolStat{Name: name, Count: t.count, Server: t.server, Errors: t.errors})
 	}
 	for i := 0; i < len(topTools); i++ {
 		for j := i + 1; j < len(topTools); j++ {
@@ -346,6 +357,22 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		}
 	}
 
+	// Build top signal tools sorted
+	topSignalTools := make([]TopSignalToolStat, 0, len(signalToolCounts))
+	for key, cnt := range signalToolCounts {
+		topSignalTools = append(topSignalTools, TopSignalToolStat{Tool: key.tool, Server: key.server, Category: key.category, Count: cnt})
+	}
+	for i := 0; i < len(topSignalTools); i++ {
+		for j := i + 1; j < len(topSignalTools); j++ {
+			if topSignalTools[j].Count > topSignalTools[i].Count {
+				topSignalTools[i], topSignalTools[j] = topSignalTools[j], topSignalTools[i]
+			}
+		}
+	}
+	if len(topSignalTools) > 5 {
+		topSignalTools = topSignalTools[:5]
+	}
+
 	return AuditStats{
 		TotalCount:     total,
 		ByAgent:        mapToBuckets(agentCounts),
@@ -363,6 +390,7 @@ func (l *Logger) Stats(filter StatsFilter) AuditStats {
 		UniqueTools:    int64(len(dashUniqueTools)),
 		UniqueAgents:   int64(len(dashUniqueAgents)),
 		HourlyActivity: hourly,
+		TopSignalTools: topSignalTools,
 	}
 }
 
@@ -417,6 +445,35 @@ func (l *Logger) Purge() error {
 	l.recent = nil
 	l.mu.Unlock()
 	return nil
+}
+
+// ErrorCategories returns error counts grouped by error category.
+func (l *Logger) ErrorCategories(server string, from time.Time) map[string]int64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	cats := map[string]int64{
+		"timeout": 0, "auth_error": 0, "network": 0,
+		"circuit_open": 0, "session_error": 0, "application_error": 0,
+	}
+	pseudoAgents := map[string]bool{"system": true, "anonymous": true, "unauthorized": true}
+	for _, e := range l.recent {
+		if !e.IsError {
+			continue
+		}
+		if pseudoAgents[e.AgentID] || e.Tool == "(server-lifecycle)" {
+			continue
+		}
+		if server != "" && e.Server != server {
+			continue
+		}
+		if !from.IsZero() && e.Timestamp.Before(from) {
+			continue
+		}
+		if e.ErrorCategory != "" {
+			cats[e.ErrorCategory]++
+		}
+	}
+	return cats
 }
 
 // Close closes the underlying writer if it implements io.Closer.

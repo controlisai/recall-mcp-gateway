@@ -28,16 +28,52 @@ func TestCostCalculator_CachedTokens(t *testing.T) {
 		{Model: "gpt-4o", ProviderType: "openai", InputPerMillion: 2.50, OutputPerMillion: 10.00, CachedPerMillion: 1.25},
 	})
 
-	usage := &Usage{PromptTokens: 1000, CompletionTokens: 500, CachedTokens: 400}
+	// PromptTokens is NORMALIZED: 600 = new non-cached input (original 1000 total - 400 cached)
+	usage := &Usage{PromptTokens: 600, CompletionTokens: 500, CachedTokens: 400}
 	cost := calc.Calculate("gpt-4o", "openai", usage)
 
-	// input: (1000-400) * 2.50/1M = 0.0015
+	// input: 600 * 2.50/1M = 0.0015
 	// cached: 400 * 1.25/1M = 0.0005
 	// output: 500 * 10.00/1M = 0.005
 	// total: 0.007
 	expected := 0.007
 	if math.Abs(cost-expected) > 0.0001 {
 		t.Errorf("Calculate() = %f, want %f", cost, expected)
+	}
+}
+
+func TestNormalizeForCost_OpenAI(t *testing.T) {
+	// OpenAI returns prompt_tokens=1000 (total), prompt_tokens_details.cached_tokens=400
+	usage := &Usage{
+		PromptTokens:        1000,
+		CompletionTokens:    500,
+		PromptTokensDetails: &PromptTokensDetails{CachedTokens: 400},
+	}
+	usage.NormalizeForCost()
+
+	if usage.PromptTokens != 600 {
+		t.Errorf("PromptTokens = %d, want 600 (1000 - 400 cached)", usage.PromptTokens)
+	}
+	if usage.CachedTokens != 400 {
+		t.Errorf("CachedTokens = %d, want 400", usage.CachedTokens)
+	}
+}
+
+func TestNormalizeForCost_Anthropic(t *testing.T) {
+	// Anthropic returns input_tokens=1 (non-cached), cache_read_input_tokens=445039
+	// CachedTokens is already set directly — NormalizeForCost should be a no-op
+	usage := &Usage{
+		PromptTokens:     1,
+		CompletionTokens: 293,
+		CachedTokens:     445039,
+	}
+	usage.NormalizeForCost()
+
+	if usage.PromptTokens != 1 {
+		t.Errorf("PromptTokens = %d, want 1 (Anthropic non-cached input unchanged)", usage.PromptTokens)
+	}
+	if usage.CachedTokens != 445039 {
+		t.Errorf("CachedTokens = %d, want 445039", usage.CachedTokens)
 	}
 }
 

@@ -43,7 +43,8 @@ func (h *ConsolidationHandler) SetAuth(adminKey string, sessionValidator func(r 
 // Query parameters:
 //   - cursor: pagination cursor (base64-encoded JSON, omit for first page)
 //   - limit: results per page (1-500, default 50)
-//   - framework: filter by framework (anthropic, openai, ollama, claude-code, n8n, langchain)
+//   - framework: filter by agent framework (claude-code, n8n, langchain, unknown)
+//   - provider: filter by LLM provider (openai, anthropic, ollama)
 //   - agent: filter by agent ID
 //   - signal: filter by signal name (pii_detected, credential_exposure, etc)
 //   - callType: filter by call type ("tool" or "model")
@@ -65,6 +66,7 @@ func (h *ConsolidationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	cursorStr := r.URL.Query().Get("cursor")
 	limitStr := r.URL.Query().Get("limit")
 	framework := r.URL.Query().Get("framework")
+	provider := r.URL.Query().Get("provider")
 	agentID := r.URL.Query().Get("agent")
 	signal := r.URL.Query().Get("signal")
 	callType := r.URL.Query().Get("callType")  // "tool" or "model"
@@ -72,7 +74,7 @@ func (h *ConsolidationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	toStr := r.URL.Query().Get("to")
 
 	// Validate query parameters
-	if validationErr := validateQueryParams(framework, agentID, signal, callType); validationErr != "" {
+	if validationErr := validateQueryParams(framework, provider, agentID, signal, callType); validationErr != "" {
 		http.Error(w, `{"error":"bad request","message":"`+validationErr+`"}`, http.StatusBadRequest)
 		if h.log != nil {
 			h.log.Warn("audit consolidation rejected: invalid query params", "component", "admin", "reason", validationErr)
@@ -132,6 +134,10 @@ func (h *ConsolidationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	for _, e := range entries {
 		// Skip if framework doesn't match (and filter is set)
 		if framework != "" && e.FrameworkType != framework {
+			continue
+		}
+		// Skip if provider doesn't match (and filter is set)
+		if provider != "" && e.Provider != provider {
 			continue
 		}
 		// Skip if callType doesn't match (and filter is set)
@@ -239,19 +245,18 @@ func (h *ConsolidationHandler) checkAuth(w http.ResponseWriter, r *http.Request)
 
 // validateQueryParams validates all query parameters to prevent injection/fuzzing.
 // Returns error string if validation fails, empty string if valid.
-func validateQueryParams(framework, agentID, signal, callType string) string {
-	// framework: must be empty or one of known values
+func validateQueryParams(framework, provider, agentID, signal, callType string) string {
+	// framework: must be empty or one of known framework values (backward compat accepts provider values too)
 	if framework != "" {
-		allowed := map[string]bool{
-			"anthropic":  true,
-			"openai":     true,
-			"ollama":     true,
-			"claude-code": true,
-			"n8n":        true,
-			"langchain":  true,
-		}
-		if !allowed[framework] {
+		if !audit.KnownFrameworkSet[framework] {
 			return "invalid framework parameter"
+		}
+	}
+
+	// provider: must be empty or one of known provider values
+	if provider != "" {
+		if !audit.KnownProviderSet[provider] {
+			return "invalid provider parameter"
 		}
 	}
 

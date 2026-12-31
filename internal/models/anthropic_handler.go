@@ -3,7 +3,6 @@ package models
 import (
 	"bufio"
 	"compress/gzip"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/controlisai/recall-mcp-gateway/internal/audit/framework"
 )
 
 const defaultAnthropicUpstream = "https://api.anthropic.com"
@@ -188,6 +189,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 								code = http.StatusForbidden
 							}
 							emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "budget_exceeded", "", identitySource, start, nil)
+							recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, nil, "budget_exceeded")
 							anthropicError(w, code, "rate_limit_error", "agent budget exceeded")
 							return
 						}
@@ -202,6 +204,7 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 				if !ac.HasModelAccess("anthropic", inspect.Model) {
 					msg := buildModelBlockMessage(ac, inspect.Model)
 					emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "blocked", msg, identitySource, start, nil)
+					recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, nil, "blocked")
 					anthropicError(w, http.StatusForbidden, "permission_error", msg)
 					return
 				}
@@ -214,11 +217,13 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			decision := deps.Rules.EvaluateModel(agentID, inspect.Model, providerName, "")
 			if decision.Action == "block" {
 				emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "blocked", decision.Reason, identitySource, start, nil)
+				recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, nil, "blocked")
 				anthropicError(w, http.StatusForbidden, "permission_error", fmt.Sprintf("blocked: %s", decision.Reason))
 				return
 			}
 			if decision.Action == "rate_limited" {
 				emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "rate_limited", decision.Reason, identitySource, start, nil)
+				recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, nil, "rate_limited")
 				anthropicError(w, http.StatusTooManyRequests, "rate_limit_error", fmt.Sprintf("rate limited: %s", decision.Reason))
 				return
 			}
@@ -360,11 +365,23 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		}
 
 		// Phase 1: Extract framework metadata for consolidated audit display
-		frameworkType := "claude-code"
-		contextID, groupingType, isSystemCall, _ := extractAnthropicFrameworkMetadataLocal(body)
-		retrySeq := trackRetrySequence(agentID, contextID)
+		// Detect agent framework from client signals (provider is set separately)
+		frameworkType := "unknown"
+		if r.Header.Get("X-Claude-Code-Session-Id") != "" {
+			frameworkType = "claude-code"
+		}
+		fctx := framework.ParseAnthropicContext(body)
+		retrySeq := trackRetrySequence(agentID, fctx.ContextID)
 
-		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, &anthropicAuditData{
+		// Layered session identity for cross-call grouping
+		auditSessionID := ""
+		if sessionID != "" {
+			auditSessionID = sessionID // Priority 1: Claude Code session header
+		} else {
+			auditSessionID = "agent:" + agentID // Priority 3: agent (userId not in this path)
+		}
+
+		auditData := &anthropicAuditData{
 			latencyMs:       latencyMs,
 			costUSD:         costUSD,
 			usage:           usage,
@@ -375,11 +392,20 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 			promptPreview:   promptPreview,
 			responsePreview: responsePreview,
 			frameworkType:   frameworkType,
-			contextID:       contextID,
-			groupingType:    groupingType,
-			isSystemCall:    isSystemCall,
+			sessionID:       auditSessionID,
+			contextID:       fctx.ContextID,
+			groupingType:    fctx.GroupingType,
+			isSystemCall:    fctx.IsSystemCall,
 			retrySequence:   retrySeq,
-		})
+		}
+		emitAnthropicEvent(deps, requestID, agentID, inspect.Model, decision, "", identitySource, start, auditData)
+
+		// Record to model_usage table for budget enforcement + usage dashboards
+		usageStatus := "success"
+		if resp.StatusCode >= 400 {
+			usageStatus = "error"
+		}
+		recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, auditData, usageStatus)
 	})
 }
 
@@ -592,17 +618,28 @@ func extractAnthropicMessageText(rawMsg json.RawMessage) string {
 	return ""
 }
 
-// extractLastUserMessage finds the last user-role message and returns first `limit` chars
+// extractLastUserMessage finds the last user-role message and returns first `limit` chars.
+// Skips synthetic messages injected by Claude Code (system-reminder, local-command) since
+// those are framework scaffolding, not actual user input.
 func extractLastUserMessage(msgs []json.RawMessage, limit int) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		var msg struct{ Role string `json:"role"` }
-		if json.Unmarshal(msgs[i], &msg) == nil && msg.Role == "user" {
-			text := extractAnthropicMessageText(msgs[i])
-			if limit > 0 && len(text) > limit {
-				return text[:limit] + "…"
-			}
-			return text
+		if json.Unmarshal(msgs[i], &msg) != nil || msg.Role != "user" {
+			continue
 		}
+		text := extractAnthropicMessageText(msgs[i])
+		trimmed := strings.TrimSpace(text)
+		// Skip Claude Code injected blocks that aren't real user input
+		if strings.HasPrefix(trimmed, "<system-reminder>") ||
+			strings.HasPrefix(trimmed, "<local-command") ||
+			strings.HasPrefix(trimmed, "<command-name>") ||
+			strings.HasPrefix(trimmed, "<task-notification>") {
+			continue
+		}
+		if limit > 0 && len(text) > limit {
+			return text[:limit] + "…"
+		}
+		return text
 	}
 	return ""
 }
@@ -919,10 +956,48 @@ type anthropicAuditData struct {
 	responsePreview string
 	// Phase 1: Framework metadata for multi-framework audit display
 	frameworkType   string // "claude-code"
+	sessionID       string // layered session identity for feed grouping
 	contextID       string // grouping key (system hash + turn)
 	groupingType    string // "conversation_turn"
 	isSystemCall    bool   // true for internal retries/cache checks
 	retrySequence   int    // 0=first, 1+=retry, -1=not applicable
+}
+
+// recordAnthropicUsage writes a ModelUsageRecord for Anthropic model calls.
+// Called for both success and error/blocked paths to ensure budget enforcement
+// and usage dashboards see all Anthropic traffic.
+func recordAnthropicUsage(deps AnthropicPassthroughDeps, requestID, agentID, model string, streaming bool, start time.Time, data *anthropicAuditData, status string) {
+	if deps.UsageStore == nil {
+		return
+	}
+	billingMode := "api-key"
+	if data != nil && data.billingMode != "" {
+		billingMode = data.billingMode
+	}
+	record := &ModelUsageRecord{
+		Timestamp:        start,
+		RequestID:        requestID,
+		AgentID:          agentID,
+		Provider:         "anthropic",
+		Model:            model,
+		RequestedModel:   model, // Anthropic passthrough doesn't remap models
+		Streaming:        streaming,
+		Status:           status,
+		BillingMode:      billingMode,
+	}
+	if data != nil {
+		record.LatencyMs = data.latencyMs
+		record.EstimatedCostUSD = data.costUSD
+		if data.usage != nil {
+			record.InputTokens = data.usage.PromptTokens
+			record.OutputTokens = data.usage.CompletionTokens
+			record.CachedTokens = data.usage.CachedTokens
+		}
+		if data.isError {
+			record.ErrorMessage = data.outcomeStatus
+		}
+	}
+	deps.UsageStore.RecordModelUsage(record) //nolint:errcheck
 }
 
 func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model, decision, reason, identitySource string, start time.Time, data *anthropicAuditData) {
@@ -950,6 +1025,7 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 		event.ResponsePreview = data.responsePreview
 		// Phase 1: Pass framework metadata through event
 		event.FrameworkType = data.frameworkType
+		event.SessionID = data.sessionID
 		event.ContextID = data.contextID
 		event.GroupingType = data.groupingType
 		event.IsSystemCall = data.isSystemCall
@@ -965,43 +1041,6 @@ func emitAnthropicEvent(deps AnthropicPassthroughDeps, requestID, agentID, model
 	slog.Debug("anthropic passthrough", "component", "models",
 		"agent", agentID, "model", model, "decision", decision,
 		"identity", identitySource, "latency", event.LatencyMs)
-}
-
-// extractAnthropicFrameworkMetadataLocal extracts framework context from the request body for multi-framework audit display.
-// Returns: contextID (hash), groupingType, isSystemCall (internal), retrySequence.
-// contextID is derived from system prompt + last user message text, so all calls within
-// the same conversation turn (same user input) share the same contextID.
-// isSystemCall is true when the last user message is unchanged from a previous call
-// (indicates an internal retry or cache check, not new user input).
-func extractAnthropicFrameworkMetadataLocal(body []byte) (string, string, bool, int) {
-	var req struct {
-		System   json.RawMessage   `json:"system"`
-		Messages []json.RawMessage `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		return "", "conversation_turn", false, 0
-	}
-
-	// Find the last user message text for contextID hashing
-	lastUserText := extractLastUserMessage(req.Messages, 0)
-
-	// Generate contextID: hash of system prompt + last user message
-	// This groups all calls within the same conversation turn together
-	hash := sha256.New()
-	if len(req.System) > 0 {
-		hash.Write(req.System[:min(len(req.System), 1024)])
-	}
-	if lastUserText != "" {
-		hash.Write([]byte(lastUserText[:min(len(lastUserText), 512)]))
-	}
-	contextID := fmt.Sprintf("ctx-%x", hash.Sum(nil))[:20]
-
-	// If no user messages at all, this is a system/internal call
-	if lastUserText == "" {
-		return contextID, "conversation_turn", true, 0
-	}
-
-	return contextID, "conversation_turn", false, 0
 }
 
 // trackRetrySequence detects if this call is a retry within the same conversation turn.

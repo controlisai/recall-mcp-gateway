@@ -37,8 +37,9 @@ type Entry struct {
 	CallType          string         `json:"callType,omitempty"`          // "tool" (default), "model" — distinguishes MCP tool calls from LLM model calls
 	OutcomeStatus     string         `json:"outcomeStatus,omitempty"`     // SUCCESS, FAILURE, ERROR, or "" (not applicable — blocked/deferred calls)
 
-	// Framework metadata (Phase 1: multi-framework audit display)
-	FrameworkType string `json:"frameworkType,omitempty"` // "claude-code", "openai", "ollama", "n8n", "langchain"
+	// Framework metadata — agent client identity (not provider, which is in the Provider field)
+	FrameworkType string `json:"frameworkType,omitempty"` // "claude-code", "n8n", "langchain", "unknown"
+	SessionID     string `json:"sessionId,omitempty"`     // layered session identity for feed grouping
 	ContextID     string `json:"contextId,omitempty"`     // grouping key: system hash, turn ID, DAG node, agent step
 	GroupingType  string `json:"groupingType,omitempty"`  // "conversation_turn", "dag_node", "agent_step"
 	IsSystemCall  bool   `json:"isSystemCall,omitempty"`  // true for internal retries, cache checks, background ops
@@ -56,6 +57,47 @@ type Entry struct {
 	ResponsePreview    string `json:"responsePreview,omitempty"`    // first 200 chars of response
 	BillingMode        string `json:"billingMode,omitempty"`        // "subscription-passthrough", "api-key"
 }
+
+// LabeledValue is a value with its display label, used for providers and frameworks.
+type LabeledValue struct {
+	Value string
+	Label string
+}
+
+// KnownProviders is the canonical list of LLM provider identities.
+// These identify which model API was called (the LLM backend).
+var KnownProviders = []LabeledValue{
+	{"openai", "OpenAI"},
+	{"anthropic", "Anthropic"},
+	{"ollama", "Ollama"},
+}
+
+// KnownFrameworks is the canonical list of agent framework/client identities.
+// These identify which tool/orchestrator made the call (the caller).
+var KnownFrameworks = []LabeledValue{
+	{"claude-code", "Claude Code"},
+	{"n8n", "n8n"},
+	{"langchain", "LangChain"},
+	{"unknown", "Unknown"},
+}
+
+// KnownProviderSet is a precomputed set of valid provider values for O(1) validation.
+var KnownProviderSet = func() map[string]bool {
+	m := make(map[string]bool, len(KnownProviders))
+	for _, p := range KnownProviders {
+		m[p.Value] = true
+	}
+	return m
+}()
+
+// KnownFrameworkSet is a precomputed set of valid framework values for O(1) validation.
+var KnownFrameworkSet = func() map[string]bool {
+	m := make(map[string]bool, len(KnownFrameworks))
+	for _, f := range KnownFrameworks {
+		m[f.Value] = true
+	}
+	return m
+}()
 
 // SignalEntry is a signal attached to an audit entry.
 type SignalEntry struct {

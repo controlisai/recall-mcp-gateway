@@ -1300,7 +1300,7 @@ func TestUsageTrend(t *testing.T) {
 	})
 
 	from := time.Now().UTC().AddDate(0, 0, -1).Format(time.RFC3339)
-	trend, err := db.ModelUsageTrend(from)
+	trend, err := db.ModelUsageTrend(from, "")
 	if err != nil {
 		t.Fatal(err)
 	}

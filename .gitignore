@@ -53,3 +53,6 @@ coverage.html
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Plan documents (local only, not tracked in git)
+docs/plan-*.md

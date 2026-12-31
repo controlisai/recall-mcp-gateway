@@ -118,11 +118,44 @@ type Choice struct {
 }
 
 // Usage holds token counts from the provider response.
+// PromptTokensDetails holds nested token details from OpenAI's response.
+type PromptTokensDetails struct {
+	CachedTokens int `json:"cached_tokens"`
+}
+
+// Usage holds token counts from a model call. After parsing, PromptTokens is ALWAYS
+// normalized to mean "new, non-cached input tokens" (billable at input rate).
+// CachedTokens is ALWAYS the cached portion (billable at reduced cache rate).
+// Normalization happens at the provider adapter boundary — see NormalizeForCost().
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
-	CachedTokens     int `json:"cached_tokens,omitempty"`
+	PromptTokens        int                   `json:"prompt_tokens"`
+	CompletionTokens    int                   `json:"completion_tokens"`
+	TotalTokens         int                   `json:"total_tokens"`
+	CachedTokens        int                   `json:"cached_tokens,omitempty"`
+	PromptTokensDetails *PromptTokensDetails  `json:"prompt_tokens_details,omitempty"`
+}
+
+// NormalizeForCost ensures PromptTokens means "new non-cached input" and CachedTokens
+// is populated, regardless of which provider returned the data.
+//
+// - Anthropic: input_tokens is already non-cached, cache_read_input_tokens is separate → no-op
+// - OpenAI: prompt_tokens includes cached, prompt_tokens_details.cached_tokens is the cache count
+//   → subtract cached from prompt, populate CachedTokens
+//
+// Call this after JSON unmarshal, before cost calculation or DB storage.
+func (u *Usage) NormalizeForCost() {
+	if u == nil {
+		return
+	}
+	// Extract cached tokens from OpenAI's nested details if present and CachedTokens not already set
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 && u.CachedTokens == 0 {
+		u.CachedTokens = u.PromptTokensDetails.CachedTokens
+		// OpenAI's prompt_tokens includes cached — subtract to get new input only
+		u.PromptTokens = u.PromptTokens - u.CachedTokens
+		if u.PromptTokens < 0 {
+			u.PromptTokens = 0
+		}
+	}
 }
 
 // ChatCompletionChunk is a single streaming chunk (SSE data).
@@ -162,6 +195,7 @@ type ModelUsageRecord struct {
 	Streaming        bool      `json:"streaming"`
 	Status           string    `json:"status"` // success, error, blocked, rate_limited
 	ErrorMessage     string    `json:"error_message,omitempty"`
+	BillingMode      string    `json:"billing_mode,omitempty"` // "api-key" or "subscription-passthrough"
 }
 
 // ModelPricing holds per-model pricing information.
@@ -177,13 +211,17 @@ type ModelPricing struct {
 
 // UsageSummary holds aggregated usage statistics.
 type UsageSummary struct {
-	TotalCalls       int     `json:"total_calls"`
-	TotalInputTokens int64   `json:"total_input_tokens"`
-	TotalOutputTokens int64  `json:"total_output_tokens"`
-	TotalCostUSD     float64 `json:"total_cost_usd"`
-	ByAgent          map[string]*AgentUsageSummary   `json:"by_agent,omitempty"`
-	ByModel          map[string]*ModelUsageSummary   `json:"by_model,omitempty"`
-	ByProvider       map[string]*ProviderUsageSummary `json:"by_provider,omitempty"`
+	TotalCalls        int                              `json:"total_calls"`
+	TotalInputTokens  int64                            `json:"total_input_tokens"`
+	TotalOutputTokens int64                            `json:"total_output_tokens"`
+	TotalCachedTokens int64                            `json:"total_cached_tokens"`
+	TotalCostUSD      float64                          `json:"total_cost_usd"`
+	TotalErrors       int                              `json:"total_errors"`
+	AvgLatencyMs      float64                          `json:"avg_latency_ms"`
+	ByStatus          map[string]int                   `json:"by_status,omitempty"`
+	ByAgent           map[string]*AgentUsageSummary    `json:"by_agent,omitempty"`
+	ByModel           map[string]*ModelUsageSummary    `json:"by_model,omitempty"`
+	ByProvider        map[string]*ProviderUsageSummary `json:"by_provider,omitempty"`
 }
 
 // AgentUsageSummary is usage aggregated per agent.
@@ -191,7 +229,9 @@ type AgentUsageSummary struct {
 	Calls        int     `json:"calls"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
+	CachedTokens int64   `json:"cached_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
+	Errors       int     `json:"errors"`
 }
 
 // ModelUsageSummary is usage aggregated per model.
@@ -199,7 +239,9 @@ type ModelUsageSummary struct {
 	Calls        int     `json:"calls"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
+	CachedTokens int64   `json:"cached_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
+	Errors       int     `json:"errors"`
 }
 
 // ProviderUsageSummary is usage aggregated per provider.
@@ -230,9 +272,10 @@ type ModelAlias struct {
 
 // UsageFilter holds optional filters for usage summary queries.
 type UsageFilter struct {
-	From     string // RFC3339 timestamp
-	AgentID  string // filter by agent (empty = all)
-	Provider string // filter by provider (empty = all)
+	From        string // RFC3339 timestamp
+	AgentID     string // filter by agent (empty = all)
+	Provider    string // filter by provider (empty = all)
+	BillingMode string // filter by billing mode: "api-key", "subscription-passthrough" (empty = all)
 }
 
 // UsageTrendPoint is a single data point in a usage trend (one per day).

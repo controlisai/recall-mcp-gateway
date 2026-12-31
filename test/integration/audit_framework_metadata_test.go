@@ -31,7 +31,7 @@ func TestOpenAIFrameworkMetadata(t *testing.T) {
 		Server:        "openai",
 		Decision:      "allow",
 		DecisionReason: "governance allowed",
-		FrameworkType: "openai",
+		FrameworkType: "unknown",
 		CallType:      "model",
 		ContextID:     "ctx-openai-aaa",
 		GroupingType:  "conversation_turn",
@@ -57,8 +57,8 @@ func TestOpenAIFrameworkMetadata(t *testing.T) {
 	}
 
 	e := entries[0]
-	if e.FrameworkType != "openai" {
-		t.Errorf("FrameworkType = %q, want openai", e.FrameworkType)
+	if e.FrameworkType != "unknown" {
+		t.Errorf("FrameworkType = %q, want unknown", e.FrameworkType)
 	}
 	if e.ContextID == "" {
 		t.Error("ContextID is empty, should be populated")
@@ -89,7 +89,7 @@ func TestAnthropicFrameworkMetadata(t *testing.T) {
 		Tool:          "chat_model",
 		Server:        "anthropic",
 		Decision:      "allow",
-		FrameworkType: "anthropic",
+		FrameworkType: "unknown",
 		CallType:      "model",
 		ContextID:     "ctx-anthropic-bbb",
 		GroupingType:  "conversation_turn",
@@ -115,8 +115,8 @@ func TestAnthropicFrameworkMetadata(t *testing.T) {
 	}
 
 	e := entries[0]
-	if e.FrameworkType != "anthropic" {
-		t.Errorf("FrameworkType = %q, want anthropic", e.FrameworkType)
+	if e.FrameworkType != "unknown" {
+		t.Errorf("FrameworkType = %q, want unknown", e.FrameworkType)
 	}
 	if e.ContextID == "" {
 		t.Error("ContextID is empty")
@@ -146,7 +146,7 @@ func TestRetrySequenceTracking(t *testing.T) {
 		Tool:          "api_call",
 		Server:        "external",
 		Decision:      "allow",
-		FrameworkType: "openai",
+		FrameworkType: "unknown",
 		CallType:      "model",
 		ContextID:     contextID,
 		RetrySequence: 0,
@@ -161,7 +161,7 @@ func TestRetrySequenceTracking(t *testing.T) {
 		Tool:          "api_call",
 		Server:        "external",
 		Decision:      "allow",
-		FrameworkType: "openai",
+		FrameworkType: "unknown",
 		CallType:      "model",
 		ContextID:     contextID, // same context
 		RetrySequence: 1,          // incremented
@@ -221,7 +221,7 @@ func TestMultiTurnConversationGrouping(t *testing.T) {
 		Tool:          "query_db",
 		Server:        "db",
 		Decision:      "allow",
-		FrameworkType: "anthropic",
+		FrameworkType: "unknown",
 		CallType:      "tool",
 		ContextID:     "ctx-turn-1", // first user input
 		IsSystemCall:  false,
@@ -236,7 +236,7 @@ func TestMultiTurnConversationGrouping(t *testing.T) {
 		Tool:          "query_db",
 		Server:        "db",
 		Decision:      "allow",
-		FrameworkType: "anthropic",
+		FrameworkType: "unknown",
 		CallType:      "tool",
 		ContextID:     "ctx-turn-2", // different user input
 		IsSystemCall:  false,
@@ -282,7 +282,7 @@ func TestSignalScopingToCurrentInput(t *testing.T) {
 		Tool:          "chat",
 		Server:        "openai",
 		Decision:      "allow",
-		FrameworkType: "openai",
+		FrameworkType: "unknown",
 		IsSystemCall:  false,
 		Signals: []audit.SignalEntry{
 			{
@@ -325,15 +325,16 @@ func TestConsolidationEndpointMultiSource(t *testing.T) {
 
 	now := time.Now()
 
-	// Add entries from both sources
+	// Add entries from both sources — provider distinguishes them
 	for i := 0; i < 3; i++ {
 		db.Log(audit.Entry{
 			Timestamp:     now.Add(time.Duration(i) * time.Second),
 			RequestID:     fmt.Sprintf("req-claude-code-%d", i),
 			AgentID:       "claude-code",
 			Tool:          "chat",
-			FrameworkType: "anthropic",
+			FrameworkType: "claude-code",
 			CallType:      "model",
+			Provider:      "anthropic",
 			Decision:      "allow",
 		})
 	}
@@ -344,7 +345,8 @@ func TestConsolidationEndpointMultiSource(t *testing.T) {
 			RequestID:     fmt.Sprintf("req-calls-%d", i),
 			AgentID:       "agent-1",
 			Tool:          "query_db",
-			FrameworkType: "openai",
+			FrameworkType: "unknown",
+			Provider:      "openai",
 			CallType:      "tool",
 			Decision:      "allow",
 		})
@@ -358,22 +360,22 @@ func TestConsolidationEndpointMultiSource(t *testing.T) {
 		t.Fatalf("expected 5 entries total, got %d", len(entries))
 	}
 
-	// Count entries by source
+	// Count entries by provider (framework is "unknown" for all — provider distinguishes them)
 	anthropicCount := 0
 	openaiCount := 0
 	for _, e := range entries {
-		if e.FrameworkType == "anthropic" {
+		if e.Provider == "anthropic" {
 			anthropicCount++
-		} else if e.FrameworkType == "openai" {
+		} else if e.Provider == "openai" {
 			openaiCount++
 		}
 	}
 
 	if anthropicCount != 3 {
-		t.Errorf("expected 3 Anthropic entries, got %d", anthropicCount)
+		t.Errorf("expected 3 Anthropic provider entries, got %d", anthropicCount)
 	}
 	if openaiCount != 2 {
-		t.Errorf("expected 2 OpenAI entries, got %d", openaiCount)
+		t.Errorf("expected 2 OpenAI provider entries, got %d", openaiCount)
 	}
 }
 
@@ -394,7 +396,7 @@ func TestFrameworkMetadataInConsolidatedResult(t *testing.T) {
 		Tool:          "chat",
 		Server:        "anthropic",
 		Decision:      "allow",
-		FrameworkType: "anthropic",
+		FrameworkType: "unknown",
 		CallType:      "model",
 		ContextID:     "ctx-test-123",
 		GroupingType:  "conversation_turn",
@@ -485,7 +487,7 @@ func TestAuditContextProviderFramework(t *testing.T) {
 		&audit.OpenAIContextProvider{},
 	}
 
-	expectedFrameworks := []string{"anthropic", "openai"}
+	expectedFrameworks := []string{"unknown", "unknown"}
 
 	for i, provider := range providers {
 		got := provider.Framework()

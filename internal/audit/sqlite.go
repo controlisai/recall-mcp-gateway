@@ -244,6 +244,12 @@ func migrateSchema(db *sql.DB) {
 		{28, "ALTER TABLE audit ADD COLUMN billing_mode TEXT DEFAULT ''"},
 		{29, "CREATE INDEX IF NOT EXISTS idx_audit_framework ON audit(framework_type)"},
 		{30, "CREATE INDEX IF NOT EXISTS idx_audit_context_id ON audit(context_id)"},
+		// Migration 31: Separate provider identity from framework identity.
+		// framework_type should only hold agent framework values (claude-code, n8n, langchain, unknown),
+		// not provider values (openai, anthropic, ollama). Provider is already in the 'provider' column.
+		{31, "UPDATE audit SET framework_type = 'unknown' WHERE framework_type IN ('openai', 'anthropic', 'ollama')"},
+		// Migration 32: Layered session identity for cross-call grouping in the feed.
+		{32, "ALTER TABLE audit ADD COLUMN session_id TEXT DEFAULT ''"},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -305,25 +311,25 @@ func (s *SQLiteStore) Log(entry Entry) {
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
-		framework_type, context_id, grouping_type, is_system_call, retry_sequence,
+		framework_type, session_id, context_id, grouping_type, is_system_call, retry_sequence,
 		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
-		framework_type, context_id, grouping_type, is_system_call, retry_sequence,
+		framework_type, session_id, context_id, grouping_type, is_system_call, retry_sequence,
 		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45)`,
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46)`,
 		entry.Timestamp.Format(time.RFC3339Nano),
 		entry.RequestID, entry.AgentID, entry.UserID, entry.ActingFor, entry.DelegationDepth, entry.OrgID, entry.Tool, entry.Server,
 		entry.Decision, entry.DecisionReason, entry.MatchedRule, entry.MatchedRuleIndex, entry.MatchedRuleAction,
 		entry.Mode, entry.LatencyMs, argsJSON, entry.ResultPreview,
 		isErr, entry.ErrorMessage, entry.ErrorCategory, entry.CostPerCall, entry.EngineDecisionID, signalsJSON,
 		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType, entry.OutcomeStatus,
-		entry.FrameworkType, entry.ContextID, entry.GroupingType, isSystemCall, entry.RetrySequence,
+		entry.FrameworkType, entry.SessionID, entry.ContextID, entry.GroupingType, isSystemCall, entry.RetrySequence,
 		entry.Model, entry.OutboundModel, entry.Provider, entry.InputTokens, entry.OutputTokens, cachedTokens, entry.Cost, entry.PromptPreview, entry.ResponsePreview, entry.BillingMode,
 	)
 	if err != nil {
@@ -368,7 +374,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
 		COALESCE(outcome_status, ''),
-		COALESCE(framework_type, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
+		COALESCE(framework_type, ''), COALESCE(session_id, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
 		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
 		COALESCE(model, ''), COALESCE(outbound_model, ''), COALESCE(provider, ''),
 		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_tokens, 0),
@@ -399,7 +405,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 			&e.OutcomeStatus,
-			&e.FrameworkType, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
+			&e.FrameworkType, &e.SessionID, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
 			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
 			&e.Cost, &e.PromptPreview, &e.ResponsePreview, &e.BillingMode,
 		)
@@ -441,7 +447,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
 		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
 		COALESCE(outcome_status, ''),
-		COALESCE(framework_type, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
+		COALESCE(framework_type, ''), COALESCE(session_id, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
 		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
 		COALESCE(model, ''), COALESCE(outbound_model, ''), COALESCE(provider, ''),
 		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_tokens, 0),
@@ -515,7 +521,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
 			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
 			&e.OutcomeStatus,
-			&e.FrameworkType, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
+			&e.FrameworkType, &e.SessionID, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
 			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
 			&e.Cost, &e.PromptPreview, &e.ResponsePreview, &e.BillingMode,
 		)
@@ -604,6 +610,9 @@ func (s *SQLiteStore) Stats(filter StatsFilter) AuditStats {
 	// Hourly activity (24 buckets)
 	stats.HourlyActivity = s.queryHourlyActivity(dashWhere, dashArgs)
 
+	// Top signal tools (tools generating the most governance signals)
+	stats.TopSignalTools = s.queryTopSignalTools(dashWhere, dashArgs)
+
 	return stats
 }
 
@@ -669,7 +678,8 @@ func (s *SQLiteStore) queryTopAgents(whereClause string, whereArgs []any) []TopA
 
 func (s *SQLiteStore) queryTopTools(whereClause string, whereArgs []any) []TopToolStat {
 	rows, err := s.db.Query(store.RebindQuery(s.db,
-		`SELECT tool, server, COUNT(*) as cnt
+		`SELECT tool, server, COUNT(*) as cnt,
+			SUM(CASE WHEN is_error = 1 THEN 1 ELSE 0 END) as errs
 		FROM audit`+whereClause+` AND tool != 'tools/list'
 		GROUP BY tool, server ORDER BY cnt DESC LIMIT 10`), whereArgs...)
 	if err != nil {
@@ -679,11 +689,70 @@ func (s *SQLiteStore) queryTopTools(whereClause string, whereArgs []any) []TopTo
 	var result []TopToolStat
 	for rows.Next() {
 		var t TopToolStat
-		if err := rows.Scan(&t.Name, &t.Server, &t.Count); err == nil {
+		if err := rows.Scan(&t.Name, &t.Server, &t.Count, &t.Errors); err == nil {
 			result = append(result, t)
 		}
 	}
 	return result
+}
+
+func (s *SQLiteStore) queryTopSignalTools(whereClause string, whereArgs []any) []TopSignalToolStat {
+	// Find tools with signals by checking for non-empty signals JSON.
+	// We query entries that have signals and group by tool + rough category using LIKE.
+	rows, err := s.db.Query(store.RebindQuery(s.db,
+		`SELECT tool, server,
+			CASE
+				WHEN signals LIKE '%credential%' THEN 'credential'
+				WHEN signals LIKE '%pii%' THEN 'pii'
+				WHEN signals LIKE '%destructive%' THEN 'destructive'
+				ELSE 'other'
+			END as cat,
+			COUNT(*) as cnt
+		FROM audit`+whereClause+` AND signals != '' AND signals != '[]'
+		GROUP BY tool, server, cat ORDER BY cnt DESC LIMIT 5`), whereArgs...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []TopSignalToolStat
+	for rows.Next() {
+		var t TopSignalToolStat
+		if err := rows.Scan(&t.Tool, &t.Server, &t.Category, &t.Count); err == nil {
+			result = append(result, t)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) ErrorCategories(server string, from time.Time) map[string]int64 {
+	cats := map[string]int64{
+		"timeout": 0, "auth_error": 0, "network": 0,
+		"circuit_open": 0, "session_error": 0, "application_error": 0,
+	}
+	clause := " WHERE is_error = 1 AND agent_id NOT IN ('system','anonymous','unauthorized') AND tool != '(server-lifecycle)'"
+	var args []any
+	if server != "" {
+		clause += " AND server = ?"
+		args = append(args, server)
+	}
+	if !from.IsZero() {
+		clause += " AND timestamp >= ?"
+		args = append(args, from.Format(time.RFC3339Nano))
+	}
+	rows, err := s.db.Query(store.RebindQuery(s.db,
+		"SELECT COALESCE(error_category, 'unknown'), COUNT(*) FROM audit"+clause+" GROUP BY error_category"), args...)
+	if err != nil {
+		return cats
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cat string
+		var count int64
+		if rows.Scan(&cat, &count) == nil && cat != "" {
+			cats[cat] = count
+		}
+	}
+	return cats
 }
 
 func (s *SQLiteStore) queryHourlyActivity(whereClause string, whereArgs []any) []HourlyBucket {

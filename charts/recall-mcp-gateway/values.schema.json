@@ -33,7 +33,6 @@
         "product": { "type": "string" },
         "defaultAction": { "type": "string", "enum": ["allow", "block"], "default": "allow" },
         "skipLocalRules": { "type": "boolean", "default": true },
-        "mcpHeaderMode": { "type": "string", "enum": ["passthrough", "generate", "managed"], "default": "passthrough" },
         "clientTtlMs": { "type": "integer", "default": 30000 },
         "allowedOrigins": { "type": "array", "items": { "type": "string" } }
       }

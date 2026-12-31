@@ -336,13 +336,6 @@ func main() {
 		ruleEngine.SetDefaultAction(cfg.Proxy.DefaultAction)
 		slog.Info("default action configured", "action", cfg.Proxy.DefaultAction)
 	}
-	headerMode := cfg.Proxy.McpHeaderMode
-	if headerMode == "" {
-		headerMode = "passthrough"
-	}
-	slog.Info("mcp header mode", "mode", headerMode)
-	pool.SetGlobalHeaderMode(headerMode)
-
 	// Redis client (optional — for multi-pod shared state)
 	var redisClient *proxyredis.Client
 	if cfg.Redis != nil && cfg.Redis.URL != "" {
@@ -628,7 +621,8 @@ func main() {
 	// Recommendation engine (+ optional LLM)
 	recEngine := recommend.NewEngine(proxyServer.Profiler(), tracker, ruleEngine)
 	if cfg.LLM != nil && cfg.LLM.Enabled {
-		llmRec := recommend.NewLLMRecommender(*cfg.LLM)
+		completer := buildLLMCompleter(*cfg.LLM)
+		llmRec := recommend.NewLLMRecommender(cfg.LLM.Provider, completer)
 		if llmRec != nil {
 			recEngine.SetLLM(llmRec)
 			slog.Info("recommendations LLM enabled", "provider", cfg.LLM.Provider, "model", cfg.LLM.Model)
@@ -774,7 +768,6 @@ func main() {
 	// Runtime config handler — hot-reload header mode, approval TTL, origins
 	configHandlers := admin.NewConfigHandlers(admin.ConfigHandlersConfig{
 		ProxyServer:   proxyServer,
-		Pool:          pool,
 		ApprovalStore: approvalStore,
 	})
 	configHandlers.RegisterRoutes(mux)
@@ -1110,11 +1103,9 @@ func main() {
 
 		// Shared model call callback — audit + latency tracking + baselines
 		modelOnCall := func(event models.ModelCallEvent) {
-			args := map[string]any{
-				"input_tokens":  event.InputTokens,
-				"output_tokens": event.OutputTokens,
-				"cached_tokens": event.CachedTokens,
-			}
+			// Token usage is sent as top-level Entry fields (inputTokens, outputTokens, cachedTokens) only
+			// Preview fields go in Arguments for display in the UI
+			args := map[string]any{}
 			if event.OutboundModel != "" {
 				args["outbound_model"] = event.OutboundModel
 			}
@@ -1135,6 +1126,7 @@ func main() {
 				Mode: event.BillingMode,
 				// Phase 1: Framework metadata for multi-framework audit display
 				FrameworkType: event.FrameworkType,
+				SessionID:     event.SessionID,
 				ContextID:     event.ContextID,
 				GroupingType:  event.GroupingType,
 				IsSystemCall:  event.IsSystemCall,
@@ -1348,7 +1340,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("dashboard: %v", err)
 		}
-		dash.SetModeConfig(cfg.Proxy.DefaultAction, cfg.Proxy.McpHeaderMode)
+		dash.SetModeConfig(cfg.Proxy.DefaultAction)
 		metricsOn := cfg.Proxy.MetricsEnabled == nil || *cfg.Proxy.MetricsEnabled
 		dash.SetObservabilityConfig(cfg.Proxy.Tracing.Enabled, cfg.Proxy.Tracing.Endpoint, metricsOn)
 		authMode := "built-in"
@@ -1720,4 +1712,92 @@ func (m *modelRuleEvaluator) EvaluateModel(agentID, model, provider, archetype s
 		Rule:   d.Rule,
 		Reason: d.Reason,
 	}
+}
+
+// buildLLMCompleter constructs a recommend.Completer from LLM config using the
+// existing model adapter infrastructure. This keeps the recommend package decoupled
+// from provider-specific HTTP logic.
+func buildLLMCompleter(cfg config.LLMConfig) recommend.Completer {
+	// Validate provider
+	var providerType models.ProviderType
+	switch cfg.Provider {
+	case "openai":
+		providerType = models.ProviderOpenAI
+	case "anthropic":
+		providerType = models.ProviderAnthropic
+	case "ollama":
+		providerType = models.ProviderOllama
+	default:
+		slog.Error("invalid LLM provider for recommender", "provider", cfg.Provider)
+		return nil
+	}
+
+	// Warn about missing API key (not required for Ollama)
+	if cfg.Provider != "ollama" && cfg.APIKeyEnv == "" {
+		slog.Warn("LLM api_key_env not set — LLM calls will fail", "component", "recommend", "provider", cfg.Provider)
+	}
+
+	// Build provider config
+	provCfg := models.ProviderConfig{
+		Name:    "llm-recommender-" + cfg.Provider,
+		Type:    providerType,
+		BaseURL: cfg.URL,
+	}
+
+	// Create adapter via the registered factory pattern
+	client := &http.Client{Timeout: 30 * time.Second}
+	var adapter models.Adapter
+	switch providerType {
+	case models.ProviderOpenAI:
+		adapter = modelopenai.New(provCfg, client)
+	case models.ProviderAnthropic:
+		adapter = modelanthropic.New(provCfg, client)
+	case models.ProviderOllama:
+		adapter = modelollama.New(provCfg, client)
+	}
+
+	return &llmCompleterAdapter{
+		adapter:   adapter,
+		model:     cfg.Model,
+		apiKeyEnv: cfg.APIKeyEnv,
+	}
+}
+
+// llmCompleterAdapter wraps a models.Adapter to satisfy recommend.Completer.
+type llmCompleterAdapter struct {
+	adapter   models.Adapter
+	model     string
+	apiKeyEnv string
+}
+
+func (a *llmCompleterAdapter) Complete(ctx context.Context, prompt string) (string, error) {
+	apiKey := os.Getenv(a.apiKeyEnv)
+	if apiKey == "" && a.apiKeyEnv != "" {
+		return "", fmt.Errorf("LLM API key not set: env %s", a.apiKeyEnv)
+	}
+
+	// Inject API key via credential context (same mechanism as the model proxy handler)
+	if apiKey != "" {
+		ctx = context.WithValue(ctx, models.CredentialOverrideKey, apiKey)
+	}
+
+	temp := 0.3
+	promptJSON, _ := json.Marshal(prompt)
+	req := &models.ChatCompletionRequest{
+		Model: a.model,
+		Messages: []models.ChatMessage{
+			{Role: "user", Content: json.RawMessage(promptJSON)},
+		},
+		Temperature: &temp,
+	}
+
+	resp, err := a.adapter.Complete(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("LLM request: %w", err)
+	}
+	if resp == nil || len(resp.Choices) == 0 {
+		return "", nil
+	}
+
+	return resp.Choices[0].Message.ContentString(), nil
 }

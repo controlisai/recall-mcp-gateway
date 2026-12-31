@@ -80,11 +80,11 @@ export function CallCard({ entry, index, totalInGroup }: CallCardProps) {
       {/* Tokens + Cost */}
       {tokens > 0 && (
         <div className="text-xs text-muted-foreground font-mono">
-          Tokens: {entry.inputTokens || 0} in · {entry.outputTokens || 0} out
-          {entry.cost ? ` · $${entry.cost.toFixed(6)}` : ''}
+          {entry.inputTokens || 0} in · {entry.outputTokens || 0} out
           {entry.cachedTokens && entry.cachedTokens > 0 && (
-            <span className="ml-2">Cached: {entry.cachedTokens} tokens</span>
+            <> · {entry.cachedTokens >= 1000 ? `${(entry.cachedTokens / 1000).toFixed(1)}K` : entry.cachedTokens} cached</>
           )}
+          {entry.cost ? ` · $${entry.cost.toFixed(4)}` : ''}
         </div>
       )}
 

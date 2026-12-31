@@ -190,6 +190,20 @@ func (d *Detector) fireIfCooled(key string, alert Alert) *Alert {
 	return &alert
 }
 
+// Dismiss removes an alert from the recent buffer by ID.
+// Returns true if found and removed, false if not found.
+func (d *Detector) Dismiss(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, a := range d.recent {
+		if a.ID == id {
+			d.recent = append(d.recent[:i], d.recent[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 func countActiveHours(bl *baseline.Baseline) int {
 	count := 0
 	for _, active := range bl.ActiveHours {

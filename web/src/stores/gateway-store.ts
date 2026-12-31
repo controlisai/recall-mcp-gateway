@@ -7,7 +7,6 @@ interface GatewayState {
   toolAnnotations: Record<string, ToolAnnotation>
   version: string
   defaultAction: string
-  mcpHeaderMode: string
   tracingEnabled: boolean
   tracingEndpoint: string
   metricsEnabled: boolean
@@ -35,7 +34,6 @@ export const useGatewayStore = create<GatewayState>((set) => ({
   toolAnnotations: {},
   version: '',
   defaultAction: 'allow',
-  mcpHeaderMode: 'passthrough',
   tracingEnabled: false,
   tracingEndpoint: '',
   metricsEnabled: false,
@@ -60,7 +58,6 @@ export const useGatewayStore = create<GatewayState>((set) => ({
       toolAnnotations: data.toolAnnotations || {},
       version: data.version || '',
       defaultAction: data.defaultAction || 'allow',
-      mcpHeaderMode: data.mcpHeaderMode || 'passthrough',
       tracingEnabled: data.tracingEnabled ?? false,
       tracingEndpoint: data.tracingEndpoint || '',
       metricsEnabled: data.metricsEnabled ?? false,

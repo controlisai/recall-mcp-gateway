@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3 } from 'lucide-react'
+import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3, HelpCircle, X } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { DetailTabBar, SubTab } from '@/components/ui/sub-tab'
@@ -25,10 +25,14 @@ import {
   fetchRulesConfig,
   createRule,
   deleteRule,
+  fetchServerResources,
+  fetchServerPrompts,
   type ServerConfig,
   type AgentConfig,
   type RuleEntry,
   type BaselineEntry,
+  type McpResource,
+  type McpPrompt,
 } from '@/lib/api'
 import ServerOperations from './ServerOpsCards'
 
@@ -109,6 +113,7 @@ function toolIsGoverned(
 
 interface AddServerFormState {
   name: string
+  description: string
   transport: 'http' | 'sse' | 'stdio'
   url: string
   command: string
@@ -127,7 +132,10 @@ interface AddServerFormState {
   mtlsCert: string
   mtlsKey: string
   mtlsCa: string
-  mcpHeaderMode: string
+  insecureSkipVerify: boolean
+  caCert: string
+  additionalAuthHeaders: string
+  serverHeaders: string
 }
 
 interface ServerTemplate {
@@ -156,10 +164,14 @@ const SERVER_TEMPLATES: ServerTemplate[] = [
 ]
 
 const emptyForm: AddServerFormState = {
-  name: '', transport: 'http', url: '', command: '', args: '', envVars: '',
-  serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '', mcpHeaderMode: '',
+  name: '', description: '', transport: 'http', url: '', command: '', args: '', envVars: '',
+  serverType: '', mtlsCert: '', mtlsKey: '', mtlsCa: '',
   authType: 'none', authToken: '', authUser: '', authPass: '', authHeaders: '',
   oauthTokenUrl: '', oauthClientId: '', oauthClientSecret: '', oauthScopes: '',
+  insecureSkipVerify: false,
+  caCert: '',
+  additionalAuthHeaders: '',
+  serverHeaders: '',
 }
 
 export function ServersList() {
@@ -167,6 +179,7 @@ export function ServersList() {
   const tools = useGatewayStore(s => s.tools)
   const toolAnnotations = useGatewayStore(s => s.toolAnnotations)
   const [selectedServer, setSelectedServer] = useState<string | null>(null)
+  const [configVersion, setConfigVersion] = useState(0) // bumped after edit to refresh config detail
   const [showForm, setShowForm] = useState(false)
   const [editingServer, setEditingServer] = useState<string | null>(null)
   const [form, setForm] = useState<AddServerFormState>(emptyForm)
@@ -219,6 +232,7 @@ export function ServersList() {
       const cfg = await fetchServerConfig(name)
       setForm({
         name: cfg.name,
+        description: cfg.description || '',
         transport: (cfg.transport as 'http' | 'sse' | 'stdio') || 'http',
         url: cfg.url || '',
         command: cfg.command || '',
@@ -234,10 +248,13 @@ export function ServersList() {
         oauthClientSecret: cfg.auth?.clientSecret || '',
         oauthScopes: cfg.auth?.scopes?.join(', ') || '',
         serverType: cfg.serverType || '',
-        mcpHeaderMode: cfg.mcpHeaderMode || '',
         mtlsCert: cfg.auth?.clientCert || '',
         mtlsKey: cfg.auth?.clientKey || '',
         mtlsCa: cfg.auth?.caCert || '',
+        insecureSkipVerify: cfg.auth?.insecureSkipVerify || false,
+        caCert: cfg.auth?.caCert || '',
+        additionalAuthHeaders: cfg.auth?.additionalHeaders ? Object.entries(cfg.auth.additionalHeaders).map(([k, v]) => `${k}: ${v}`).join('\n') : '',
+        serverHeaders: cfg.headers ? Object.entries(cfg.headers).map(([k, v]) => `${k}: ${v}`).join('\n') : '',
       })
       setEditingServer(name)
       setShowForm(true)
@@ -277,6 +294,7 @@ export function ServersList() {
 
   const buildConfig = (): ServerConfig => {
     const cfg: ServerConfig & { server_type?: string } = { name: form.name }
+    if (form.description.trim()) cfg.description = form.description.trim()
     if (form.serverType) cfg.server_type = form.serverType
     if (form.transport === 'http' || form.transport === 'sse') {
       cfg.transport = form.transport
@@ -293,9 +311,8 @@ export function ServersList() {
         }
       }
     }
-    if (form.mcpHeaderMode) cfg.mcpHeaderMode = form.mcpHeaderMode
-    if (form.authType !== 'none') {
-      cfg.auth = { type: form.authType }
+    if (form.authType !== 'none' || form.insecureSkipVerify || form.caCert.trim()) {
+      cfg.auth = { type: form.authType === 'none' ? '' : form.authType }
       if (form.authType === 'bearer') cfg.auth.token = form.authToken
       if (form.authType === 'basic') { cfg.auth.username = form.authUser; cfg.auth.password = form.authPass }
       if (form.authType === 'headers' && form.authHeaders.trim()) {
@@ -316,6 +333,25 @@ export function ServersList() {
         cfg.auth.clientKey = form.mtlsKey
         if (form.mtlsCa.trim()) cfg.auth.caCert = form.mtlsCa
       }
+      if (form.insecureSkipVerify) cfg.auth.insecureSkipVerify = true
+      // Always send caCert (empty string clears it on the backend)
+      if (!form.insecureSkipVerify) cfg.auth.caCert = form.caCert.trim()
+      // Additional auth headers (secrets, redacted)
+      if (form.additionalAuthHeaders.trim()) {
+        cfg.auth.additionalHeaders = {}
+        for (const line of form.additionalAuthHeaders.split('\n')) {
+          const colon = line.indexOf(':')
+          if (colon > 0) cfg.auth.additionalHeaders[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
+        }
+      }
+    }
+    // Non-auth metadata headers (plaintext, not secrets)
+    if (form.serverHeaders.trim()) {
+      cfg.headers = {}
+      for (const line of form.serverHeaders.split('\n')) {
+        const colon = line.indexOf(':')
+        if (colon > 0) cfg.headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
+      }
     }
     return cfg
   }
@@ -331,6 +367,7 @@ export function ServersList() {
         await addServer(cfg)
       }
       resetForm()
+      setConfigVersion(v => v + 1) // trigger config detail refresh
       setTimeout(() => reconnectSSE(), 500)
     } catch (e) {
       setError(String(e))
@@ -375,7 +412,7 @@ export function ServersList() {
 
       {/* Add/Edit sheet */}
       <Sheet open={showForm} onOpenChange={open => { if (!open) resetForm() }}>
-        <SheetContent side="right" className="sm:max-w-lg overflow-y-auto p-0">
+        <SheetContent side="right" className="sm:max-w-xl overflow-y-auto p-0">
           <SheetHeader className="px-6 pt-6 pb-4">
             <SheetTitle>{editingServer ? `Edit — ${editingServer}` : 'Add Server'}</SheetTitle>
             <SheetDescription>
@@ -425,7 +462,7 @@ export function ServersList() {
                     isSelected ? "bg-muted/50" : "hover:bg-muted/30"
                   )}
                 >
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex items-center gap-2 mb-0.5">
                     <span style={{
                       width: '6px', height: '6px', borderRadius: '50%',
                       background: sColor, flexShrink: 0,
@@ -434,6 +471,9 @@ export function ServersList() {
                       {server.name}
                     </span>
                   </div>
+                  {server.description && (
+                    <div className="text-[11px] text-muted-foreground truncate ml-4 mb-0.5">{server.description}</div>
+                  )}
                   <div className="flex items-center gap-2 ml-4">
                     <span className="text-[11px] text-muted-foreground">
                       {server.tool_count} {server.tool_count === 1 ? 'tool' : 'tools'}
@@ -454,6 +494,7 @@ export function ServersList() {
             {selected ? (
               <ServerDetail
                 server={selected}
+                configVersion={configVersion}
                 tools={selectedTools}
                 toolsByRisk={selectedRiskGroups}
                 annotations={toolAnnotations}
@@ -510,8 +551,9 @@ export function ServersList() {
    Server Detail Panel (right side)
    ═══════════════════════════════════════════════════════════════ */
 
-function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agents, rules, onEdit, onRemove, onBlockAll }: {
+function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, baselines, agents, rules, onEdit, onRemove, onBlockAll }: {
   server: Server
+  configVersion: number
   tools: ToolProfile[]
   toolsByRisk: Record<string, ToolProfile[]>
   annotations: Record<string, ToolAnnotation>
@@ -525,7 +567,19 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
   const [popupTool, setPopupTool] = useState<string | null>(null)
   const [popupPos, setPopupPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
+  const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null)
+  const [showResourcesSheet, setShowResourcesSheet] = useState(false)
+  const [resources, setResources] = useState<McpResource[]>([])
+  const [showPromptsSheet, setShowPromptsSheet] = useState(false)
+  const [prompts, setPrompts] = useState<McpPrompt[]>([])
+  const [showBadgeLegend, setShowBadgeLegend] = useState(false)
   const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+
+  // Fetch full server config on selection or after edit (sub-ms — reads from in-memory pool)
+  useEffect(() => {
+    setServerConfig(null)
+    fetchServerConfig(server.name).then(setServerConfig).catch(() => {})
+  }, [server.name, configVersion])
 
   const sColor = statusColor(server.status)
   const sLabel = statusLabel(server.status)
@@ -582,26 +636,45 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
       {/* Configuration tab */}
       {detailTab === 'config' && (
         <>
-          {/* Server Identity */}
-          <div className="mb-7">
+          {/* Server Identity + Connection Details — 2-column layout */}
+          <div className="grid grid-cols-2 gap-8 mb-7">
+          <div>
             <SectionHeader title="Server Identity" description="Connection settings for this upstream server." />
             <div className="divide-y divide-border/50">
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Description</span>
+                <span className="text-foreground">{server.description || '—'}</span>
+              </div>
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Transport</span>
                 <span className="font-mono text-foreground">{server.transport || (server.status === 'connected' ? 'http' : '—')}</span>
               </div>
-              {server.server_era && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Protocol era</span>
-                  <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-xs px-1.5 py-0 font-normal">{server.server_era}</Badge>
-                </div>
-              )}
-              {server.auth_type && (
-                <div className="flex items-center justify-between py-2 text-xs">
-                  <span className="text-muted-foreground">Auth</span>
-                  <span className="font-mono text-foreground">{server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type}</span>
-                </div>
-              )}
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Protocol era</span>
+                {server.server_era
+                  ? <Badge variant={server.server_era === 'modern' ? 'success' : 'warning'} className="text-xs px-1.5 py-0 font-normal">{server.server_era}</Badge>
+                  : <span className="font-mono text-muted-foreground">—</span>}
+              </div>
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">Auth</span>
+                <span className="font-mono text-foreground">
+                  {server.auth_type
+                    ? (server.auth_type === 'oauth_client_credentials' ? 'oauth' : server.auth_type)
+                    : 'none'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">TLS verification</span>
+                <span className={`font-mono ${server.insecure_skip_verify ? 'text-amber-500' : 'text-foreground'}`}>
+                  {server.insecure_skip_verify ? 'Disabled (insecure)' : 'Enabled'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2 text-xs">
+                <span className="text-muted-foreground">CA certificate</span>
+                <span className={`font-mono ${server.has_ca_cert ? 'text-emerald-500' : 'text-muted-foreground'}`}>
+                  {server.has_ca_cert ? 'Custom CA configured' : '—'}
+                </span>
+              </div>
               <div className="flex items-center justify-between py-2 text-xs">
                 <span className="text-muted-foreground">Tools discovered</span>
                 <span className="font-mono text-foreground">{tools.length}</span>
@@ -609,9 +682,238 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
             </div>
           </div>
 
+          {/* Connection Details — right column */}
+          <div>
+          {serverConfig ? (
+            <>
+              <SectionHeader title="Connection Details" description="Upstream server connection and authentication configuration." />
+              <div className="divide-y divide-border/50">
+                {/* URL (http/sse) or Command+Args (stdio) */}
+                {(serverConfig.transport === 'http' || serverConfig.transport === 'sse' || serverConfig.url) && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">URL</span>
+                    <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.url || '—'}</span>
+                  </div>
+                )}
+                {(serverConfig.transport === 'stdio' || serverConfig.command) && (
+                  <>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Command</span>
+                      <span className="font-mono text-foreground">{serverConfig.command || '—'}</span>
+                    </div>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Args</span>
+                      <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.args?.join(' ') || '—'}</span>
+                    </div>
+                  </>
+                )}
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Baseline profile</span>
+                  <span className="font-mono text-foreground">{serverConfig.serverType || 'auto-learn'}</span>
+                </div>
+                {/* Auth details */}
+                {serverConfig.auth?.type === 'oauth_client_credentials' && (
+                  <div className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Token URL</span>
+                    <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.auth.tokenUrl || '—'}</span>
+                  </div>
+                )}
+                {serverConfig.auth?.type === 'mtls' && (
+                  <>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Client cert</span>
+                      <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.auth.clientCert || '—'}</span>
+                    </div>
+                    <div className="flex items-center justify-between py-2 text-xs">
+                      <span className="text-muted-foreground">Client key</span>
+                      <span className="font-mono text-foreground break-all text-right max-w-[75%]">{serverConfig.auth.clientKey || '—'}</span>
+                    </div>
+                  </>
+                )}
+                {/* Additional auth headers (show keys only — values redacted) */}
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Auth headers</span>
+                  <span className="font-mono text-foreground">
+                    {serverConfig.auth?.additionalHeaders && Object.keys(serverConfig.auth.additionalHeaders).length > 0
+                      ? Object.keys(serverConfig.auth.additionalHeaders).join(', ')
+                      : '—'}
+                  </span>
+                </div>
+                {/* Non-auth metadata headers */}
+                <div className="flex items-start justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Metadata headers</span>
+                  {serverConfig.headers && Object.keys(serverConfig.headers).length > 0 ? (
+                    <div className="font-mono text-foreground text-right">
+                      {Object.entries(serverConfig.headers).map(([k, v]) => (
+                        <div key={k}>{k}: {v}</div>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="font-mono text-muted-foreground">—</span>
+                  )}
+                </div>
+                {/* Env vars for stdio */}
+                {(serverConfig.transport === 'stdio' || serverConfig.command) && (
+                  <div className="flex items-start justify-between py-2 text-xs">
+                    <span className="text-muted-foreground">Environment</span>
+                    {serverConfig.env && Object.keys(serverConfig.env).length > 0 ? (
+                      <div className="font-mono text-foreground text-right">
+                        {Object.entries(serverConfig.env).map(([k, v]) => (
+                          <div key={k}>{k}={v.length > 20 ? v.slice(0, 20) + '...' : v}</div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="font-mono text-muted-foreground">—</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div>
+              <SectionHeader title="Connection Details" description="Loading connection configuration..." />
+              <div className="text-xs text-muted-foreground py-4">Loading...</div>
+            </div>
+          )}
+          </div>
+          </div>
+
+          {/* Row 2: Server Info + Capabilities — 2-column layout */}
+          <div className="grid grid-cols-2 gap-8 mb-7">
+            {/* Server Info — left column */}
+            <div>
+              <SectionHeader title="Server Info" description="Reported by the MCP server at connection time." />
+              <div className="divide-y divide-border/50">
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Name</span>
+                  <span className="font-mono text-foreground">{server.server_self_name || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Version</span>
+                  <span className="font-mono text-foreground">{server.server_version || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Title</span>
+                  <span className="font-mono text-foreground">{server.server_title || '—'}</span>
+                </div>
+                <div className="flex items-start justify-between py-2 text-xs gap-4">
+                  <span className="text-muted-foreground shrink-0">Description</span>
+                  <span className="font-mono text-foreground text-right">{server.server_description || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Website</span>
+                  {server.server_website_url
+                    ? <a href={server.server_website_url} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline font-mono text-xs truncate max-w-[65%]">{server.server_website_url}</a>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+                <div className="flex items-start justify-between py-2 text-xs gap-4">
+                  <span className="text-muted-foreground shrink-0">Instructions</span>
+                  {server.server_instructions ? (
+                    server.server_instructions.length > 100 ? (
+                      <details className="text-right">
+                        <summary className="cursor-pointer text-blue-500 hover:underline">Show more</summary>
+                        <span className="font-mono text-foreground block mt-1 text-left whitespace-pre-wrap">{server.server_instructions}</span>
+                      </details>
+                    ) : (
+                      <span className="font-mono text-foreground text-right">{server.server_instructions}</span>
+                    )
+                  ) : (
+                    <span className="font-mono text-muted-foreground">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Capabilities — right column */}
+            <div>
+              <SectionHeader title="Capabilities" description="MCP protocol features supported by this server." />
+              <div className="divide-y divide-border/50">
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Protocol</span>
+                  <span className="font-mono text-foreground">{server.protocol_version || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Tools</span>
+                  <span className="font-mono text-emerald-500">✓ {tools.length} tools</span>
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Resources</span>
+                  {server.supports_resources ? (
+                    <span className="flex items-center gap-1">
+                      <span className="font-mono text-emerald-500">✓ {server.resource_count ?? 0} resources</span>
+                      <button
+                        onClick={() => {
+                          fetchServerResources(server.name)
+                            .then(r => { setResources(r.resources || []); setShowResourcesSheet(true) })
+                            .catch(() => { setResources([]); setShowResourcesSheet(true) })
+                        }}
+                        className="text-xs text-blue-500 hover:underline cursor-pointer ml-1"
+                      >View</button>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-muted-foreground">— not supported</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Prompts</span>
+                  {server.supports_prompts ? (
+                    <span className="flex items-center gap-1">
+                      <span className="font-mono text-emerald-500">✓ {server.prompt_count ?? 0} prompts</span>
+                      <button
+                        onClick={() => {
+                          fetchServerPrompts(server.name)
+                            .then(p => { setPrompts(p.prompts || []); setShowPromptsSheet(true) })
+                            .catch(() => { setPrompts([]); setShowPromptsSheet(true) })
+                        }}
+                        className="text-xs text-blue-500 hover:underline cursor-pointer ml-1"
+                      >View</button>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-muted-foreground">— not supported</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Logging</span>
+                  {server.supports_logging
+                    ? <span className="font-mono text-emerald-500">✓ supported</span>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Elicitation</span>
+                  {server.supports_elicitation
+                    ? <span className="font-mono text-emerald-500">✓ supported</span>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+                <div className="flex items-center justify-between py-2 text-xs">
+                  <span className="text-muted-foreground">Completions</span>
+                  {server.supports_completions
+                    ? <span className="font-mono text-emerald-500">✓ supported</span>
+                    : <span className="font-mono text-muted-foreground">—</span>
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Tools grouped by risk */}
           <div className="mb-5">
-            <SectionHeader title={`Tools (${tools.length})`} description="Discovered tools grouped by risk tier. Click a tool to manage governance." />
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-sm mb-1">Tools ({tools.length})</h3>
+                <p className="text-xs text-muted-foreground">Discovered tools grouped by risk level. Click a tool to manage governance.</p>
+              </div>
+              <button
+                onClick={() => setShowBadgeLegend(!showBadgeLegend)}
+                className="p-1.5 hover:bg-muted rounded transition-colors"
+                title="View badge legend"
+                aria-label="View badge legend"
+              >
+                <HelpCircle size={18} className="text-muted-foreground hover:text-foreground" />
+              </button>
+            </div>
             {riskOrder.map(risk => {
               const riskTools = toolsByRisk[risk]
               if (!riskTools?.length) return null
@@ -692,6 +994,182 @@ function ServerDetail({ server, tools, toolsByRisk, annotations, baselines, agen
               }}
             />
           )}
+
+          {/* Resources sheet */}
+          <Sheet open={showResourcesSheet} onOpenChange={open => { if (!open) setShowResourcesSheet(false) }}>
+            <SheetContent side="right" className="sm:max-w-xl overflow-y-auto p-0">
+              <SheetHeader className="px-6 pt-6 pb-4">
+                <SheetTitle>Resources — {server.name}</SheetTitle>
+                <SheetDescription>{resources.length} resource{resources.length !== 1 ? 's' : ''} discovered from upstream server.</SheetDescription>
+              </SheetHeader>
+              <div className="px-6 pb-6">
+                <div className="divide-y divide-border/50">
+                  {resources.map(r => (
+                    <div key={r.uri} className="py-3">
+                      <div className="font-mono text-xs text-foreground break-all">{r.uri}</div>
+                      <div className="text-xs text-muted-foreground mt-1">
+                        {r.name}{r.mimeType ? ` · ${r.mimeType}` : ''}{r.size != null ? ` · ${(r.size / 1024).toFixed(1)} KB` : ''}
+                      </div>
+                      {r.description && <div className="text-xs text-muted-foreground mt-0.5">{r.description}</div>}
+                    </div>
+                  ))}
+                  {resources.length === 0 && <div className="py-4 text-xs text-muted-foreground">No resources found.</div>}
+                </div>
+              </div>
+            </SheetContent>
+          </Sheet>
+
+          {/* Prompts sheet */}
+          <Sheet open={showPromptsSheet} onOpenChange={open => { if (!open) setShowPromptsSheet(false) }}>
+            <SheetContent side="right" className="sm:max-w-xl overflow-y-auto p-0">
+              <SheetHeader className="px-6 pt-6 pb-4">
+                <SheetTitle>Prompts — {server.name}</SheetTitle>
+                <SheetDescription>{prompts.length} prompt template{prompts.length !== 1 ? 's' : ''} discovered from upstream server.</SheetDescription>
+              </SheetHeader>
+              <div className="px-6 pb-6">
+                <div className="divide-y divide-border/50">
+                  {prompts.map(p => (
+                    <div key={p.name} className="py-3">
+                      <div className="font-mono text-xs font-medium text-foreground">{p.name}</div>
+                      {p.description && <div className="text-xs text-muted-foreground mt-0.5">{p.description}</div>}
+                      {p.arguments && p.arguments.length > 0 && (
+                        <div className="text-xs text-muted-foreground mt-1">
+                          Args: {p.arguments.map(a => `${a.name}${a.required ? '' : '?'}`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {prompts.length === 0 && <div className="py-4 text-xs text-muted-foreground">No prompts found.</div>}
+                </div>
+              </div>
+            </SheetContent>
+          </Sheet>
+
+          {/* Tool Badge Legend Modal */}
+          {showBadgeLegend && (
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowBadgeLegend(false)}>
+              <div className="bg-popover border border-border rounded-lg shadow-lg max-w-2xl w-full max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+                <div className="sticky top-0 bg-popover border-b border-border p-4 flex items-center justify-between">
+                  <h2 className="font-semibold text-sm">Tool Badge Legend</h2>
+                  <button
+                    onClick={() => setShowBadgeLegend(false)}
+                    className="p-1 hover:bg-muted rounded transition-colors"
+                    aria-label="Close legend"
+                  >
+                    <X size={18} className="text-muted-foreground" />
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-5">
+                  {/* MCP Annotations Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">MCP Server Annotations</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Hints from the upstream MCP server about tool behavior.</p>
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)', fontWeight: 500, flexShrink: 0 }}>RO</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Read-Only</div>
+                          <div className="text-xs text-muted-foreground">Server declares this tool has no side effects.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6', fontWeight: 500, flexShrink: 0 }}>IK</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Idempotent</div>
+                          <div className="text-xs text-muted-foreground">Multiple calls produce the same result.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500, flexShrink: 0 }}>OW</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Open World</div>
+                          <div className="text-xs text-muted-foreground">Tool can reach external systems (network, APIs, etc).</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Governance Status Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Governance Status</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Whether rules exist to control this tool.</p>
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500, flexShrink: 0 }}>✓ governed</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Tool is Governed</div>
+                          <div className="text-xs text-muted-foreground">One or more rules exist for this high-risk tool.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500, flexShrink: 0 }}>⚠ ungoverned</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Tool is Ungoverned</div>
+                          <div className="text-xs text-muted-foreground">No rules exist — agents can call this high-risk tool without restrictions.</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Operation Type Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Operation Type</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Auto-detected from tool name, description, and schema.</p>
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--muted) 15%, transparent)', color: 'var(--muted)', flexShrink: 0 }}>READ</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Read-Only Retrieval</div>
+                          <div className="text-xs text-muted-foreground">List, get, fetch, search, describe — no data modifications.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--amber) 15%, transparent)', color: 'var(--amber)', flexShrink: 0 }}>WRITE</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Create or Modify</div>
+                          <div className="text-xs text-muted-foreground">Create, update, insert, modify, patch — reversible changes.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--red) 15%, transparent)', color: 'var(--red)', flexShrink: 0 }}>DELETE</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Destructive</div>
+                          <div className="text-xs text-muted-foreground">Delete, drop, remove, purge, truncate — irreversible operations.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--red) 15%, transparent)', color: 'var(--red)', flexShrink: 0 }}>EXEC</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Code Execution</div>
+                          <div className="text-xs text-muted-foreground">Execute, run, eval, shell, script — highest risk category.</div>
+                        </div>
+                      </div>
+                      <div className="flex gap-3">
+                        <span style={{ fontSize: '9px', padding: '2px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', fontWeight: 500, flexShrink: 0 }}>⚠D</span>
+                        <div>
+                          <div className="text-xs font-medium text-foreground">Destructive Signal</div>
+                          <div className="text-xs text-muted-foreground">In addition to operation type, MCP server or schema hints destructive behavior.</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Risk Levels Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Risk Levels (Group Headers)</h3>
+                    <p className="text-xs text-muted-foreground mb-3">Tools are grouped by this overall risk classification.</p>
+                    <div className="space-y-2">
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--red)' }}>CRITICAL</span> — Code execution or destructive operations (DELETE, EXEC).</div>
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--amber)' }}>HIGH</span> — Data writes, transfers, external comms with side effects.</div>
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--accent)' }}>MEDIUM</span> — Bounded writes, specific record modifications.</div>
+                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--muted)' }}>LOW</span> — Read-only operations with no side effects.</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -765,6 +1243,15 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
             placeholder="e.g., github-mcp"
           />
         </div>
+        <div className="space-y-2">
+          <Label className="text-xs font-medium">Description <span className="font-normal text-muted-foreground">(optional)</span></Label>
+          <Input
+            value={form.description}
+            className="text-xs h-9"
+            onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+            placeholder="e.g., Read-write access to project knowledge graph"
+          />
+        </div>
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <Label className="text-xs font-medium">Transport</Label>
@@ -779,11 +1266,11 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
             </Select>
           </div>
           <div className="space-y-2">
-            <Label className="text-xs font-medium">Server Type</Label>
+            <Label className="text-xs font-medium">Baseline Profile</Label>
             <Select value={form.serverType || '_auto'} onValueChange={v => setForm(f => ({ ...f, serverType: v === '_auto' ? '' : v }))}>
               <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="_auto">Auto-detect</SelectItem>
+                <SelectItem value="_auto">Auto-learn</SelectItem>
                 <SelectItem value="filesystem">Filesystem</SelectItem>
                 <SelectItem value="github">GitHub</SelectItem>
                 <SelectItem value="database">Database</SelectItem>
@@ -796,12 +1283,53 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
         </div>
 
         {form.transport !== 'stdio' ? (
-          <div className="space-y-2">
-            <Label className="text-xs font-medium">URL</Label>
-            <Input value={form.url} placeholder="https://mcp.example.com/sse"
-              autoComplete="off" className="font-mono text-xs h-9"
-              onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
-            />
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">URL</Label>
+              <Input value={form.url} placeholder="https://mcp.example.com/sse"
+                autoComplete="off" className="font-mono text-xs h-9"
+                onChange={e => {
+                  const url = e.target.value
+                  setForm(f => ({
+                    ...f, url,
+                    // Clear TLS options when URL is not HTTPS
+                    insecureSkipVerify: url.startsWith('https') ? f.insecureSkipVerify : false,
+                    caCert: url.startsWith('https') ? f.caCert : '',
+                  }))
+                }}
+              />
+            </div>
+            {form.url.startsWith('https') && (
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={form.insecureSkipVerify}
+                    onChange={e => setForm(f => ({ ...f, insecureSkipVerify: e.target.checked }))}
+                    className="rounded border-border"
+                  />
+                  <span className="text-xs">Skip TLS verification</span>
+                </label>
+                {form.insecureSkipVerify && (
+                  <p className="text-xs text-amber-500 pl-5">
+                    Disables certificate verification. Use only in trusted dev/staging environments.
+                  </p>
+                )}
+              </div>
+            )}
+            {form.url.startsWith('https') && !form.insecureSkipVerify && form.authType !== 'mtls' && (
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">CA Certificate <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <textarea
+                  value={form.caCert}
+                  onChange={e => setForm(f => ({ ...f, caCert: e.target.value }))}
+                  placeholder={"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n\nor file path: /etc/ssl/certs/internal-ca.pem"}
+                  rows={3}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs font-mono resize-y min-h-[60px] placeholder:text-muted-foreground/50"
+                />
+                <p className="text-xs text-muted-foreground">
+                  PEM-encoded CA certificate for verifying upstream server connections with private PKI.
+                </p>
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -936,6 +1464,40 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
             </div>
           </>
         )}
+
+        {/* Additional Auth Headers — secrets, redacted in API (Layer 2) */}
+        {form.authType !== 'none' && (
+          <div className="space-y-2 pt-2">
+            <Label className="text-xs font-medium">Additional Auth Headers <span className="font-normal text-muted-foreground">(optional, secrets)</span></Label>
+            <textarea
+              value={form.additionalAuthHeaders}
+              onChange={e => setForm(f => ({ ...f, additionalAuthHeaders: e.target.value }))}
+              placeholder={"x-internal-key: sk-secret-value\nx-custom-auth: token123"}
+              rows={2}
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs font-mono resize-y min-h-[48px] placeholder:text-muted-foreground/50"
+            />
+            <p className="text-xs text-muted-foreground">
+              Secret headers sent alongside {form.authType} auth. Values are redacted in API responses.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Additional Headers — non-secret metadata (Layer 1) */}
+      <div className="px-6 pb-4">
+        <div className="text-xs font-semibold text-muted-foreground mb-3">Additional Headers</div>
+        <div className="space-y-2">
+          <textarea
+            value={form.serverHeaders}
+            onChange={e => setForm(f => ({ ...f, serverHeaders: e.target.value }))}
+            placeholder={"X-Tenant-Id: acme-corp\nX-Environment: production"}
+            rows={2}
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs font-mono resize-y min-h-[48px] placeholder:text-muted-foreground/50"
+          />
+          <p className="text-xs text-muted-foreground">
+            Non-secret metadata headers sent with every request. Visible in API responses and audit logs.
+          </p>
+        </div>
       </div>
 
       {/* Footer */}

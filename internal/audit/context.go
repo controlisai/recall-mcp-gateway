@@ -41,7 +41,7 @@ type AgentMetadata struct {
 
 // AuditContextProvider abstracts framework-specific logic for extracting context, detecting current input, and grouping entries.
 type AuditContextProvider interface {
-	// Framework returns the framework name ("anthropic", "openai", "ollama", "n8n", "langchain").
+	// Framework returns the agent framework identity ("claude-code", "n8n", "langchain", "unknown").
 	Framework() string
 
 	// DetectCurrentInput extracts the current user input from a raw request.
@@ -60,7 +60,7 @@ type AuditContextProvider interface {
 
 // ExecutionContext holds framework-specific context data for an audit entry.
 type ExecutionContext struct {
-	Framework       string           // "anthropic", "openai", "ollama", "n8n", "langchain"
+	Framework       string           // "claude-code", "n8n", "langchain", "unknown"
 	GroupingType    string           // "conversation_turn", "dag_node", "agent_step"
 	ContextID       string           // system hash, turn ID, DAG node, agent step
 	CurrentInput    *MessageContext  // fresh user input (non-nil for all frameworks)

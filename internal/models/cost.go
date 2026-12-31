@@ -49,15 +49,11 @@ func (c *CostCalculator) Calculate(model, providerType string, usage *Usage) flo
 		return 0
 	}
 
+	// PromptTokens is normalized to mean "new non-cached input" by NormalizeForCost().
+	// No conditional adjustment needed — each bucket is billed at its own rate.
 	inputCost := float64(usage.PromptTokens) * p.InputPerMillion / 1_000_000
 	outputCost := float64(usage.CompletionTokens) * p.OutputPerMillion / 1_000_000
 	cachedCost := float64(usage.CachedTokens) * p.CachedPerMillion / 1_000_000
-
-	// Cached tokens are a subset of prompt tokens that were served from cache.
-	// Adjust: prompt cost = (prompt - cached) * input_rate + cached * cached_rate.
-	if usage.CachedTokens > 0 && usage.CachedTokens <= usage.PromptTokens {
-		inputCost = float64(usage.PromptTokens-usage.CachedTokens) * p.InputPerMillion / 1_000_000
-	}
 
 	return inputCost + outputCost + cachedCost
 }

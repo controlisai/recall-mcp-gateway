@@ -114,7 +114,7 @@ func TestAnthropicContextProvider_ParseContext(t *testing.T) {
 					{"role": "user", "content": "hello"}
 				]
 			}`),
-			wantFramework: "anthropic",
+			wantFramework: "unknown",
 			wantGroupingType: "conversation_turn",
 			wantSystemContext: true,
 			wantCurrentInput: true,
@@ -126,7 +126,7 @@ func TestAnthropicContextProvider_ParseContext(t *testing.T) {
 					{"role": "user", "content": "hello"}
 				]
 			}`),
-			wantFramework: "anthropic",
+			wantFramework: "unknown",
 			wantGroupingType: "conversation_turn",
 			wantSystemContext: false,
 			wantCurrentInput: true,
@@ -141,7 +141,7 @@ func TestAnthropicContextProvider_ParseContext(t *testing.T) {
 					{"role": "user", "content": "second"}
 				]
 			}`),
-			wantFramework: "anthropic",
+			wantFramework: "unknown",
 			wantGroupingType: "conversation_turn",
 			wantSystemContext: true,
 			wantCurrentInput: true,

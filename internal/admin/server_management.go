@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/mark3labs/mcp-go/mcp"
+
 	"github.com/controlisai/recall-mcp-gateway/internal/baseline"
 	"github.com/controlisai/recall-mcp-gateway/internal/config"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
@@ -55,6 +57,8 @@ func (h *ServerManagementHandlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/admin/v1/servers/update/", h.handleUpdate)
 	mux.HandleFunc("/admin/v1/servers/schema-changes/", h.handleSchemaChanges)
 	mux.HandleFunc("/admin/v1/servers/correlations/", h.handleCorrelations)
+	mux.HandleFunc("/admin/v1/servers/resources/", h.handleResources)
+	mux.HandleFunc("/admin/v1/servers/prompts/", h.handlePrompts)
 }
 
 func (h *ServerManagementHandlers) handleSchemaChanges(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +96,44 @@ func (h *ServerManagementHandlers) handleCorrelations(w http.ResponseWriter, r *
 		events = []baseline.CorrelationEvent{}
 	}
 	json.NewEncoder(w).Encode(map[string]any{"events": events})
+}
+
+func (h *ServerManagementHandlers) handleResources(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	serverName := strings.TrimPrefix(r.URL.Path, "/admin/v1/servers/resources/")
+	if serverName == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "server name required"})
+		return
+	}
+	resources := h.pool.ServerResources(serverName)
+	if resources == nil {
+		resources = []mcp.Resource{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"resources": resources})
+}
+
+func (h *ServerManagementHandlers) handlePrompts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	serverName := strings.TrimPrefix(r.URL.Path, "/admin/v1/servers/prompts/")
+	if serverName == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "server name required"})
+		return
+	}
+	prompts := h.pool.ServerPrompts(serverName)
+	if prompts == nil {
+		prompts = []mcp.Prompt{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"prompts": prompts})
 }
 
 func (h *ServerManagementHandlers) handleAdd(w http.ResponseWriter, r *http.Request) {
@@ -317,6 +359,13 @@ func redactConfig(cfg config.ServerConfig) config.ServerConfig {
 			masked[k] = "****"
 		}
 		authCopy.Headers = masked
+	}
+	if len(authCopy.AdditionalHeaders) > 0 {
+		masked := make(map[string]string, len(authCopy.AdditionalHeaders))
+		for k := range authCopy.AdditionalHeaders {
+			masked[k] = "****"
+		}
+		authCopy.AdditionalHeaders = masked
 	}
 	redacted.Auth = &authCopy
 	return redacted

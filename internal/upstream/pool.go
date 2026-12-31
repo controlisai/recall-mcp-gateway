@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type ConnectionEvent struct {
 // ServerStatus tracks the health of an upstream MCP server connection.
 type ServerStatus struct {
 	Name            string            `json:"name"`
+	Description     string            `json:"description,omitempty"`
 	Status          string            `json:"status"` // connected, reconnecting, down, idle-closed
 	CircuitState    string            `json:"circuit_state,omitempty"` // closed, open, half_open
 	LastConnected   time.Time         `json:"last_connected,omitempty"`
@@ -50,10 +52,33 @@ type ServerStatus struct {
 	Events             []ConnectionEvent `json:"events,omitempty"`
 	ServerEra          string            `json:"server_era,omitempty"`           // modern or legacy
 	lastKnownTools     []mcp.Tool        // preserved across idle close for registry
+	lastKnownResources []mcp.Resource    // preserved across idle close for API
+	lastKnownPrompts   []mcp.Prompt     // preserved across idle close for API
 	HeaderAnnotations  int               `json:"header_annotations,omitempty"`   // count of x-mcp-header annotated tools
-	McpHeaderMode      string            `json:"mcp_header_mode,omitempty"`      // effective header mode
 	AuthType           string            `json:"auth_type,omitempty"`            // none, bearer, basic, headers, oauth_client_credentials, mtls
+	InsecureSkipVerify bool              `json:"insecure_skip_verify,omitempty"` // TLS verification disabled
+	HasCACert          bool              `json:"has_ca_cert,omitempty"`          // custom CA certificate configured
 	Transport          string            `json:"transport,omitempty"`            // http, sse, stdio
+
+	// Server-reported identity (from initialize/discover)
+	ServerSelfName     string `json:"server_self_name,omitempty"`
+	ServerVersion      string `json:"server_version,omitempty"`
+	ServerTitle        string `json:"server_title,omitempty"`
+	ServerDescription  string `json:"server_description,omitempty"`
+	ServerWebsiteURL   string `json:"server_website_url,omitempty"`
+	ServerInstructions string `json:"server_instructions,omitempty"`
+	ProtocolVersion    string `json:"protocol_version,omitempty"`
+
+	// Capability flags
+	SupportsResources   bool `json:"supports_resources,omitempty"`
+	SupportsPrompts     bool `json:"supports_prompts,omitempty"`
+	SupportsLogging     bool `json:"supports_logging,omitempty"`
+	SupportsElicitation bool `json:"supports_elicitation,omitempty"`
+	SupportsCompletions bool `json:"supports_completions,omitempty"`
+
+	// Counts
+	ResourceCount int `json:"resource_count,omitempty"`
+	PromptCount   int `json:"prompt_count,omitempty"`
 }
 
 // Pool manages connections to multiple upstream MCP servers.
@@ -98,9 +123,6 @@ type Pool struct {
 	// Schema change detection (C6)
 	previousSchemas map[string][]mcp.Tool     // serverName → tools from last rebuild
 	schemaChanges   map[string][]SchemaChange // serverName → ring buffer (max 50)
-
-	// Global MCP header mode default (per-server overrides in ServerConfig)
-	globalHeaderMode string
 }
 
 // NewPool creates a new upstream connection pool.
@@ -210,7 +232,7 @@ func (p *Pool) Connect(ctx context.Context) error {
 
 // CallTool routes a tool call to the correct upstream server.
 // Checks circuit breaker before calling. On session errors, auto-reconnects and retries once.
-func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]any) (*mcp.CallToolResult, error) {
+func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]any, mcpHeaders http.Header) (*mcp.CallToolResult, error) {
 	route, ok := p.registry.Resolve(toolName)
 	if !ok {
 		return nil, fmt.Errorf("unknown tool: %s", toolName)
@@ -256,7 +278,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 	defer p.inFlight.Done()
 	p.recordActivity(route.ServerName)
 
-	result, err := client.CallTool(ctx, route.OriginalName, args)
+	result, err := client.CallTool(ctx, route.OriginalName, args, mcpHeaders)
 	if err == nil {
 		if cb != nil {
 			cb.RecordSuccess()
@@ -292,7 +314,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 				p.mu.RUnlock()
 				if ok {
 					slog.Info("retrying tool after auth refresh", "component", "pool", "tool", route.OriginalName, "server", route.ServerName)
-					return client.CallTool(ctx, route.OriginalName, args)
+					return client.CallTool(ctx, route.OriginalName, args, mcpHeaders)
 				}
 			}
 		}
@@ -328,7 +350,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 	}
 
 	slog.Info("retrying tool after reconnect", "component", "pool", "tool", route.OriginalName, "server", route.ServerName)
-	retryResult, retryErr := client.CallTool(ctx, route.OriginalName, args)
+	retryResult, retryErr := client.CallTool(ctx, route.OriginalName, args, mcpHeaders)
 	if retryErr == nil && cb != nil {
 		cb.RecordSuccess()
 	} else if retryErr != nil && cb != nil {
@@ -339,7 +361,7 @@ func (p *Pool) CallTool(ctx context.Context, toolName string, args map[string]an
 
 // CallToolWithMRTP routes a tool call with MultiRoundTripParams for upstream elicitation passthrough.
 // The MRTP params (InputResponses + RequestState) are forwarded to the upstream server.
-func (p *Pool) CallToolWithMRTP(ctx context.Context, toolName string, args map[string]any, mrtp mcp.MultiRoundTripParams) (*mcp.CallToolResult, error) {
+func (p *Pool) CallToolWithMRTP(ctx context.Context, toolName string, args map[string]any, mrtp mcp.MultiRoundTripParams, mcpHeaders http.Header) (*mcp.CallToolResult, error) {
 	route, ok := p.registry.Resolve(toolName)
 	if !ok {
 		return nil, fmt.Errorf("unknown tool: %s", toolName)
@@ -361,7 +383,7 @@ func (p *Pool) CallToolWithMRTP(ctx context.Context, toolName string, args map[s
 	defer p.inFlight.Done()
 	p.recordActivity(route.ServerName)
 
-	result, err := client.CallToolWithMRTP(ctx, route.OriginalName, args, mrtp)
+	result, err := client.CallToolWithMRTP(ctx, route.OriginalName, args, mrtp, mcpHeaders)
 	if err == nil {
 		if cb != nil {
 			cb.RecordSuccess()
@@ -621,11 +643,18 @@ func (p *Pool) Statuses() []ServerStatus {
 			ss.Events = make([]ConnectionEvent, len(evts)-start)
 			copy(ss.Events, evts[start:])
 		}
-		// Auth type from config
+		// Config metadata
 		for _, cfg := range p.configs {
 			if cfg.Name == s.Name {
+				ss.Description = cfg.Description
 				if cfg.Auth != nil && cfg.Auth.Type != "" {
 					ss.AuthType = cfg.Auth.Type
+				}
+				if cfg.Auth != nil && cfg.Auth.InsecureSkipVerify {
+					ss.InsecureSkipVerify = true
+				}
+				if cfg.Auth != nil && cfg.Auth.CACert != "" {
+					ss.HasCACert = true
 				}
 				break
 			}
@@ -783,6 +812,9 @@ func (p *Pool) UpdateServer(ctx context.Context, name string, newCfg config.Serv
 
 	// Merge: only overwrite non-zero fields
 	merged := p.configs[idx]
+	if newCfg.Description != "" {
+		merged.Description = newCfg.Description
+	}
 	if newCfg.URL != "" {
 		merged.URL = newCfg.URL
 	}
@@ -897,9 +929,21 @@ func mergeAuth(existing *config.ServerConfig, newAuth *config.ServerAuthConfig) 
 	if newAuth.ClientKey != "" {
 		old.ClientKey = newAuth.ClientKey
 	}
-	if newAuth.CACert != "" {
-		old.CACert = newAuth.CACert
+	old.CACert = newAuth.CACert // unconditional — empty string clears the CA cert
+	if newAuth.AdditionalHeaders != nil {
+		// Skip if all values are redacted placeholders (from GET config response)
+		hasRedacted := false
+		for _, v := range newAuth.AdditionalHeaders {
+			if v == "****" {
+				hasRedacted = true
+				break
+			}
+		}
+		if !hasRedacted {
+			old.AdditionalHeaders = newAuth.AdditionalHeaders
+		}
 	}
+	old.InsecureSkipVerify = newAuth.InsecureSkipVerify
 }
 
 // Configs returns the current server configurations.
@@ -919,6 +963,36 @@ func (p *Pool) SchemaChanges(serverName string) []SchemaChange {
 	result := make([]SchemaChange, len(changes))
 	copy(result, changes)
 	return result
+}
+
+// ServerResources returns the discovered resources for a named server.
+// Falls back to last-known resources if the connection is idle-closed.
+func (p *Pool) ServerResources(name string) []mcp.Resource {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if c, ok := p.clients[name]; ok && c != nil {
+		return c.Resources
+	}
+	// Fallback: preserved from last connection
+	if s, ok := p.statuses[name]; ok {
+		return s.lastKnownResources
+	}
+	return nil
+}
+
+// ServerPrompts returns the discovered prompts for a named server.
+// Falls back to last-known prompts if the connection is idle-closed.
+func (p *Pool) ServerPrompts(name string) []mcp.Prompt {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if c, ok := p.clients[name]; ok && c != nil {
+		return c.Prompts
+	}
+	// Fallback: preserved from last connection
+	if s, ok := p.statuses[name]; ok {
+		return s.lastKnownPrompts
+	}
+	return nil
 }
 
 // Close shuts down all upstream connections with graceful drain.
@@ -987,14 +1061,6 @@ func (p *Pool) OverrideRegistryForTest(r *Registry) {
 	p.registry = r
 }
 
-// SetGlobalHeaderMode sets the default mcp_header_mode for all servers.
-func (p *Pool) SetGlobalHeaderMode(mode string) {
-	p.globalHeaderMode = mode
-}
-
-// GlobalHeaderMode returns the current global header mode.
-func (p *Pool) GlobalHeaderMode() string { return p.globalHeaderMode }
-
 // findServerConfig returns the config for a named server, or nil.
 func (p *Pool) findServerConfig(name string) *config.ServerConfig {
 	for i := range p.configs {
@@ -1005,39 +1071,45 @@ func (p *Pool) findServerConfig(name string) *config.ServerConfig {
 	return nil
 }
 
-// startClientSubscription wires the OnToolsChanged callback, sets the header mode,
-// and starts the upstream tool subscription for a newly connected client.
+// startClientSubscription wires the OnToolsChanged callback and starts
+// the upstream tool subscription for a newly connected client.
 func (p *Pool) startClientSubscription(c *Client) {
-	// Resolve effective header mode for this server
-	serverCfg := p.findServerConfig(c.ServerName)
-	serverMode := ""
-	if serverCfg != nil {
-		serverMode = serverCfg.McpHeaderMode
-	}
-	c.McpHeaderMode = config.ResolveHeaderMode(serverMode, p.globalHeaderMode)
-
-	// Header expectation flagging: log when server has x-mcp-header annotations
-	// but is in passthrough mode (annotations won't be used for header generation)
+	// Log if server has x-mcp-header annotations (Mcp-Param-* headers are always
+	// generated by the tool call path when annotations exist).
 	if len(c.HeaderMap) > 0 {
-		if c.McpHeaderMode == "passthrough" {
-			slog.Info("server has x-mcp-header annotations but is in passthrough mode — consider enabling generate mode",
-				"component", "pool", "server", c.ServerName,
-				"annotated_tools", len(c.HeaderMap),
-				"mode", c.McpHeaderMode)
-		} else {
-			slog.Info("x-mcp-header generate mode active",
-				"component", "pool", "server", c.ServerName,
-				"annotated_tools", len(c.HeaderMap),
-				"mode", c.McpHeaderMode)
-		}
+		slog.Info("server has x-mcp-header annotations",
+			"component", "pool", "server", c.ServerName,
+			"annotated_tools", len(c.HeaderMap))
 	}
 
-	// Update server status with era and header info
+	// Update server status with server-reported metadata and capabilities.
 	p.mu.Lock()
 	if s, ok := p.statuses[c.ServerName]; ok {
 		s.ServerEra = c.ServerEra
 		s.HeaderAnnotations = len(c.HeaderMap)
-		s.McpHeaderMode = c.McpHeaderMode
+		s.ProtocolVersion = c.ProtocolVersion
+
+		// Server identity
+		s.ServerSelfName = c.ServerInfo.Name
+		s.ServerVersion = c.ServerInfo.Version
+		s.ServerTitle = c.ServerInfo.Title
+		s.ServerDescription = c.ServerInfo.Description
+		s.ServerWebsiteURL = c.ServerInfo.WebsiteURL
+		s.ServerInstructions = c.ServerInstructions
+
+		// Capabilities
+		caps := c.mcpClient.GetServerCapabilities()
+		s.SupportsResources = caps.Resources != nil
+		s.SupportsPrompts = caps.Prompts != nil
+		s.SupportsLogging = caps.Logging != nil
+		s.SupportsElicitation = caps.Elicitation != nil
+		s.SupportsCompletions = caps.Completions != nil
+
+		// Counts + preserve across idle close
+		s.ResourceCount = len(c.Resources)
+		s.PromptCount = len(c.Prompts)
+		s.lastKnownResources = c.Resources
+		s.lastKnownPrompts = c.Prompts
 	}
 	p.mu.Unlock()
 

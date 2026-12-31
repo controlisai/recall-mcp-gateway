@@ -1036,7 +1036,7 @@ function ComplianceTrendChart({ trend, band }: {
   trend: { date: string; score: number; band: string }[] | null; band: string
 }) {
   if (!trend || trend.length < 2) {
-    const W = 280, H = 100, PAD = 24
+    const W = 500, H = 120, PAD = 24
     const thresholds = [
       { y: PAD + ((1000 - 800) / 1000) * (H - PAD * 2), label: '800' },
       { y: PAD + ((1000 - 500) / 1000) * (H - PAD * 2), label: '500' },
@@ -1049,7 +1049,7 @@ function ComplianceTrendChart({ trend, band }: {
     }
     return (
       <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full opacity-40" style={{ maxHeight: '100px' }}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full opacity-40" >
           {thresholds.map(t => (
             <g key={t.label}>
               <line x1={PAD} y1={t.y} x2={W - PAD} y2={t.y} stroke="var(--border)" strokeWidth="0.5" strokeDasharray="3,3" />
@@ -1067,7 +1067,7 @@ function ComplianceTrendChart({ trend, band }: {
     )
   }
 
-  const W = 280, H = 100, PAD = 24
+  const W = 500, H = 120, PAD = 24
   const color = bandColor[band] || 'var(--muted)'
   const points = trend.map((d, i) => ({
     x: PAD + (i / (trend.length - 1)) * (W - PAD * 2),
@@ -1082,7 +1082,7 @@ function ComplianceTrendChart({ trend, band }: {
     { y: PAD + ((1000 - 200) / 1000) * (H - PAD * 2), label: '200' },
   ]
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: '100px' }}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" >
       {thresholds.map(t => (
         <g key={t.label}>
           <line x1={PAD} y1={t.y} x2={W - PAD} y2={t.y} stroke="var(--border)" strokeWidth="0.5" strokeDasharray="3,3" />

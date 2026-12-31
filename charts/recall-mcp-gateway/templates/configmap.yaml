@@ -36,9 +36,6 @@ data:
       {{- if and .Values.proxy.defaultAction (ne .Values.proxy.defaultAction "allow") }}
       default_action: {{ .Values.proxy.defaultAction | quote }}
       {{- end }}
-      {{- if and .Values.proxy.mcpHeaderMode (ne .Values.proxy.mcpHeaderMode "passthrough") }}
-      mcp_header_mode: {{ .Values.proxy.mcpHeaderMode | quote }}
-      {{- end }}
       {{- if and .Values.proxy.clientTtlMs (ne (toString .Values.proxy.clientTtlMs) "30000") }}
       client_ttl_ms: {{ .Values.proxy.clientTtlMs }}
       {{- end }}
@@ -123,12 +120,18 @@ data:
     servers:
       {{- range .Values.servers }}
       - name: {{ .name }}
+        {{- if .description }}
+        description: {{ .description | quote }}
+        {{- end }}
         transport: {{ .transport }}
         {{- if .url }}
         url: {{ .url | quote }}
         {{- end }}
         {{- if .command }}
         command: {{ .command }}
+        {{- end }}
+        {{- if .server_type }}
+        server_type: {{ .server_type }}
         {{- end }}
         {{- if .args }}
         args:
@@ -186,6 +189,15 @@ data:
           {{- end }}
           {{- if .auth.ca_cert }}
           ca_cert: {{ .auth.ca_cert | quote }}
+          {{- end }}
+          {{- if .auth.insecure_skip_verify }}
+          insecure_skip_verify: {{ .auth.insecure_skip_verify }}
+          {{- end }}
+          {{- if .auth.additional_headers }}
+          additional_headers:
+            {{- range $k, $v := .auth.additional_headers }}
+            {{ $k }}: {{ $v | quote }}
+            {{- end }}
           {{- end }}
         {{- end }}
       {{- end }}

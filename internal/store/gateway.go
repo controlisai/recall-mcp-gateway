@@ -228,6 +228,7 @@ func (g *GatewayDB) createSchema() error {
 
 	CREATE TABLE IF NOT EXISTS servers (
 		name TEXT PRIMARY KEY,
+		description TEXT DEFAULT '',
 		transport TEXT NOT NULL DEFAULT 'http',
 		url TEXT DEFAULT '',
 		command TEXT DEFAULT '',
@@ -348,8 +349,16 @@ func (g *GatewayDB) createSchema() error {
 	// Add outbound_model column to model_usage table (deployment name audit trail).
 	g.addColumnIfMissing("model_usage", "outbound_model", "TEXT DEFAULT ''")
 
+	// Add billing_mode column to model_usage for passthrough vs api-key filtering.
+	g.addColumnIfMissing("model_usage", "billing_mode", "TEXT DEFAULT ''")
+
+	// Backfill empty billing_mode: Anthropic → subscription-passthrough, others → api-key.
+	g.db.Exec("UPDATE model_usage SET billing_mode = 'subscription-passthrough' WHERE billing_mode = '' AND provider = 'anthropic'")
+	g.db.Exec("UPDATE model_usage SET billing_mode = 'api-key' WHERE billing_mode = '' AND provider != 'anthropic'")
+
 	// Phase 3A: Add outcome_status to audit table.
 	g.addColumnIfMissing("audit", "outcome_status", "TEXT DEFAULT ''")
+	g.addColumnIfMissing("servers", "description", "TEXT DEFAULT ''")
 
 	// Phase 3A: Create agent_compliance_scores table.
 	g.db.Exec(`CREATE TABLE IF NOT EXISTS agent_compliance_scores (
