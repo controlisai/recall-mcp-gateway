@@ -90,6 +90,18 @@ Layer 1 (metadata) → Layer 2 (extra secrets) → Layer 3 (auth-specific, wins 
 - `GET /admin/v1/audit/stats/errors?server=X&from=T` — error counts grouped by category (timeout, auth_error, circuit_open, network, session_error, application_error)
 - `GET /admin/v1/audit/verify` — hash chain integrity check
 
+## Alerts API
+
+- `GET /admin/v1/status` — gateway status including `alerts` array (active alerts from in-memory buffer)
+- `GET /admin/v1/alerts/recent` — fetch recent alerts (in-memory ring buffer, capped at 50)
+  - Optional query param: `?agent=X` — filter alerts for specific agent
+  - Returns: `{"alerts": [...]}`
+- `POST /admin/v1/alerts/{id}/dismiss` — dismiss an alert by ID, removes from active buffer
+  - **Request:** `POST /admin/v1/alerts/alert-3f1a9b2c7e4d05f8/dismiss`
+  - **Response:** `{"status": "dismissed"}` on success (200 OK)
+  - **Error:** `{"error": "alert not found"}` if ID not found or already dismissed (404 Not Found)
+  - **Note:** Dismissed alerts persist for the lifetime of the gateway process and do not reappear on page refresh or polling cycle. Alerts are lost on gateway restart (in-memory only, no persistent storage).
+
 ## CI/CD
 
 GitHub Actions workflows in `.github/workflows/`:
