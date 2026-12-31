@@ -182,7 +182,7 @@ export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensiti
       <div className="text-[11px] font-mono text-muted-foreground mb-2">
         ID: {entry.requestId}
         {entry.mode && <> · Mode: {entry.mode}</>}
-        {entry.identitySource && <> · Identity: {entry.identitySource}</>}
+        {/* Identity shown as badge in summary — not repeated here */}
         {entry.protocolEra && <> · Era: {entry.protocolEra}</>}
         {entry.traceId && <> · Trace: {entry.traceId.slice(0, 16)}</>}
         {entry.callType === 'model' && <> · Role: {getCallLabel(entry)}</>}
