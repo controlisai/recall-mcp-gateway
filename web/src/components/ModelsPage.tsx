@@ -588,14 +588,16 @@ function ProviderOperations({ provider, circuitState }: {
   const [ruleStats, setRuleStats] = useState<RuleStatsResult | null>(null)
   const [showAgentsSheet, setShowAgentsSheet] = useState(false)
   const [showModelsSheet, setShowModelsSheet] = useState(false)
+  const [billingFilter, setBillingFilter] = useState<string>('') // '' = all, 'api-key', 'subscription-passthrough'
 
   useEffect(() => {
     const now = Date.now()
     const from24h = new Date(now - 24 * 60 * 60 * 1000).toISOString()
     const from48h = new Date(now - 48 * 60 * 60 * 1000).toISOString()
+    const bm = billingFilter || undefined
 
-    fetchModelUsageSummary({ provider: provider.name }).then(setProviderSummary).catch(() => null)
-    fetchModelUsageSummary({ provider: provider.name, from: from48h }).then(setPrevSummary).catch(() => null)
+    fetchModelUsageSummary({ provider: provider.name, billing_mode: bm }).then(setProviderSummary).catch(() => null)
+    fetchModelUsageSummary({ provider: provider.name, from: from48h, billing_mode: bm }).then(setPrevSummary).catch(() => null)
     fetchUsageTrend('7d', provider.name).then(r => setTrend(r.trend ?? [])).catch(() => null)
     fetchModelErrorCategories(provider.name, from24h).then(r => setErrorCats(r.categories)).catch(() => null)
     fetchRecommendations().then(r => {
@@ -605,7 +607,7 @@ function ProviderOperations({ provider, circuitState }: {
       setRecommendations(filtered)
     }).catch(() => {})
     fetchRuleStats('7d').then(setRuleStats).catch(() => null)
-  }, [provider.name])
+  }, [provider.name, billingFilter]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const ps = providerSummary
   const totalCalls = ps?.total_calls ?? 0
@@ -662,7 +664,7 @@ function ProviderOperations({ provider, circuitState }: {
 
   return (
     <div>
-      {/* Health strip */}
+      {/* Health strip + billing mode filter */}
       <div className="flex items-center gap-4 mb-5 text-xs">
         <span className="flex items-center gap-1.5">
           <span className={cn("w-2 h-2 rounded-full",
@@ -690,6 +692,22 @@ function ProviderOperations({ provider, circuitState }: {
         {avgLatency > 0 && (
           <span className="text-muted-foreground font-mono">{Math.round(avgLatency)}ms avg</span>
         )}
+        <span className="ml-auto" />
+        <div className="flex items-center gap-0.5 border border-border/50 rounded-md p-0.5">
+          {[
+            { value: '', label: 'All' },
+            { value: 'api-key', label: 'API Key' },
+            { value: 'subscription-passthrough', label: 'Passthrough' },
+          ].map(opt => (
+            <button key={opt.value}
+              className={cn("px-2 py-0.5 rounded text-[10px] transition-colors",
+                billingFilter === opt.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+              onClick={() => setBillingFilter(opt.value)}>
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* ═══ USAGE ═══ */}

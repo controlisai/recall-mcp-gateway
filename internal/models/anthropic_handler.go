@@ -970,6 +970,10 @@ func recordAnthropicUsage(deps AnthropicPassthroughDeps, requestID, agentID, mod
 	if deps.UsageStore == nil {
 		return
 	}
+	billingMode := "api-key"
+	if data != nil && data.billingMode != "" {
+		billingMode = data.billingMode
+	}
 	record := &ModelUsageRecord{
 		Timestamp:        start,
 		RequestID:        requestID,
@@ -979,6 +983,7 @@ func recordAnthropicUsage(deps AnthropicPassthroughDeps, requestID, agentID, mod
 		RequestedModel:   model, // Anthropic passthrough doesn't remap models
 		Streaming:        streaming,
 		Status:           status,
+		BillingMode:      billingMode,
 	}
 	if data != nil {
 		record.LatencyMs = data.latencyMs

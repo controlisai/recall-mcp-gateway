@@ -162,6 +162,7 @@ type ModelUsageRecord struct {
 	Streaming        bool      `json:"streaming"`
 	Status           string    `json:"status"` // success, error, blocked, rate_limited
 	ErrorMessage     string    `json:"error_message,omitempty"`
+	BillingMode      string    `json:"billing_mode,omitempty"` // "api-key" or "subscription-passthrough"
 }
 
 // ModelPricing holds per-model pricing information.
@@ -238,9 +239,10 @@ type ModelAlias struct {
 
 // UsageFilter holds optional filters for usage summary queries.
 type UsageFilter struct {
-	From     string // RFC3339 timestamp
-	AgentID  string // filter by agent (empty = all)
-	Provider string // filter by provider (empty = all)
+	From        string // RFC3339 timestamp
+	AgentID     string // filter by agent (empty = all)
+	Provider    string // filter by provider (empty = all)
+	BillingMode string // filter by billing mode: "api-key", "subscription-passthrough" (empty = all)
 }
 
 // UsageTrendPoint is a single data point in a usage trend (one per day).

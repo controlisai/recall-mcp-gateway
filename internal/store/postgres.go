@@ -344,6 +344,9 @@ func (g *GatewayDB) createSchemaPG() error {
 	// Add outbound_model column to model_usage table (deployment name audit trail).
 	g.addColumnIfMissing("model_usage", "outbound_model", "TEXT DEFAULT ''")
 
+	// Add billing_mode column to model_usage for passthrough vs api-key filtering.
+	g.addColumnIfMissing("model_usage", "billing_mode", "TEXT DEFAULT ''")
+
 	// Phase 3A: Add outcome_status to audit table.
 	g.addColumnIfMissing("audit", "outcome_status", "TEXT DEFAULT ''")
 

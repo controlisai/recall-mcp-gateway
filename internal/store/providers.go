@@ -144,15 +144,15 @@ func (g *GatewayDB) RecordModelUsage(r *models.ModelUsageRecord) error {
 	_, err := ExecDialect(g.db,
 		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
 			requested_model, outbound_model, input_tokens, output_tokens, cached_tokens,
-			estimated_cost_usd, latency_ms, streaming, status, error_message)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			estimated_cost_usd, latency_ms, streaming, status, error_message, billing_mode)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
 			requested_model, outbound_model, input_tokens, output_tokens, cached_tokens,
-			estimated_cost_usd, latency_ms, streaming, status, error_message)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+			estimated_cost_usd, latency_ms, streaming, status, error_message, billing_mode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		ts, r.RequestID, r.AgentID, r.Provider, r.Model,
 		r.RequestedModel, r.OutboundModel, r.InputTokens, r.OutputTokens, r.CachedTokens,
-		r.EstimatedCostUSD, r.LatencyMs, streaming, r.Status, r.ErrorMessage,
+		r.EstimatedCostUSD, r.LatencyMs, streaming, r.Status, r.ErrorMessage, r.BillingMode,
 	)
 	return err
 }
@@ -318,6 +318,7 @@ func (g *GatewayDB) ModelUsageSummaryFiltered(filter models.UsageFilter) (*model
 	}
 	addFilter("u.agent_id", filter.AgentID)
 	addFilter("u.provider", filter.Provider)
+	addFilter("u.billing_mode", filter.BillingMode)
 
 	query += " GROUP BY u.agent_id, u.provider, u.model"
 
@@ -418,6 +419,7 @@ func (g *GatewayDB) modelUsageStatusBreakdown(filter models.UsageFilter) map[str
 	}
 	addF("agent_id", filter.AgentID)
 	addF("provider", filter.Provider)
+	addF("billing_mode", filter.BillingMode)
 	q += " GROUP BY status"
 	rows, err := g.db.Query(q, args...)
 	if err != nil {

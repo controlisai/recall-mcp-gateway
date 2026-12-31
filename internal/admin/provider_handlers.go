@@ -430,9 +430,10 @@ func (h *ProviderHandlers) handleUsageSummary(w http.ResponseWriter, r *http.Req
 	}
 
 	filter := models.UsageFilter{
-		From:     from,
-		AgentID:  q.Get("agent"),
-		Provider: q.Get("provider"),
+		From:        from,
+		AgentID:     q.Get("agent"),
+		Provider:    q.Get("provider"),
+		BillingMode: q.Get("billing_mode"),
 	}
 
 	summary, err := h.deps.Usage.ModelUsageSummaryFiltered(filter)

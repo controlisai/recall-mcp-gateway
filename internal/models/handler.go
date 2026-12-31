@@ -467,6 +467,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			EstimatedCostUSD: costUSD,
 			LatencyMs:        latencyMs,
 			Status:           "success",
+			BillingMode:      "api-key",
 		}
 		if resp.Usage != nil {
 			usageRecord.InputTokens = resp.Usage.PromptTokens
@@ -599,6 +600,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 		LatencyMs:      latencyMs,
 		Streaming:      true,
 		Status:         "success",
+		BillingMode:    "api-key",
 	}
 
 	if usage != nil {
@@ -679,6 +681,7 @@ func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requeste
 		LatencyMs:      latencyMs,
 		Status:         status,
 		ErrorMessage:   errMsg,
+		BillingMode:    "api-key",
 	}
 	if deps.UsageStore != nil {
 		deps.UsageStore.RecordModelUsage(usageRecord) //nolint:errcheck
