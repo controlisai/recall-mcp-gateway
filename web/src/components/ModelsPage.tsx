@@ -715,7 +715,7 @@ function ProviderOperations({ provider, circuitState }: {
       <div className="grid grid-cols-2 gap-8 mb-7">
         {/* Left: Usage Summary + Trend */}
         <div>
-          <SectionHeader title="Usage (24h)" description="Request volume, tokens, and cost." />
+          <SectionHeader title="Usage (24h)" description={billingFilter === 'subscription-passthrough' ? 'Estimated costs — billed to client subscription, not your API keys.' : 'Request volume, tokens, and cost.'} />
           <div className="divide-y divide-border/50">
             <div className="flex items-center justify-between py-2 text-xs">
               <span className="text-muted-foreground">Calls</span>
@@ -759,7 +759,7 @@ function ProviderOperations({ provider, circuitState }: {
           <SectionHeader title="Token Breakdown" description="Input, output, and cached token distribution." />
           <div className="divide-y divide-border/50">
             <div className="flex items-center justify-between py-2 text-xs">
-              <span className="text-muted-foreground">Input</span>
+              <span className="text-muted-foreground">Input <span className="text-[10px]">(new, non-cached)</span></span>
               <span className="font-mono">{formatTokens(inputTokens)}</span>
             </div>
             <div className="flex items-center justify-between py-2 text-xs">
@@ -767,7 +767,7 @@ function ProviderOperations({ provider, circuitState }: {
               <span className="font-mono">{formatTokens(outputTokens)}</span>
             </div>
             <div className="flex items-center justify-between py-2 text-xs">
-              <span className="text-muted-foreground">Cached</span>
+              <span className="text-muted-foreground">Cached <span className="text-[10px]">(served from prompt cache)</span></span>
               <span className="font-mono">{formatTokens(cachedTokens)}</span>
             </div>
             <div className="flex items-center justify-between py-2 text-xs">
@@ -777,6 +777,7 @@ function ProviderOperations({ provider, circuitState }: {
               }}>{(inputTokens + cachedTokens) > 0 ? `${cacheRate.toFixed(1)}%` : '—'}</span>
             </div>
           </div>
+          <div className="text-[10px] text-muted-foreground mt-1">Cached tokens are charged at reduced rates. Higher cache hit rate = lower cost per call.</div>
 
           {/* Top Models */}
           <div className="mt-5">
@@ -875,6 +876,7 @@ function ProviderOperations({ provider, circuitState }: {
                 })()}</span>
               </div>
             </div>
+            <div className="text-[10px] text-muted-foreground mt-1">Blended rate across input, output, and cached tokens. Lower = better cache utilization.</div>
           </div>
         </div>
 
