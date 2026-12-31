@@ -93,7 +93,8 @@ function ArgDiffSection({ agentId, tool }: { agentId: string; tool: string }) {
 export function FeedDetail({ entry, showSensitive }: { entry: Entry; showSensitive?: boolean }) {
   const isModel = entry.callType === 'model'
   const args = entry.arguments as Record<string, number | string | boolean | null | undefined> | undefined
-  const outboundModel = isModel && args?.outbound_model ? String(args.outbound_model) : ''
+  // Use top-level Entry fields for outboundModel (prioritize), fall back to Arguments
+  const outboundModel = (isModel && entry.outboundModel) ? entry.outboundModel : (isModel && args?.outbound_model ? String(args.outbound_model) : '')
 
   return (
     <div

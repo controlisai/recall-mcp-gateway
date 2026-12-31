@@ -1103,11 +1103,9 @@ func main() {
 
 		// Shared model call callback — audit + latency tracking + baselines
 		modelOnCall := func(event models.ModelCallEvent) {
-			args := map[string]any{
-				"input_tokens":  event.InputTokens,
-				"output_tokens": event.OutputTokens,
-				"cached_tokens": event.CachedTokens,
-			}
+			// Token usage is sent as top-level Entry fields (inputTokens, outputTokens, cachedTokens) only
+			// Preview fields go in Arguments for display in the UI
+			args := map[string]any{}
 			if event.OutboundModel != "" {
 				args["outbound_model"] = event.OutboundModel
 			}

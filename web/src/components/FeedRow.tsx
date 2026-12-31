@@ -25,14 +25,14 @@ function formatTokens(n: number): string {
 }
 
 function modelArgSummary(entry: Entry): string | null {
-  const args = entry.arguments
-  if (!args) return null
-  const input = args.input_tokens as number | undefined
-  const output = args.output_tokens as number | undefined
-  if (input == null && output == null) return null
+  // Read from top-level Entry fields instead of Arguments to avoid duplication
+  if (entry.inputTokens == null && entry.outputTokens == null) return null
   const parts: string[] = []
-  if (input != null) parts.push(`${formatTokens(input)} in`)
-  if (output != null) parts.push(`${formatTokens(output)} out`)
+  if (entry.inputTokens != null) parts.push(`${formatTokens(entry.inputTokens)} in`)
+  if (entry.outputTokens != null) parts.push(`${formatTokens(entry.outputTokens)} out`)
+  if (entry.cachedTokens != null && entry.cachedTokens > 0) {
+    parts.push(`${formatTokens(entry.cachedTokens)} cached`)
+  }
   if (entry.costPerCall != null && entry.costPerCall > 0) {
     parts.push(formatCost(entry.costPerCall))
   }
