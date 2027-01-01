@@ -24,8 +24,12 @@ interface GatewayState {
   authAudience: string
   authJwksUrl: string
   maxDelegationDepth: number
+  toolFilterSearch: string | null
+  createRuleContext: { tool?: string; server?: string } | null
   setInit: (data: InitMessage) => void
   setConnected: (v: boolean) => void
+  setToolFilterSearch: (tool: string | null) => void
+  setCreateRuleContext: (context: { tool?: string; server?: string } | null) => void
 }
 
 export const useGatewayStore = create<GatewayState>((set) => ({
@@ -51,6 +55,8 @@ export const useGatewayStore = create<GatewayState>((set) => ({
   authAudience: '',
   authJwksUrl: '',
   maxDelegationDepth: 0,
+  toolFilterSearch: null,
+  createRuleContext: null,
   setInit: (data) =>
     set({
       servers: data.servers || [],
@@ -77,4 +83,6 @@ export const useGatewayStore = create<GatewayState>((set) => ({
       maxDelegationDepth: data.maxDelegationDepth || 0,
     }),
   setConnected: (v) => set({ connected: v }),
+  setToolFilterSearch: (tool) => set({ toolFilterSearch: tool }),
+  setCreateRuleContext: (context) => set({ createRuleContext: context }),
 }))

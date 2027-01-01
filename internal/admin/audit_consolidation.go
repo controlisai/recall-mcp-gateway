@@ -70,6 +70,7 @@ func (h *ConsolidationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	agentID := r.URL.Query().Get("agent")
 	signal := r.URL.Query().Get("signal")
 	callType := r.URL.Query().Get("callType")  // "tool" or "model"
+	toolName := r.URL.Query().Get("tool")       // filter by tool name
 	fromStr := r.URL.Query().Get("from")
 	toStr := r.URL.Query().Get("to")
 
@@ -122,6 +123,7 @@ func (h *ConsolidationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	// Fetch entries from store with higher capacity for consolidation
 	entries := h.store.Search(audit.SearchFilter{
 		AgentID:  agentID,
+		Tool:     toolName,
 		From:     from,
 		To:       to,
 		Limit:    500, // consolidation should fetch generously for filtering

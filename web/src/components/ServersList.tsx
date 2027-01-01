@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useGatewayStore } from '@/stores/gateway-store'
 import { reconnectSSE } from '@/hooks/use-sse'
-import { ClipboardList, Clock, EyeOff, FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3, HelpCircle, X } from 'lucide-react'
+import { FolderOpen, Github, Database, Brain, Search, MessageSquare, Globe, FlaskConical, HardDrive, Server as ServerIcon, Plus, Wrench, Settings2, BarChart3, Package } from 'lucide-react'
 import { useConfirmModal } from './ConfirmModal'
 import { PageHeader } from '@/components/ui/page-header'
 import { DetailTabBar, SubTab } from '@/components/ui/sub-tab'
@@ -13,8 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { PopoverAction } from '@/components/ui/action-popover'
-import type { Server, ToolProfile, ToolAnnotation } from '@/lib/types'
+import type { Server, ToolProfile } from '@/lib/types'
 import {
   addServer,
   removeServer,
@@ -35,8 +34,7 @@ import {
   type McpPrompt,
 } from '@/lib/api'
 import ServerOperations from './ServerOpsCards'
-
-const MONO = "'JetBrains Mono', 'Cascadia Code', 'SF Mono', 'Consolas', monospace"
+import ToolCatalogTab from './ToolCatalogTab'
 
 function statusColor(status: string): string {
   if (status === 'connected') return 'var(--green)'
@@ -50,65 +48,10 @@ function statusLabel(status: string): string {
   return status
 }
 
-function displayToolName(toolName: string, serverName: string): string {
-  const prefix = serverName + '__'
-  return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : toolName
-}
-
 function statusTooltip(status: string): string {
   if (status === 'idle-closed') return 'Connection closed after 5min idle. Reconnects automatically on next tool call.'
   if (status === 'reconnecting') return 'Reconnecting to server...'
   return ''
-}
-
-function riskColor(risk: string): string {
-  switch (risk?.toUpperCase()) {
-    case 'CRITICAL': return 'var(--red)'
-    case 'HIGH': return 'var(--amber)'
-    case 'MEDIUM': return 'var(--accent)'
-    default: return 'var(--muted)'
-  }
-}
-
-const classLabels: Record<string, string> = {
-  READ_ONLY: 'READ', WRITE: 'WRITE', DESTRUCTIVE: 'DELETE',
-  EXTERNAL_COMM: 'EXTERNAL', CODE_EXECUTION: 'EXEC', DATA_TRANSFER: 'TRANSFER',
-}
-
-function categoryColor(cls: string): string {
-  switch (cls) {
-    case 'DESTRUCTIVE': case 'CODE_EXECUTION': return 'var(--red)'
-    case 'WRITE': case 'DATA_TRANSFER': return 'var(--amber)'
-    case 'EXTERNAL_COMM': return 'var(--purple)'
-    default: return 'var(--muted)'
-  }
-}
-
-function toolIsGoverned(
-  toolName: string, toolServer: string,
-  agents: AgentConfig[], rules: RuleEntry[],
-): boolean {
-  const pseudoSet = new Set(['system', 'unauthorized', 'anonymous'])
-  const relevant = agents.filter(a => {
-    if (pseudoSet.has(a.id)) return false
-    if ((!a.allowedServers || a.allowedServers.length === 0) && !a.serverAccessRestricted) return true
-    if (a.serverAccessRestricted && (!a.allowedServers || a.allowedServers.length === 0)) return false
-    return (a.allowedServers || []).includes(toolServer)
-  })
-  if (relevant.length === 0) return true
-  return relevant.every(a => {
-    if ((a.blockedTools || []).includes(toolName) || (a.acknowledgedTools || []).includes(toolName)) return true
-    return rules.some(r => {
-      if (r.tool === '*') return false
-      let matches = r.tool === toolName
-      if (!matches && r.tool?.includes('*')) {
-        try { matches = new RegExp('^' + r.tool.replace(/\*/g, '.*') + '$').test(toolName) } catch { /* ignore */ }
-      }
-      if (!matches) return false
-      const ra = r.agents || []
-      return ra.length === 0 || ra.includes(a.id)
-    })
-  })
 }
 
 interface AddServerFormState {
@@ -177,7 +120,6 @@ const emptyForm: AddServerFormState = {
 export function ServersList() {
   const servers = useGatewayStore(s => s.servers)
   const tools = useGatewayStore(s => s.tools)
-  const toolAnnotations = useGatewayStore(s => s.toolAnnotations)
   const [selectedServer, setSelectedServer] = useState<string | null>(null)
   const [configVersion, setConfigVersion] = useState(0) // bumped after edit to refresh config detail
   const [showForm, setShowForm] = useState(false)
@@ -207,16 +149,6 @@ export function ServersList() {
 
   const toolsByServer = (serverName: string): ToolProfile[] =>
     tools.filter(t => t.server === serverName)
-
-  const toolsByRisk = (serverTools: ToolProfile[]) => {
-    const groups: Record<string, ToolProfile[]> = {}
-    for (const t of serverTools) {
-      const risk = t.riskLevel || 'LOW'
-      if (!groups[risk]) groups[risk] = []
-      groups[risk].push(t)
-    }
-    return groups
-  }
 
   const serverBaselines = (serverName: string) => {
     return baselines.filter(b => {
@@ -393,7 +325,6 @@ export function ServersList() {
 
   const selected = servers.find(s => s.name === selectedServer)
   const selectedTools = selectedServer ? toolsByServer(selectedServer) : []
-  const selectedRiskGroups = toolsByRisk(selectedTools)
   const selectedBl = selectedServer ? serverBaselines(selectedServer) : []
 
   return (
@@ -496,8 +427,6 @@ export function ServersList() {
                 server={selected}
                 configVersion={configVersion}
                 tools={selectedTools}
-                toolsByRisk={selectedRiskGroups}
-                annotations={toolAnnotations}
                 baselines={selectedBl}
                 agents={agents}
                 rules={rules}
@@ -551,12 +480,10 @@ export function ServersList() {
    Server Detail Panel (right side)
    ═══════════════════════════════════════════════════════════════ */
 
-function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, baselines, agents, rules, onEdit, onRemove, onBlockAll }: {
+function ServerDetail({ server, configVersion, tools, baselines, agents, rules, onEdit, onRemove, onBlockAll }: {
   server: Server
   configVersion: number
   tools: ToolProfile[]
-  toolsByRisk: Record<string, ToolProfile[]>
-  annotations: Record<string, ToolAnnotation>
   baselines: BaselineEntry[]
   agents: AgentConfig[]
   rules: RuleEntry[]
@@ -564,16 +491,12 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
   onRemove: () => void
   onBlockAll: () => void
 }) {
-  const [popupTool, setPopupTool] = useState<string | null>(null)
-  const [popupPos, setPopupPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
-  const [detailTab, setDetailTab] = useState<'config' | 'operations'>('config')
+  const [detailTab, setDetailTab] = useState<'config' | 'catalog' | 'operations'>('config')
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null)
   const [showResourcesSheet, setShowResourcesSheet] = useState(false)
   const [resources, setResources] = useState<McpResource[]>([])
   const [showPromptsSheet, setShowPromptsSheet] = useState(false)
   const [prompts, setPrompts] = useState<McpPrompt[]>([])
-  const [showBadgeLegend, setShowBadgeLegend] = useState(false)
-  const riskOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
   // Fetch full server config on selection or after edit (sub-ms — reads from in-memory pool)
   useEffect(() => {
@@ -623,10 +546,13 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
         </div>
       </div>
 
-      {/* Config / Operations tabs */}
+      {/* Config / Tool Catalog / Operations tabs */}
       <DetailTabBar>
         <SubTab active={detailTab === 'config'} onClick={() => setDetailTab('config')}>
           <Settings2 size={14} /> Configuration
+        </SubTab>
+        <SubTab active={detailTab === 'catalog'} onClick={() => setDetailTab('catalog')}>
+          <Package size={14} /> Tool Catalog
         </SubTab>
         <SubTab active={detailTab === 'operations'} onClick={() => setDetailTab('operations')}>
           <BarChart3 size={14} /> Operations
@@ -898,102 +824,14 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
             </div>
           </div>
 
-          {/* Tools grouped by risk */}
-          <div className="mb-5">
-            <div className="flex items-start justify-between mb-4">
-              <div>
-                <h3 className="font-semibold text-sm mb-1">Tools ({tools.length})</h3>
-                <p className="text-xs text-muted-foreground">Discovered tools grouped by risk level. Click a tool to manage governance.</p>
-              </div>
-              <button
-                onClick={() => setShowBadgeLegend(!showBadgeLegend)}
-                className="p-1.5 hover:bg-muted rounded transition-colors"
-                title="View badge legend"
-                aria-label="View badge legend"
-              >
-                <HelpCircle size={18} className="text-muted-foreground hover:text-foreground" />
-              </button>
-            </div>
-            {riskOrder.map(risk => {
-              const riskTools = toolsByRisk[risk]
-              if (!riskTools?.length) return null
-              return (
-                <div key={risk} className="mb-4">
-                  <div className="text-xs font-medium mb-2" style={{ color: riskColor(risk) }}>
-                    {risk} ({riskTools.length})
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {riskTools.map(tool => {
-                      const ann = annotations[tool.name]
-                      const isHighRisk = risk === 'CRITICAL' || risk === 'HIGH'
-                      const governed = isHighRisk ? toolIsGoverned(tool.name, tool.server, agents, rules) : null
-                      const clsLabel = classLabels[tool.category] || tool.category || 'READ'
-                      const clsColor = categoryColor(tool.category)
-                      return (
-                        <span key={tool.name}
-                          onClick={e => {
-                            e.stopPropagation()
-                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                            setPopupPos({ x: rect.left, y: rect.bottom + 4 })
-                            setPopupTool(popupTool === tool.name ? null : tool.name)
-                          }}
-                          style={{
-                            display: 'inline-flex', alignItems: 'center', gap: '5px',
-                            padding: '5px 10px', borderRadius: '6px', fontSize: '12px',
-                            background: popupTool === tool.name ? 'color-mix(in srgb, var(--accent) 10%, var(--bg))' : 'var(--bg)',
-                            border: `1px solid ${popupTool === tool.name ? 'var(--accent)' : 'var(--border)'}`,
-                            fontFamily: MONO, color: 'var(--text)', cursor: 'pointer',
-                            transition: 'border-color 0.15s',
-                          }}>
-                          {displayToolName(tool.name, tool.server)}
-                          {ann?.readOnlyHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)' }}>RO</span>}
-                          {ann?.destructiveHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>⚠D</span>}
-                          {ann?.idempotentHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6' }}>IK</span>}
-                          {ann?.openWorldHint && <span style={{ fontSize: '9px', padding: '1px 4px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)' }}>OW</span>}
-                          {governed !== null && (
-                            governed
-                              ? <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500 }}>✓ governed</span>
-                              : <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '3px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500 }}>⚠ ungoverned</span>
-                          )}
-                          <span style={{
-                            fontSize: '9px', fontWeight: 700, padding: '1px 5px',
-                            borderRadius: '2px',
-                            background: `color-mix(in srgb, ${clsColor} 15%, transparent)`,
-                            color: clsColor,
-                          }}>
-                            {clsLabel}
-                          </span>
-                        </span>
-                      )
-                    })}
-                  </div>
-                </div>
-              )
-            })}
-            {tools.length === 0 && (
-              <p className="text-xs text-muted-foreground py-2">No tools discovered</p>
-            )}
+          {/* Tools footer note — moved to Tool Catalog tab */}
+          <div className="bg-muted/20 border border-border/30 rounded-lg p-4">
+            <p className="text-xs text-muted-foreground">
+              <strong>Tools are managed in the Tool Catalog tab.</strong> View all {tools.length} tool
+              {tools.length !== 1 ? 's' : ''}, their classifications, and governance status there.
+            </p>
           </div>
 
-          {/* Tool popup */}
-          {popupTool && (
-            <ToolPopup
-              toolName={popupTool}
-              tool={tools.find(t => t.name === popupTool)}
-              agents={agents}
-              rules={rules}
-              position={popupPos}
-              onClose={() => setPopupTool(null)}
-              onNavigateRules={(action) => {
-                const t = tools.find(t => t.name === popupTool)
-                sessionStorage.setItem('prefillRule', JSON.stringify({
-                  tool: popupTool, server: t?.server || server.name, action,
-                }))
-                setPopupTool(null)
-                window.location.hash = 'rules'
-              }}
-            />
-          )}
 
           {/* Resources sheet */}
           <Sheet open={showResourcesSheet} onOpenChange={open => { if (!open) setShowResourcesSheet(false) }}>
@@ -1045,132 +883,17 @@ function ServerDetail({ server, configVersion, tools, toolsByRisk, annotations, 
             </SheetContent>
           </Sheet>
 
-          {/* Tool Badge Legend Modal */}
-          {showBadgeLegend && (
-            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowBadgeLegend(false)}>
-              <div className="bg-popover border border-border rounded-lg shadow-lg max-w-2xl w-full max-h-[80vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-                <div className="sticky top-0 bg-popover border-b border-border p-4 flex items-center justify-between">
-                  <h2 className="font-semibold text-sm">Tool Badge Legend</h2>
-                  <button
-                    onClick={() => setShowBadgeLegend(false)}
-                    className="p-1 hover:bg-muted rounded transition-colors"
-                    aria-label="Close legend"
-                  >
-                    <X size={18} className="text-muted-foreground" />
-                  </button>
-                </div>
-
-                <div className="p-4 space-y-5">
-                  {/* MCP Annotations Section */}
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">MCP Server Annotations</h3>
-                    <p className="text-xs text-muted-foreground mb-3">Hints from the upstream MCP server about tool behavior.</p>
-                    <div className="space-y-2.5">
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent)', fontWeight: 500, flexShrink: 0 }}>RO</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Read-Only</div>
-                          <div className="text-xs text-muted-foreground">Server declares this tool has no side effects.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(139,92,246,0.1)', color: '#8b5cf6', fontWeight: 500, flexShrink: 0 }}>IK</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Idempotent</div>
-                          <div className="text-xs text-muted-foreground">Multiple calls produce the same result.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500, flexShrink: 0 }}>OW</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Open World</div>
-                          <div className="text-xs text-muted-foreground">Tool can reach external systems (network, APIs, etc).</div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Governance Status Section */}
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Governance Status</h3>
-                    <p className="text-xs text-muted-foreground mb-3">Whether rules exist to control this tool.</p>
-                    <div className="space-y-2.5">
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(34,197,94,0.1)', color: 'var(--green)', fontWeight: 500, flexShrink: 0 }}>✓ governed</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Tool is Governed</div>
-                          <div className="text-xs text-muted-foreground">One or more rules exist for this high-risk tool.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '2px', background: 'rgba(245,158,11,0.1)', color: 'var(--amber)', fontWeight: 500, flexShrink: 0 }}>⚠ ungoverned</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Tool is Ungoverned</div>
-                          <div className="text-xs text-muted-foreground">No rules exist — agents can call this high-risk tool without restrictions.</div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Operation Type Section */}
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Operation Type</h3>
-                    <p className="text-xs text-muted-foreground mb-3">Auto-detected from tool name, description, and schema.</p>
-                    <div className="space-y-2.5">
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--muted) 15%, transparent)', color: 'var(--muted)', flexShrink: 0 }}>READ</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Read-Only Retrieval</div>
-                          <div className="text-xs text-muted-foreground">List, get, fetch, search, describe — no data modifications.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--amber) 15%, transparent)', color: 'var(--amber)', flexShrink: 0 }}>WRITE</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Create or Modify</div>
-                          <div className="text-xs text-muted-foreground">Create, update, insert, modify, patch — reversible changes.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--red) 15%, transparent)', color: 'var(--red)', flexShrink: 0 }}>DELETE</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Destructive</div>
-                          <div className="text-xs text-muted-foreground">Delete, drop, remove, purge, truncate — irreversible operations.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', fontWeight: 700, padding: '2px 5px', borderRadius: '2px', background: 'color-mix(in srgb, var(--red) 15%, transparent)', color: 'var(--red)', flexShrink: 0 }}>EXEC</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Code Execution</div>
-                          <div className="text-xs text-muted-foreground">Execute, run, eval, shell, script — highest risk category.</div>
-                        </div>
-                      </div>
-                      <div className="flex gap-3">
-                        <span style={{ fontSize: '9px', padding: '2px 4px', borderRadius: '2px', background: 'rgba(239,68,68,0.1)', color: 'var(--red)', fontWeight: 500, flexShrink: 0 }}>⚠D</span>
-                        <div>
-                          <div className="text-xs font-medium text-foreground">Destructive Signal</div>
-                          <div className="text-xs text-muted-foreground">In addition to operation type, MCP server or schema hints destructive behavior.</div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Risk Levels Section */}
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground mb-2 uppercase tracking-wide">Risk Levels (Group Headers)</h3>
-                    <p className="text-xs text-muted-foreground mb-3">Tools are grouped by this overall risk classification.</p>
-                    <div className="space-y-2">
-                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--red)' }}>CRITICAL</span> — Code execution or destructive operations (DELETE, EXEC).</div>
-                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--amber)' }}>HIGH</span> — Data writes, transfers, external comms with side effects.</div>
-                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--accent)' }}>MEDIUM</span> — Bounded writes, specific record modifications.</div>
-                      <div className="text-xs"><span className="font-medium" style={{ color: 'var(--muted)' }}>LOW</span> — Read-only operations with no side effects.</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </>
+      )}
+
+      {/* Tool Catalog tab */}
+      {detailTab === 'catalog' && (
+        <ToolCatalogTab
+          tools={tools}
+          rules={rules}
+          agents={agents}
+          serverName={server.name}
+        />
       )}
 
       {/* Operations tab */}
@@ -1514,115 +1237,3 @@ function ServerForm({ form, setForm, editingServer, loading, error, onSubmit, on
   )
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   Helper functions
-   ═══════════════════════════════════════════════════════════════ */
-
-/* ═══════════════════════════════════════════════════════════════
-   Tool Popup
-   ═══════════════════════════════════════════════════════════════ */
-
-function ToolPopup({ toolName, tool, agents, rules, position, onClose, onNavigateRules }: {
-  toolName: string
-  tool?: ToolProfile
-  agents: AgentConfig[]
-  rules: RuleEntry[]
-  position: { x: number; y: number }
-  onClose: () => void
-  onNavigateRules: (action: string) => void
-}) {
-  const pseudoSet = new Set(['system', 'unauthorized', 'anonymous'])
-  const risk = tool?.riskLevel || 'LOW'
-  const cls = tool?.category || 'READ_ONLY'
-  const clsLabel = classLabels[cls] || cls
-  const governed = tool ? toolIsGoverned(toolName, tool.server, agents, rules) : false
-
-  const relevantAgents = agents.filter(a => {
-    if (pseudoSet.has(a.id)) return false
-    if ((!a.allowedServers || a.allowedServers.length === 0) && !a.serverAccessRestricted) return true
-    if (a.serverAccessRestricted && (!a.allowedServers || a.allowedServers.length === 0)) return false
-    return tool ? (a.allowedServers || []).includes(tool.server) : false
-  })
-
-  const coveredAgents = relevantAgents.filter(a => {
-    if ((a.blockedTools || []).includes(toolName) || (a.acknowledgedTools || []).includes(toolName)) return true
-    return rules.some(r => {
-      if (r.tool === '*') return false
-      let m = r.tool === toolName
-      if (!m && r.tool?.includes('*')) {
-        try { m = new RegExp('^' + r.tool.replace(/\*/g, '.*') + '$').test(toolName) } catch { /* ignore */ }
-      }
-      if (!m) return false
-      const ra = r.agents || []
-      return ra.length === 0 || ra.includes(a.id)
-    })
-  })
-
-
-  const riskLevels = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
-
-  return (
-    <>
-      <div onClick={onClose} className="fixed inset-0 z-[999]" />
-      <div className="fixed z-[1000] w-[300px] rounded-lg bg-popover text-popover-foreground shadow-[0_8px_30px_rgba(0,0,0,0.12)] overflow-hidden" style={{
-        left: Math.min(position.x, window.innerWidth - 320),
-        top: Math.min(position.y, window.innerHeight - 300),
-      }}>
-        {/* Header: name + badges + coverage — all compact */}
-        <div className="px-3.5 py-2.5">
-          <div className="flex items-center gap-1.5 mb-1">
-            <span className="text-[13px] font-semibold font-mono text-foreground truncate">{toolName}</span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {governed
-              ? <Badge variant="success" className="text-[9px] px-1 py-0">✓ governed</Badge>
-              : <Badge variant="warning" className="text-[9px] px-1 py-0">⚠ ungoverned</Badge>
-            }
-            <span className="text-[9px] px-1 py-0 rounded bg-muted text-muted-foreground font-semibold">{clsLabel}</span>
-            <span className="text-[9px] px-1 py-0 rounded bg-muted font-semibold" style={{ color: riskColor(risk) }}>{risk}</span>
-            <span className="text-[10px] text-muted-foreground">·</span>
-            <span className={cn("text-[10px] font-medium", coveredAgents.length === relevantAgents.length ? "text-success" : "text-warning")}>
-              {coveredAgents.length}/{relevantAgents.length} agents covered
-            </span>
-          </div>
-        </div>
-
-        {/* Actions — tight */}
-        <div className="border-t border-border/50 py-0.5">
-          <PopoverAction icon={<ClipboardList size={16} strokeWidth={1.5} />} label="Add rule..." onClick={() => onNavigateRules('block')} className="py-2 text-[13px]" />
-          <PopoverAction icon={<Clock size={16} strokeWidth={1.5} />} label="Rate limit..." onClick={() => onNavigateRules('rate_limit')} className="py-2 text-[13px]" />
-          <PopoverAction icon={<EyeOff size={16} strokeWidth={1.5} />} label="Hide from agents" onClick={() => onNavigateRules('hide')} className="py-2 text-[13px]" />
-        </div>
-
-        {/* Risk level — compact footer */}
-        <div className="border-t border-border/50 px-3.5 py-2 flex items-center gap-2">
-          <span className="text-[10px] text-muted-foreground font-medium">Risk:</span>
-          {riskLevels.map(level => (
-            <span key={level} onClick={async e => {
-              e.stopPropagation()
-              try {
-                const resp = await fetch('/admin/v1/tools/risk-override', {
-                  method: 'POST', credentials: 'same-origin',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ tool: toolName, riskLevel: level }),
-                })
-                if (resp.ok) {
-                  const currentTools = useGatewayStore.getState().tools
-                  useGatewayStore.setState({
-                    tools: currentTools.map(t => t.name === toolName ? { ...t, riskLevel: level } : t),
-                  })
-                }
-                onClose()
-              } catch { /* ignore */ }
-            }} className={cn(
-              "text-[11px] cursor-pointer px-1 py-0.5 rounded hover:bg-accent/50 transition-colors",
-              level === risk ? "font-bold" : "text-muted-foreground"
-            )} style={{ color: level === risk ? riskColor(level) : undefined }}>
-              {level}
-            </span>
-          ))}
-        </div>
-      </div>
-    </>
-  )
-}

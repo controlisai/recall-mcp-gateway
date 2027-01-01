@@ -163,6 +163,7 @@ func (h *AuditHandlers) handleStats(w http.ResponseWriter, r *http.Request) {
 	var filter audit.StatsFilter
 	filter.AgentID = q.Get("agent")
 	filter.ServerID = q.Get("server")
+	filter.ToolID = q.Get("tool")
 	if v := q.Get("from"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			filter.From = t

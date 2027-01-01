@@ -21,10 +21,11 @@ type ToolProfile struct {
 	RiskReasons []string `json:"riskReasons"`
 	InputRisk   string   `json:"inputRisk"` // BOUNDED or UNBOUNDED
 	// Governance dimensions (5) — auto-detected, operation-aware
-	RiskTier        string `json:"riskTier"`        // LOW, SENSITIVE, DESTRUCTIVE
-	BlastRadius     string `json:"blastRadius"`     // LOW, MEDIUM, HIGH, CRITICAL (capped by category)
-	Reversible      bool   `json:"reversible"`
-	DataSensitivity string `json:"dataSensitivity"` // MINIMAL, PII, PHI
+	RiskTier             string `json:"riskTier"`             // LOW, SENSITIVE, DESTRUCTIVE
+	BlastRadius          string `json:"blastRadius"`          // LOW, MEDIUM, HIGH, CRITICAL (capped by category)
+	Reversible           bool   `json:"reversible"`
+	DataSensitivity      string `json:"dataSensitivity"`      // MINIMAL, PII, PHI
+	AuthorityRequirement string `json:"authorityRequirement"` // NONE, CONDITIONAL, ALWAYS
 }
 
 // HistoryEntry is a minimal record stored in the per-agent call history buffer.

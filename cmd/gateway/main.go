@@ -753,6 +753,10 @@ func main() {
 	admin.NewBaselineHandlers(tracker).RegisterRoutes(mux)
 	admin.NewSequenceHandlers(auditor).RegisterRoutes(mux)
 	admin.NewToolReliabilityHandlers(auditor).RegisterRoutes(mux)
+	admin.NewToolAcknowledgmentHandlers(gwDB).RegisterRoutes(mux)
+	toolOverrideHandlers := admin.NewToolOverrideHandlers(gwDB, proxyServer.Profiler())
+	toolOverrideHandlers.RegisterRoutes(mux)
+	toolOverrideHandlers.LoadPersistedOverrides()
 	admin.NewRulesStatsHandlers(auditor, ruleEngine).RegisterRoutes(mux)
 	admin.NewExportHandlers(auditor).RegisterRoutes(mux)
 	// PII/PHI detection configuration

@@ -9,22 +9,31 @@ import (
 
 // Profiler classifies tools by analyzing their name, description, and input schema.
 type Profiler struct {
-	mu       sync.RWMutex
-	profiles map[string]*ToolProfile
+	mu        sync.RWMutex
+	profiles  map[string]*ToolProfile
+	overrides map[string]ToolAttributeOverride // persisted overrides, keyed by tool name
 }
 
 // NewProfiler creates a new tool profiler.
 func NewProfiler() *Profiler {
-	return &Profiler{profiles: make(map[string]*ToolProfile)}
+	return &Profiler{
+		profiles:  make(map[string]*ToolProfile),
+		overrides: make(map[string]ToolAttributeOverride),
+	}
 }
 
 // ProfileTools analyzes all tools and stores their profiles.
+// Any previously registered overrides are re-applied after classification.
 func (p *Profiler) ProfileTools(serverName string, tools []mcp.Tool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, t := range tools {
 		profile := classifyTool(serverName, t)
 		p.profiles[t.Name] = profile
+		// Re-apply any persisted override for this tool
+		if o, ok := p.overrides[t.Name]; ok {
+			applyOverrideToProfile(profile, o)
+		}
 	}
 }
 
@@ -45,6 +54,49 @@ func (p *Profiler) OverrideRiskLevel(toolName, riskLevel string) bool {
 	}
 	profile.RiskLevel = riskLevel
 	return true
+}
+
+// ToolAttributeOverride holds user-specified attribute values (empty = no override).
+type ToolAttributeOverride struct {
+	RiskTier             string
+	BlastRadius          string
+	Reversible           string // "true", "false", or "" (no override)
+	DataSensitivity      string
+	AuthorityRequirement string
+}
+
+// ApplyOverride applies user overrides to a tool's governance attributes.
+// The override is stored so it survives re-profiling (server reconnect).
+func (p *Profiler) ApplyOverride(toolName string, o ToolAttributeOverride) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Always store the override for re-application after ProfileTools
+	p.overrides[toolName] = o
+	// Apply immediately if profile exists
+	if profile := p.profiles[toolName]; profile != nil {
+		applyOverrideToProfile(profile, o)
+	}
+}
+
+// applyOverrideToProfile mutates a profile with override values. Caller must hold the lock.
+func applyOverrideToProfile(profile *ToolProfile, o ToolAttributeOverride) {
+	if o.RiskTier != "" {
+		profile.RiskTier = o.RiskTier
+	}
+	if o.BlastRadius != "" {
+		profile.BlastRadius = o.BlastRadius
+	}
+	if o.Reversible == "true" {
+		profile.Reversible = true
+	} else if o.Reversible == "false" {
+		profile.Reversible = false
+	}
+	if o.DataSensitivity != "" {
+		profile.DataSensitivity = o.DataSensitivity
+	}
+	if o.AuthorityRequirement != "" {
+		profile.AuthorityRequirement = o.AuthorityRequirement
+	}
 }
 
 // AllProfiles returns all tool profiles.
@@ -127,6 +179,18 @@ func classifyGovernanceDimensions(p *ToolProfile, toolText string, properties ma
 	p.BlastRadius = classifyBlastRadius(toolText, properties, p.Category)
 	p.Reversible = classifyReversibility(toolText)
 	p.DataSensitivity = classifyDataSensitivity(toolText, properties)
+	p.AuthorityRequirement = classifyAuthorityRequirement(p)
+}
+
+// classifyAuthorityRequirement derives authority requirement from other dimensions.
+func classifyAuthorityRequirement(p *ToolProfile) string {
+	if p.RiskTier == "DESTRUCTIVE" || p.BlastRadius == "CRITICAL" {
+		return "ALWAYS"
+	}
+	if p.RiskTier == "SENSITIVE" || p.BlastRadius == "HIGH" || p.DataSensitivity == "PHI" {
+		return "CONDITIONAL"
+	}
+	return "NONE"
 }
 
 func classifyRiskTier(text string) string {

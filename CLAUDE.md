@@ -43,8 +43,10 @@ internal/
                              TopSignalToolStat tracks signal hotspots by tool+category.
     framework/               Leaf package for LLM request context extraction (zero internal deps).
                              ParseAnthropicContext, ParseOpenAIContext — avoids import cycle.
-  detect/                    Zero-config auto-detection: tool risk profiling, content regex,
-                             workflow discovery, argument diffing, PII tracking, safety rails
+  detect/                    Zero-config auto-detection: tool risk profiling (5 governance dims +
+                             authorityRequirement), content regex, workflow discovery, argument
+                             diffing, PII tracking, safety rails. Profiler stores user overrides
+                             and re-applies after each ProfileTools call (survives reconnects).
   governance/                Governance domain — rule engine, attributes, policies
     rules/                   First-match-wins rule engine + sliding-window rate limiter
   baseline/                  EWMA behavioral baselines + drift scoring (5 dimensions)
@@ -65,7 +67,9 @@ internal/
   jsonrpc/                   JSON-RPC 2.0 message types
   metrics/                   Prometheus metrics collectors + /metrics endpoint
   redis/                     Redis client for multi-pod rate limiting + SSE relay
-  store/                     DB abstraction: SQLite + PostgreSQL backends, dialect helpers
+  store/                     DB abstraction: SQLite + PostgreSQL backends, dialect helpers.
+                             Tables include tool_overrides (attribute overrides) and
+                             tool_acknowledgments (ungoverned tool risk acceptance).
 
 configs/                     Shipping configs (standalone, postgres, multinode) + dev configs
 test/integration/            Full lifecycle integration tests
@@ -148,6 +152,8 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 12. **Server metadata discovery** — gateway captures server identity (name, version, title, description, instructions), capabilities (tools, resources, prompts, logging, elicitation, completions), and resource/prompt lists from MCP initialize response. Instructions capped at 4KB. Discovery calls have 10s timeout.
 13. **Dual-table model calls** — Every model call writes to BOTH `audit` (governance journal: 46 fields, hash-chained, immutable) AND `model_usage` (metering ledger: 16 fields incl billing_mode, aggregatable, purgeable). `model_usage` is the **single source of truth** for usage summaries, trends, budget enforcement — no audit fallback. All model handlers (OpenAI + Anthropic) must call both `emitEvent` → audit and `RecordModelUsage` → model_usage. `billing_mode` column enables API Key vs Passthrough filtering.
 14. **Token normalization at adapter boundary** — `Usage.PromptTokens` ALWAYS means "new non-cached input". Providers report differently (Anthropic: already non-cached; OpenAI: total including cached). Each adapter calls `Usage.NormalizeForCost()` after JSON unmarshal. Cost formula is provider-agnostic: `PromptTokens × inputRate + CachedTokens × cachedRate + CompletionTokens × outputRate`. No conditional adjustment.
+15. **Tool attribute overrides survive re-profiling** — `Profiler.overrides` map stores user overrides keyed by tool name. After every `ProfileTools` call (server connect/reconnect), stored overrides are automatically re-applied. `ApplyOverride` stores even when tool isn't profiled yet, so overrides loaded at startup apply correctly when servers later connect. Persisted in `tool_overrides` table, loaded via `LoadPersistedOverrides()` in main.go.
+16. **Tool acknowledgments DB-persisted** — `tool_acknowledgments` table replaces in-memory map. Acknowledgments survive gateway restarts. Handler takes `*store.GatewayDB` dependency.
 
 ## Module Path
 
