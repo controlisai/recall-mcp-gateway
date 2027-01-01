@@ -85,8 +85,8 @@ Layer 1 (metadata) → Layer 2 (extra secrets) → Layer 3 (auth-specific, wins 
 
 ## Audit API
 
-- `GET /admin/v1/audit/entries` — consolidated audit with framework/provider/callType/signal/agent filtering, cursor pagination
-- `GET /admin/v1/audit/stats?from=T&to=T&agent=X&server=X` — aggregated stats including topTools (with errors), topAgents, topSignalTools, hourlyActivity, uniqueTools/uniqueAgents counts
+- `GET /admin/v1/audit/entries` — consolidated audit with framework/provider/callType/signal/agent/tool filtering, cursor pagination
+- `GET /admin/v1/audit/stats?from=T&to=T&agent=X&server=X&tool=X` — aggregated stats including topTools (with errors), topAgents, topSignalTools, hourlyActivity, uniqueTools/uniqueAgents counts. Supports `tool` param to scope to a single tool.
 - `GET /admin/v1/audit/stats/errors?server=X&from=T` — error counts grouped by category (timeout, auth_error, circuit_open, network, session_error, application_error)
 - `GET /admin/v1/audit/verify` — hash chain integrity check
 
