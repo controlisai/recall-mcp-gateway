@@ -80,6 +80,13 @@ func (p *CredentialPool) HasCredentials(providerName string) bool {
 // SelectCredential picks a credential using weighted round-robin, skipping rate-limited keys.
 // Returns empty string if no credentials available (use provider's default key).
 func (p *CredentialPool) SelectCredential(providerName string) (credID string, apiKey string) {
+	return p.SelectCredentialWithOptions(providerName, "", nil)
+}
+
+// SelectCredentialWithOptions picks a credential with optional preference and dead-key exclusion.
+// preferredCredID: if non-empty and available, this credential is returned (for session affinity).
+// deadKeys: if non-nil, credentials in this set are skipped (for per-request key rotation).
+func (p *CredentialPool) SelectCredentialWithOptions(providerName, preferredCredID string, deadKeys *requestDeadKeys) (credID string, apiKey string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -90,6 +97,23 @@ func (p *CredentialPool) SelectCredential(providerName string) (credID string, a
 
 	now := time.Now()
 
+	// If preferred credential is available and not dead/rate-limited, use it
+	if preferredCredID != "" {
+		for _, c := range creds {
+			if c.ID != preferredCredID || !c.Enabled || c.APIKey == "" {
+				continue
+			}
+			if deadKeys != nil && deadKeys.IsDead(c.ID) {
+				break // preferred is dead for this request
+			}
+			if until, ok := p.rateLimited[c.ID]; ok && now.Before(until) {
+				break // preferred is rate-limited
+			}
+			p.callCounts[c.ID]++
+			return c.ID, c.APIKey
+		}
+	}
+
 	// Build weighted pool of available credentials
 	type candidate struct {
 		cred   ProviderCredential
@@ -99,6 +123,10 @@ func (p *CredentialPool) SelectCredential(providerName string) (credID string, a
 	totalWeight := 0
 	for _, c := range creds {
 		if !c.Enabled {
+			continue
+		}
+		// Skip dead keys (per-request exclusion)
+		if deadKeys != nil && deadKeys.IsDead(c.ID) {
 			continue
 		}
 		// Skip rate-limited keys (cooldown: 60s)
@@ -114,7 +142,7 @@ func (p *CredentialPool) SelectCredential(providerName string) (credID string, a
 	}
 
 	if len(available) == 0 {
-		// All rate-limited — use the first enabled key anyway (best effort)
+		// All rate-limited or dead — use the first enabled key anyway (best effort)
 		for _, c := range creds {
 			if c.Enabled && c.APIKey != "" {
 				p.callCounts[c.ID]++

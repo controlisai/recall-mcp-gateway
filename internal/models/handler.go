@@ -133,6 +133,8 @@ type HandlerDeps struct {
 	Scanner             ContentScanner             // optional: PII detection on prompts
 	Rules               RuleEvaluator              // optional: model governance rules
 	AuthEnforced        func() bool                // optional: returns true when tokens exist (anonymous blocked)
+	RetryConfig         *RetryConfig               // optional: retry/fallback behavior (nil = defaults)
+	AffinityStore       *AffinityStore             // optional: session-to-provider stickiness
 }
 
 // ChatCompletionsHandler returns an http.Handler for POST /v1/chat/completions.
@@ -292,6 +294,20 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			return
 		}
 
+		// Session affinity: reorder chain to prefer bound provider
+		sessionID := ExtractSessionIDFromHeaders(r.Header.Get)
+		var affinityStatus string
+		if deps.AffinityStore != nil && sessionID != "" {
+			binding := deps.AffinityStore.Lookup(sessionID, req.Model)
+			chain, affinityStatus = ReorderChainByAffinity(chain, binding)
+			if affinityStatus == "miss" {
+				// Bound provider no longer in chain — invalidate stale binding
+				deps.AffinityStore.Invalidate(sessionID, req.Model)
+			}
+		} else {
+			affinityStatus = "new"
+		}
+
 		// Filter chain by circuit breaker state
 		var availableChain []ResolveResult
 		for _, c := range chain {
@@ -356,65 +372,126 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			return
 		}
 
-		// Non-streaming: try chain with fallback on retryable errors
+		// Non-streaming: try chain with classified retry + fallback
+		retryCfg := DefaultRetryConfig()
+		if deps.RetryConfig != nil {
+			retryCfg = *deps.RetryConfig
+		}
 		var resp *ChatCompletionResponse
 		var lastErr error
 		var usedProvider *ResolveResult
-		var outboundModel string // deployment name sent to provider (may differ from canonical)
+		var outboundModel string
+		var totalAttempts int
+
 		for i, candidate := range availableChain {
-			outboundModel = candidate.Provider.MapModel(candidate.Model)
-			req.Model = outboundModel
-			req.Extra = nil // reset overrides from previous provider in fallback chain
-			applyRequestOverrides(&req, candidate.Provider.RequestOverrides)
+			deadKeys := newRequestDeadKeys()
+			providerSuccess := false
 
-			// Inject credential from pool if available
-			callCtx := r.Context()
-			var usedCredID string
-			if deps.CredentialPool != nil && deps.CredentialPool.HasCredentials(candidate.Provider.Name) {
-				credID, apiKey := deps.CredentialPool.SelectCredential(candidate.Provider.Name)
-				if apiKey != "" {
-					callCtx = context.WithValue(callCtx, CredentialOverrideKey, apiKey)
-					usedCredID = credID
+			// Inner retry loop: retry within same provider on transient errors
+			for attempt := 0; attempt <= retryCfg.MaxRetries; attempt++ {
+				totalAttempts++
+				outboundModel = candidate.Provider.MapModel(candidate.Model)
+				req.Model = outboundModel
+				if attempt == 0 {
+					req.Extra = nil
+					applyRequestOverrides(&req, candidate.Provider.RequestOverrides)
 				}
-			}
 
-			resp, lastErr = candidate.Adapter.Complete(callCtx, &req)
-			if lastErr == nil {
-				usedProvider = &availableChain[i]
-				if usedCredID != "" && deps.CredentialPool != nil {
-					deps.CredentialPool.RecordSuccess(usedCredID)
+				// Select credential (with dead-key exclusion)
+				callCtx := r.Context()
+				var usedCredID string
+				if deps.CredentialPool != nil && deps.CredentialPool.HasCredentials(candidate.Provider.Name) {
+					credID, apiKey := deps.CredentialPool.SelectCredentialWithOptions(candidate.Provider.Name, "", deadKeys)
+					if apiKey != "" {
+						callCtx = context.WithValue(callCtx, CredentialOverrideKey, apiKey)
+						usedCredID = credID
+					}
 				}
-				// Record circuit success
-				if deps.CircuitManager != nil {
-					deps.CircuitManager.Get(candidate.Provider.Name).RecordSuccess()
+
+				resp, lastErr = candidate.Adapter.Complete(callCtx, &req)
+				if lastErr == nil {
+					usedProvider = &availableChain[i]
+					if usedCredID != "" && deps.CredentialPool != nil {
+						deps.CredentialPool.RecordSuccess(usedCredID)
+					}
+					if deps.CircuitManager != nil {
+						deps.CircuitManager.Get(candidate.Provider.Name).RecordSuccess()
+					}
+					// Bind affinity on success
+					if deps.AffinityStore != nil && sessionID != "" {
+						deps.AffinityStore.Bind(sessionID, req.Model, candidate.Provider.Name, usedCredID)
+					}
+					providerSuccess = true
+					break
 				}
-				break
-			}
 
-			// Record circuit failure
-			if deps.CircuitManager != nil {
-				deps.CircuitManager.Get(candidate.Provider.Name).RecordFailure()
-			}
+				// Classify the failure
+				pe, _ := lastErr.(*ProviderError)
+				var body string
+				var statusCode int
+				if pe != nil {
+					body = pe.Body
+					statusCode = pe.StatusCode
+				}
+				failClass := ClassifyError(lastErr, statusCode, body)
 
-			// Mark credential as rate-limited on 429
-			pe, isPE := lastErr.(*ProviderError)
-			if isPE && pe.StatusCode == http.StatusTooManyRequests && usedCredID != "" && deps.CredentialPool != nil {
-				deps.CredentialPool.MarkRateLimited(usedCredID)
-			}
-
-			// Check if retryable — if not, don't try fallbacks
-			if !isPE || !pe.IsRetryable() {
-				usedProvider = &availableChain[i]
-				break
-			}
-
-			// Log fallback attempt
-			if i < len(availableChain)-1 {
-				slog.Warn("provider failed, trying fallback",
+				slog.Debug("model call failed",
 					"provider", candidate.Provider.Name, "model", candidate.Model,
-					"error", lastErr, "next_provider", availableChain[i+1].Provider.Name)
+					"attempt", attempt+1, "failure_class", failClass.String(),
+					"error", lastErr)
+
+				switch failClass {
+				case FailurePermanentRequest, FailureContentFiltered:
+					// Fail immediately — no retry, no fallback
+					usedProvider = &availableChain[i]
+					goto doneRetrying
+
+				case FailurePermanentKey:
+					// Mark this key dead for this request, try next key
+					if usedCredID != "" {
+						deadKeys.MarkDead(usedCredID)
+					}
+					if deps.CircuitManager != nil {
+						deps.CircuitManager.Get(candidate.Provider.Name).RecordFailure()
+					}
+					continue // next attempt with different key
+
+				case FailureRateLimited:
+					// Mark credential rate-limited, try next key
+					if usedCredID != "" && deps.CredentialPool != nil {
+						deps.CredentialPool.MarkRateLimited(usedCredID)
+					}
+					continue // next attempt with different key
+
+				case FailureTransient:
+					// Record circuit failure and backoff before retry
+					if deps.CircuitManager != nil {
+						deps.CircuitManager.Get(candidate.Provider.Name).RecordFailure()
+					}
+					if attempt < retryCfg.MaxRetries {
+						backoff := retryCfg.Backoff.Duration(attempt)
+						slog.Debug("transient error, backing off",
+							"provider", candidate.Provider.Name,
+							"attempt", attempt+1, "backoff", backoff)
+						time.Sleep(backoff)
+					}
+					continue // retry same provider
+				}
+			}
+
+			if providerSuccess {
+				break
+			}
+
+			// Provider exhausted — log and try next provider in chain
+			if i < len(availableChain)-1 {
+				slog.Warn("provider exhausted retries, trying fallback",
+					"provider", candidate.Provider.Name, "model", candidate.Model,
+					"attempts", totalAttempts, "error", lastErr,
+					"next_provider", availableChain[i+1].Provider.Name)
 			}
 		}
+	doneRetrying:
 		if usedProvider == nil {
 			usedProvider = &availableChain[len(availableChain)-1]
 		}
@@ -521,6 +598,18 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			"provider", resolved.Provider.Name,
 			"latency_ms", latencyMs,
 			"cost_usd", fmt.Sprintf("%.6f", costUSD))
+
+		// Set retry/fallback/affinity response headers
+		if totalAttempts > 1 {
+			w.Header().Set("X-Recall-Retry-Count", fmt.Sprintf("%d", totalAttempts-1))
+		}
+		if resolved.Provider.Name != availableChain[0].Provider.Name {
+			w.Header().Set("X-Recall-Fallback-Provider", resolved.Provider.Name)
+		}
+		if affinityStatus != "" {
+			w.Header().Set("X-Recall-Session-Affinity", affinityStatus)
+		}
+		w.Header().Set("X-Recall-Session-Provider", resolved.Provider.Name)
 
 		// Return response
 		w.Header().Set("Content-Type", "application/json")

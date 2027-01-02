@@ -1176,6 +1176,10 @@ func main() {
 			}
 		}
 
+		// Phase 0: Session affinity store for model proxy (1h TTL, in-memory)
+		affinityStore := models.NewAffinityStore(time.Hour)
+		defer affinityStore.Stop()
+
 		modelHandler := models.ChatCompletionsHandler(models.HandlerDeps{
 			Registry:       modelRegistry,
 			CostCalculator: costCalc,
@@ -1205,7 +1209,9 @@ func main() {
 				v, _ := gwDB.GetModelConfig("default_model")
 				return v
 			},
-			OnModelCall: modelOnCall,
+			OnModelCall:   modelOnCall,
+			RetryConfig:   &models.RetryConfig{MaxRetries: 2, Backoff: models.DefaultBackoffConfig()},
+			AffinityStore: affinityStore,
 		})
 
 		mux.Handle("/v1/chat/completions", modelHandler)
@@ -1337,6 +1343,77 @@ func main() {
 		ModelRegistry:       modelRegistry,
 		ModelCircuitManager: providerCircuits,
 	}))
+
+	// Phase 0: Admin API as MCP tools at /admin/mcp (read-only)
+	adminMCPServer := admin.NewAdminMCPServer(cfg.Proxy.Approval.AdminKey, admin.AdminMCPDeps{
+		GetStatus: func(ctx context.Context) (any, error) {
+			return map[string]any{
+				"status":  "ok",
+				"agents":  len(agentHandlers.Agents()),
+				"servers": len(pool.Statuses()),
+			}, nil
+		},
+		ListAgents: func(ctx context.Context) (any, error) {
+			return agentHandlers.Agents(), nil
+		},
+		GetAgent: func(ctx context.Context, id string) (any, error) {
+			for _, a := range agentHandlers.Agents() {
+				if a.ID == id {
+					return a, nil
+				}
+			}
+			return nil, fmt.Errorf("agent %q not found", id)
+		},
+		ListRules: func(ctx context.Context) (any, error) {
+			return ruleEngine.Rules(), nil
+		},
+		GetRuleStats: func(ctx context.Context, from string) (any, error) {
+			stats := auditor.Stats(audit.StatsFilter{})
+			return stats, nil
+		},
+		SearchAudit: func(ctx context.Context, params map[string]any) (any, error) {
+			return auditor.Recent(), nil
+		},
+		GetAuditStats: func(ctx context.Context, from string) (any, error) {
+			stats := auditor.Stats(audit.StatsFilter{})
+			return stats, nil
+		},
+		ListProviders: func(ctx context.Context) (any, error) {
+			return modelRegistry.Providers(), nil
+		},
+		GetUsageSummary: func(ctx context.Context, from string) (any, error) {
+			return gwDB.ModelUsageSummary(from)
+		},
+		GetUsageTrend: func(ctx context.Context, from string) (any, error) {
+			return gwDB.ModelUsageTrend(from, "")
+		},
+		GetBudgetStatus: func(ctx context.Context) (any, error) {
+			return map[string]any{"status": "ok"}, nil
+		},
+		ListAliases: func(ctx context.Context) (any, error) {
+			return modelRegistry.Aliases(), nil
+		},
+		ListBaselines: func(ctx context.Context) (any, error) {
+			return tracker.All(), nil
+		},
+		GetAgentBaseline: func(ctx context.Context, agentID string) (any, error) {
+			return tracker.ForAgent(agentID), nil
+		},
+		ListAlerts: func(ctx context.Context) (any, error) {
+			return alertDetector.Recent(), nil
+		},
+		ListApprovals: func(ctx context.Context) (any, error) {
+			return approvalStore.Pending(), nil
+		},
+		ListRecommendations: func(ctx context.Context) (any, error) {
+			return recEngine.Active(), nil
+		},
+		GetAgentRankings: func(ctx context.Context) (any, error) {
+			return map[string]any{"rankings": "not yet computed"}, nil
+		},
+	})
+	mux.Handle("/admin/mcp", adminMCPServer.Handler())
+	mux.Handle("/admin/mcp/", adminMCPServer.Handler())
 
 	// Dashboard (with optional basic auth)
 	if cfg.Proxy.Dashboard {
