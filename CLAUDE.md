@@ -30,6 +30,9 @@ internal/
                              Provider adapters (OpenAI, Anthropic, Ollama), registry, cost calc.
                              UsageSummary includes cached tokens, errors, latency, status breakdown.
                              ModelUsageErrorBreakdown categorizes errors from model_usage table.
+                             Phase 0: RetryConfig + BackoffConfig (5-class failure classification,
+                             exponential backoff with jitter, per-request dead-key tracking).
+                             AffinityStore (session-to-provider stickiness, TTL-based, chain reordering).
     openai/                  OpenAI adapter (passthrough + response parsing)
     anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
     ollama/                  Ollama adapter (OpenAI-compat passthrough)
@@ -59,17 +62,24 @@ internal/
   engine/                    Recall engine /decide bridge (connected mode only)
   platform/                  Console-api client (connected mode)
   dashboard/                 go:embed React v2 dashboard + SSE feed
-  admin/                     Admin REST API handlers
+  admin/                     Admin REST API handlers.
+                             Phase 0: AdminMCPServer — 18 read-only tools at /admin/mcp
+                             for Claude Code self-management via MCP protocol.
   auth/                      6 upstream auth providers: bearer, basic, headers, oauth_cc, mtls.
                              tlsTransportWrapper for skip-verify + custom CA on any auth type.
+                             Phase 1: UserStore, SessionStore (DB-backed), RoleStore (3 built-in + custom),
+                             OIDCProvider (auto-discovery, PKCE S256), OIDCHandlers (redirect/callback/logout),
+                             ClaimMapper (first-match-wins with wildcards), LicenseManager (RSA JWT, grace period),
+                             RBACEnforcer middleware (RequirePermission), AuthMeHandler.
   tracing/                   OpenTelemetry trace setup (OTLP exporter)
   sanitize/                  Credential redaction for audit/logs
   jsonrpc/                   JSON-RPC 2.0 message types
   metrics/                   Prometheus metrics collectors + /metrics endpoint
   redis/                     Redis client for multi-pod rate limiting + SSE relay
   store/                     DB abstraction: SQLite + PostgreSQL backends, dialect helpers.
-                             Tables include tool_overrides (attribute overrides) and
-                             tool_acknowledgments (ungoverned tool risk acceptance).
+                             Tables include tool_overrides (attribute overrides),
+                             tool_acknowledgments (ungoverned tool risk acceptance),
+                             users, sessions, roles (Phase 1 identity tables).
 
 configs/                     Shipping configs (standalone, postgres, multinode) + dev configs
 test/integration/            Full lifecycle integration tests
@@ -133,7 +143,8 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 
 | Mode | Config | Features |
 |------|--------|----------|
-| Standalone | no `engine_url` | Full dashboard, rules, baselines, detection, approval workflows, all auth providers |
+| Standalone (OSS) | no `engine_url`, no license | Full dashboard, rules, baselines, detection, approval workflows, all auth providers, retry/fallback, session affinity, admin MCP tools |
+| Standalone (Enterprise) | no `engine_url`, valid license | + SSO/OIDC, users, RBAC (25 perms), teams, governance profiles, OPA policies, audit export, compliance reports |
 | Connected (Recall Platform) | `engine_url` configured | + engine /decide integration, platform policy sync, centralized compliance |
 
 ## Key Design Decisions
@@ -154,6 +165,11 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 14. **Token normalization at adapter boundary** — `Usage.PromptTokens` ALWAYS means "new non-cached input". Providers report differently (Anthropic: already non-cached; OpenAI: total including cached). Each adapter calls `Usage.NormalizeForCost()` after JSON unmarshal. Cost formula is provider-agnostic: `PromptTokens × inputRate + CachedTokens × cachedRate + CompletionTokens × outputRate`. No conditional adjustment.
 15. **Tool attribute overrides survive re-profiling** — `Profiler.overrides` map stores user overrides keyed by tool name. After every `ProfileTools` call (server connect/reconnect), stored overrides are automatically re-applied. `ApplyOverride` stores even when tool isn't profiled yet, so overrides loaded at startup apply correctly when servers later connect. Persisted in `tool_overrides` table, loaded via `LoadPersistedOverrides()` in main.go.
 16. **Tool acknowledgments DB-persisted** — `tool_acknowledgments` table replaces in-memory map. Acknowledgments survive gateway restarts. Handler takes `*store.GatewayDB` dependency.
+
+17. **Classified retry with failure taxonomy** — 5 failure classes (transient, rate_limited, permanent_key, permanent_request, content_filtered) drive distinct retry strategies. Transient: same-key with exponential backoff. Rate-limited: rotate key. Permanent-key: mark dead for request, try next. Permanent-request/content-filtered: fail immediately. Per-request dead-key tracking via `requestDeadKeys` prevents retrying known-bad credentials within a single call.
+18. **Session affinity reorders, never overrides** — `AffinityStore` binds session+model to provider+credential. On lookup, bound provider moves to front of chain but circuit breaker still wins. Bindings written only on success (failed requests don't create bindings). Invalidated when bound provider leaves chain. In-memory with TTL (same design as safety rail state).
+19. **Admin MCP tools at /admin/mcp** — 18 read-only tools expose gateway admin API as MCP protocol, enabling Claude Code to manage the gateway via tool calls. Auth via X-Recall-Key. `AdminMCPDeps` interface decouples tools from HTTP handlers (Dependency Inversion). Write tools deferred until RBAC gates them.
+20. **Phase 1 identity — same binary, two tiers** — Users, sessions, roles tables created idempotently on startup (CREATE IF NOT EXISTS). OIDC provider auto-discovers endpoints from issuer URL. PKCE S256 with server-side verifier storage (10-min TTL). 25 permissions across 8 resource categories. RBACEnforcer middleware wraps admin endpoints. Admin key bypass via constant-time comparison for backward compat. License gate via RSA-signed JWT (no phone-home, 30-day grace). All identity features are Enterprise-gated; OSS mode runs with admin key only.
 
 ## Module Path
 

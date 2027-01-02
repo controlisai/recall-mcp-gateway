@@ -303,3 +303,90 @@ The gateway auto-detects 5 governance attributes for each tool. Users can overri
 - "Create Rule" / "Review Rules →" — closes slide-in, navigates to `#rules`, prefills tool/server in rule form via `createRuleContext` store
 - "View Decisions" — closes slide-in, navigates to `#activity-audit` with tool filter
 - "Acknowledge Ungoverned Risk" — appears only for ungoverned tools, persists acknowledgment
+
+---
+
+## Phase 0: Model Proxy Enhancements
+
+### Retry/Fallback Response Headers
+
+When the model proxy retries or falls back to another provider, these headers are added to the response:
+
+- `X-Recall-Retry-Count: N` — number of additional attempts (only present when retries occurred)
+- `X-Recall-Fallback-Provider: <name>` — provider that served the request when different from primary
+
+### Session Affinity Headers
+
+Session affinity for prompt cache reuse:
+
+- Request: `X-Session-Id: <string>` (max 255 chars) — explicit session ID
+- Fallback: `X-Claude-Code-Session-Id` header from Claude Code
+- Response: `X-Recall-Session-Affinity: hit|miss|new` — whether affinity binding was used
+- Response: `X-Recall-Session-Provider: <name>` — provider that served this request
+
+### Admin MCP Tools
+
+18 read-only tools at `POST /admin/mcp` via MCP JSON-RPC protocol:
+
+- `get_gateway_status`, `list_agents`, `get_agent`, `get_agent_rankings`
+- `list_rules`, `get_rule_stats`
+- `search_audit`, `get_audit_stats`
+- `list_providers`, `get_usage_summary`, `get_usage_trend`, `get_budget_status`, `list_aliases`
+- `list_baselines`, `get_agent_baseline`
+- `list_alerts`, `list_approvals`, `list_recommendations`
+
+Auth: `X-Recall-Key` header required (same as admin endpoints).
+
+---
+
+## Phase 1: Identity & Auth Endpoints
+
+### Auth Endpoints
+
+- `GET /auth/sso` — initiates OIDC authorization flow (redirects to IdP)
+- `GET /auth/callback` — OIDC callback (exchanges code, creates session, redirects to dashboard)
+- `POST /auth/logout` — revokes session, clears cookie
+- `POST /auth/login` — basic auth login (fallback)
+
+### Auth API
+
+- `GET /admin/v1/auth/me` — returns current user identity + role + permissions array
+  - Session cookie auth: returns `{user, role, permissions, auth_method: "session"}`
+  - Admin key auth: returns synthetic admin with all permissions
+  - No auth: returns 401
+
+### License API
+
+- `GET /admin/v1/license` — returns license status
+  - Response: `{valid, tier, features[], limits, expires_at, is_grace, days_remaining, message}`
+  - OSS mode: `{valid: false, tier: "oss", message: "No license — running in OSS mode..."}`
+
+### Configuration
+
+```yaml
+auth:
+  oidc:
+    enabled: true
+    issuer: "https://your-org.okta.com"
+    client_id: "abc123"
+    client_secret: "${OIDC_CLIENT_SECRET}"
+    redirect_uri: "https://gateway.example.com/auth/callback"
+    scopes: ["openid", "email", "profile", "groups"]
+    auto_create_users: true
+    default_role: "viewer"
+  basic:
+    enabled: true
+    user: "admin"
+    pass_hash: "$2a$10$..."
+  claim_mapping:
+    role_claim: "groups"
+    rules:
+      - claim_value: "gateway-admins"
+        role: "admin"
+      - claim_value: "gateway-ops"
+        role: "operator"
+      - claim_value: "gateway-*"
+        role: "viewer"
+    default_role: "viewer"
+license_file: "/path/to/license.key"
+```

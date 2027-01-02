@@ -373,6 +373,65 @@ Model calls write to **two tables with distinct purposes**. Both MUST be populat
 
 Format: `N/period` where period is `s`, `m`, or `h`. Key: `agentID:toolName`. Both `2/m` and `2/1m` work.
 
+## Model Proxy Retry/Fallback (internal/models/retry.go)
+
+**Failure Classification** — 5-class taxonomy drives distinct retry strategies:
+- **Transient** (5xx, network, DNS, timeout): same-key retry with exponential backoff (`min(initial×2^attempt, max) × jitter`)
+- **RateLimited** (429): rotate to next credential, then backoff
+- **PermanentKey** (401, 403, 402, 404, `insufficient_quota`): mark key dead for this request, try next key or fallback provider
+- **PermanentRequest** (400, 413, 422): fail immediately, no retry, no fallback
+- **ContentFiltered** (400 with `content_filter`/`content_policy`): fail immediately
+
+**Retry loop:** Inner retry loop per provider (up to `MaxRetries` attempts with backoff), then outer fallback to next provider in chain. `requestDeadKeys` tracks keys marked dead within a single request — prevents retrying known-bad credentials.
+
+**Config:** `RetryConfig{MaxRetries: 2, Backoff: {InitialMs: 500, MaxMs: 5000, JitterMin: 0.8, JitterMax: 1.2}}`
+
+**Response headers:** `X-Recall-Retry-Count`, `X-Recall-Fallback-Provider`
+
+## Session Affinity (internal/models/affinity.go)
+
+**Purpose:** Multi-turn conversations stick to the same provider and credential for prompt cache reuse.
+
+**Mechanism:** `AffinityStore` maps `sessionID:model` → `{Provider, CredentialID, BoundAt, LastUsed}`. In-memory with TTL (default 1h), cleanup goroutine every 60s.
+
+**Integration:** After `ResolveChain()` builds the provider chain, `ReorderChainByAffinity()` moves the bound provider to front (if present in chain). Binding written only on successful response. Invalidated when bound provider leaves chain (circuit open, removed).
+
+**Session ID resolution:** `X-Session-Id` → `X-Claude-Code-Session-Id` → empty (no affinity). Max 255 chars.
+
+**Key rule:** Affinity is a preference, not an override. Circuit breaker wins over affinity.
+
+**Response headers:** `X-Recall-Session-Affinity` (hit/miss/new), `X-Recall-Session-Provider`
+
+## Admin MCP Tools (internal/admin/mcp_tools.go)
+
+18 read-only tools at `/admin/mcp` expose gateway admin API as MCP protocol. Enables Claude Code to manage the gateway via tool calls.
+
+Auth: `X-Recall-Key` header (same as admin endpoints). `AdminMCPDeps` struct provides data source functions — decoupled from HTTP handlers (Dependency Inversion).
+
+Tools: `get_gateway_status`, `list_agents`, `get_agent`, `get_agent_rankings`, `list_rules`, `get_rule_stats`, `search_audit`, `get_audit_stats`, `list_providers`, `get_usage_summary`, `get_usage_trend`, `get_budget_status`, `list_aliases`, `list_baselines`, `get_agent_baseline`, `list_alerts`, `list_approvals`, `list_recommendations`.
+
+## Identity & Auth (Phase 1 — internal/auth/)
+
+**Users:** `users` table (id, email, name, role_id, status, sso_subject, sso_issuer, last_login, timestamps). `UserStore` provides CRUD + `UpsertBySSO` for OIDC callback flow.
+
+**Sessions:** `sessions` table replacing in-memory session map. DB-backed, survives restarts. 256-bit `crypto/rand` tokens, 64-char hex. HttpOnly + Secure + SameSite=Strict cookies. Background cleanup every 5 min.
+
+**Roles:** `roles` table with permissions as JSON array. 3 built-in roles seeded on startup:
+- Admin: 25 permissions (all)
+- Operator: 16 permissions (manage agents/servers/rules, view everything)
+- Viewer: 6 permissions (read-only)
+Custom roles supported. Built-in roles cannot be deleted.
+
+**RBAC:** `RBACEnforcer.RequirePermission(perm, handler)` middleware. Admin key bypass via `crypto/subtle.ConstantTimeCompare`. No-auth passthrough when no admin key configured (backward compat).
+
+**OIDC:** Generic provider with auto-discovery from `{issuer}/.well-known/openid-configuration`. Authorization code + PKCE S256 flow. Server-side verifier storage (10-min TTL). Claim extraction from id_token (sub, email, name, groups).
+
+**Claim Mapping:** `ClaimMapper` resolves SSO claims → Recall roles. First-match-wins with wildcard suffix (`gateway-*`). Configurable claim name and default role.
+
+**License:** RSA-signed JWT, local validation only (no phone-home). Features array + limits (max_agents, max_teams, max_users). 30-day grace after expiry. `LicenseRequiredHandler` returns HTTP 402 for gated features.
+
+**Config:** `auth.oidc` (issuer, client_id, client_secret, redirect_uri, scopes), `auth.basic` (fallback), `auth.claim_mapping` (role_claim, rules), `license_file`.
+
 ## Tool Registration (Infinite Loop Prevention)
 
 - `RefreshTools()` debounced (500ms), change guard skips if unchanged
