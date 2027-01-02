@@ -22,6 +22,8 @@ type Config struct {
 	Alerts    []AlertConfig        `yaml:"alerts,omitempty"`
 	LLM       *LLMConfig           `yaml:"llm,omitempty"`
 	AuthServer *AuthServerConfig   `yaml:"auth_server,omitempty"`
+	Auth       *AuthConfig          `yaml:"auth,omitempty"`       // Phase 1: SSO/OIDC + basic auth + claim mapping
+	LicenseFile string              `yaml:"license_file,omitempty"` // Phase 1: path to license key file
 	Redis     *RedisConfig         `yaml:"redis,omitempty"`
 	Postgres  *PostgresConfig      `yaml:"postgres,omitempty"`
 }
@@ -648,3 +650,43 @@ func (c *Config) IsConnectedMode() bool {
 }
 
 
+
+// AuthConfig configures Phase 1 authentication (SSO/OIDC + basic auth + claim mapping).
+type AuthConfig struct {
+	OIDC         *OIDCAuthConfig     `yaml:"oidc,omitempty" json:"oidc,omitempty"`
+	Basic        *BasicAuthConfig    `yaml:"basic,omitempty" json:"basic,omitempty"`
+	ClaimMapping *ClaimMappingConfig `yaml:"claim_mapping,omitempty" json:"claim_mapping,omitempty"`
+	SessionTTL   string              `yaml:"session_ttl,omitempty" json:"session_ttl,omitempty"` // default "8h"
+}
+
+// OIDCAuthConfig configures the OIDC identity provider.
+type OIDCAuthConfig struct {
+	Enabled         bool     `yaml:"enabled" json:"enabled"`
+	Issuer          string   `yaml:"issuer" json:"issuer"`
+	ClientID        string   `yaml:"client_id" json:"client_id"`
+	ClientSecret    string   `yaml:"client_secret" json:"-"`
+	RedirectURI     string   `yaml:"redirect_uri" json:"redirect_uri"`
+	Scopes          []string `yaml:"scopes,omitempty" json:"scopes,omitempty"`
+	AutoCreateUsers bool     `yaml:"auto_create_users" json:"auto_create_users"`
+	DefaultRole     string   `yaml:"default_role,omitempty" json:"default_role,omitempty"`
+}
+
+// BasicAuthConfig configures fallback basic auth.
+type BasicAuthConfig struct {
+	Enabled  bool   `yaml:"enabled" json:"enabled"`
+	User     string `yaml:"user" json:"user"`
+	PassHash string `yaml:"pass_hash" json:"-"`
+}
+
+// ClaimMappingConfig configures how SSO claims map to Recall roles.
+type ClaimMappingConfig struct {
+	RoleClaim   string              `yaml:"role_claim" json:"role_claim"`
+	Rules       []ClaimMappingRule  `yaml:"rules" json:"rules"`
+	DefaultRole string              `yaml:"default_role" json:"default_role"`
+}
+
+// ClaimMappingRule maps a claim value to a role.
+type ClaimMappingRule struct {
+	ClaimValue string `yaml:"claim_value" json:"claim_value"`
+	Role       string `yaml:"role" json:"role"`
+}

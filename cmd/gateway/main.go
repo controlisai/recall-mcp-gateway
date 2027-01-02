@@ -186,6 +186,62 @@ func main() {
 	}
 	defer gwDB.Close()
 
+	// Phase 1: Create auth tables (users, sessions, roles) — idempotent
+	userStore := proxyauth.NewUserStore(gwDB.DB())
+	if err := userStore.CreateSchema(); err != nil {
+		slog.Warn("failed to create users schema", "error", err)
+	}
+	sessionTTL := 8 * time.Hour
+	sessionStore := proxyauth.NewSessionStore(gwDB.DB(), sessionTTL)
+	if err := sessionStore.CreateSchema(); err != nil {
+		slog.Warn("failed to create sessions schema", "error", err)
+	}
+	defer sessionStore.Stop()
+	roleStore := proxyauth.NewRoleStore(gwDB.DB())
+	if err := roleStore.CreateSchema(); err != nil {
+		slog.Warn("failed to create roles schema", "error", err)
+	}
+
+	// Phase 1: License manager
+	licenseManager := proxyauth.NewLicenseManager(cfg.LicenseFile, filepath.Dir(config.SavedConfigPath()), nil)
+
+	// Phase 1: RBAC enforcer
+	rbacEnforcer := proxyauth.NewRBACEnforcer(roleStore, userStore, sessionStore, cfg.Proxy.Approval.AdminKey)
+
+	// Phase 1: OIDC provider + handlers (if configured)
+	var oidcHandlers *proxyauth.OIDCHandlers
+	if cfg.Auth != nil && cfg.Auth.OIDC != nil && cfg.Auth.OIDC.Enabled {
+		oidcCfg := proxyauth.OIDCConfig{
+			Enabled:         true,
+			Issuer:          cfg.Auth.OIDC.Issuer,
+			ClientID:        cfg.Auth.OIDC.ClientID,
+			ClientSecret:    cfg.Auth.OIDC.ClientSecret,
+			RedirectURI:     cfg.Auth.OIDC.RedirectURI,
+			Scopes:          cfg.Auth.OIDC.Scopes,
+			AutoCreateUsers: cfg.Auth.OIDC.AutoCreateUsers,
+			DefaultRole:     cfg.Auth.OIDC.DefaultRole,
+		}
+		oidcProvider, err := proxyauth.NewOIDCProvider(oidcCfg)
+		if err != nil {
+			slog.Warn("OIDC provider init failed — SSO disabled", "error", err)
+		} else {
+			var claimMapper *proxyauth.ClaimMapper
+			if cfg.Auth.ClaimMapping != nil {
+				var rules []proxyauth.MappingRule
+				for _, r := range cfg.Auth.ClaimMapping.Rules {
+					rules = append(rules, proxyauth.MappingRule{ClaimValue: r.ClaimValue, Role: r.Role})
+				}
+				claimMapper = proxyauth.NewClaimMapper(proxyauth.ClaimMappingConfig{
+					RoleClaim:   cfg.Auth.ClaimMapping.RoleClaim,
+					Rules:       rules,
+					DefaultRole: cfg.Auth.ClaimMapping.DefaultRole,
+				})
+			}
+			oidcHandlers = proxyauth.NewOIDCHandlers(oidcProvider, userStore, sessionStore, claimMapper)
+			slog.Info("OIDC authentication enabled", "issuer", oidcCfg.Issuer)
+		}
+	}
+
 	// Seed empty tables from YAML config (first-run migration).
 	// Once DB has data, YAML servers/agents/rules are ignored — DB is authoritative.
 	gwDB.SeedFromConfig(cfg)
@@ -1239,10 +1295,10 @@ func main() {
 		mux.Handle("/v1/models", modelsListHandler)
 
 		// Anthropic-native passthrough for Claude Code (POST /v1/messages)
-		sessionStore := models.NewMemorySessionStore(30 * time.Minute)
+		mcpSessionStore := models.NewMemorySessionStore(30 * time.Minute)
 		anthropicHandler := models.AnthropicPassthroughHandler(models.AnthropicPassthroughDeps{
 			Registry:       modelRegistry,
-			Sessions:       sessionStore,
+			Sessions:       mcpSessionStore,
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {
@@ -1282,7 +1338,7 @@ func main() {
 		})
 
 		// Wire session store into proxy for MCP→LLM session correlation
-		proxyServer.SetSessionStore(sessionStore)
+		proxyServer.SetSessionStore(mcpSessionStore)
 
 		slog.Info("model proxy endpoints registered", "paths", []string{"/v1/chat/completions", "/v1/models", "/v1/messages"})
 
@@ -1414,6 +1470,17 @@ func main() {
 	})
 	mux.Handle("/admin/mcp", adminMCPServer.Handler())
 	mux.Handle("/admin/mcp/", adminMCPServer.Handler())
+
+	// Phase 1: Auth endpoints
+	if oidcHandlers != nil {
+		oidcHandlers.RegisterRoutes(mux)
+	}
+	mux.Handle("/admin/v1/auth/me", proxyauth.AuthMeHandler(userStore, roleStore, sessionStore, cfg.Proxy.Approval.AdminKey))
+	mux.Handle("/admin/v1/license", proxyauth.LicenseStatusHandler(licenseManager))
+
+	// Suppress unused variable warnings for Phase 1 infrastructure
+	_ = rbacEnforcer
+	_ = licenseManager
 
 	// Dashboard (with optional basic auth)
 	if cfg.Proxy.Dashboard {
