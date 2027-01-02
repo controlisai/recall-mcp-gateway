@@ -144,15 +144,15 @@ func (g *GatewayDB) RecordModelUsage(r *models.ModelUsageRecord) error {
 	_, err := ExecDialect(g.db,
 		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
 			requested_model, outbound_model, input_tokens, output_tokens, cached_tokens,
-			estimated_cost_usd, latency_ms, streaming, status, error_message, billing_mode)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			estimated_cost_usd, latency_ms, streaming, status, error_message, billing_mode, team_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO model_usage (timestamp, request_id, agent_id, provider, model,
 			requested_model, outbound_model, input_tokens, output_tokens, cached_tokens,
-			estimated_cost_usd, latency_ms, streaming, status, error_message, billing_mode)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+			estimated_cost_usd, latency_ms, streaming, status, error_message, billing_mode, team_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		ts, r.RequestID, r.AgentID, r.Provider, r.Model,
 		r.RequestedModel, r.OutboundModel, r.InputTokens, r.OutputTokens, r.CachedTokens,
-		r.EstimatedCostUSD, r.LatencyMs, streaming, r.Status, r.ErrorMessage, r.BillingMode,
+		r.EstimatedCostUSD, r.LatencyMs, streaming, r.Status, r.ErrorMessage, r.BillingMode, r.TeamID,
 	)
 	return err
 }
@@ -595,6 +595,49 @@ func (g *GatewayDB) AgentSpend(agentID string) (*models.BudgetSpend, error) {
 	monthlyQ := RebindQuery(g.db, spendSQL)
 	if err := g.db.QueryRow(monthlyQ, agentID, monthStart).Scan(&spend.MonthlyUSD); err != nil {
 		return nil, fmt.Errorf("query monthly spend: %w", err)
+	}
+
+	return spend, nil
+}
+
+// TeamSpend returns the total model spend for a team across daily/weekly/monthly windows.
+// Uses the same cost calculation as AgentSpend but aggregates by team_id.
+func (g *GatewayDB) TeamSpend(teamID string) (*models.BudgetSpend, error) {
+	now := time.Now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	weekday := now.Weekday()
+	if weekday == time.Sunday {
+		weekday = 7
+	}
+	daysBack := int(weekday) - int(time.Monday)
+	weekStart := time.Date(now.Year(), now.Month(), now.Day()-daysBack, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+
+	spend := &models.BudgetSpend{FetchedAt: now}
+
+	spendSQL := `SELECT COALESCE(SUM(
+		CASE WHEN u.estimated_cost_usd > 0 THEN u.estimated_cost_usd
+		ELSE (u.input_tokens * COALESCE(p.input_per_million, 0)
+			+ u.output_tokens * COALESCE(p.output_per_million, 0)
+			+ u.cached_tokens * COALESCE(p.cached_per_million, 0)) / 1000000.0
+		END
+	), 0)
+	FROM model_usage u
+	LEFT JOIN providers prov ON u.provider = prov.name
+	LEFT JOIN model_pricing p ON u.model = p.model AND prov.provider_type = p.provider_type
+	WHERE u.team_id = ? AND u.timestamp >= ?`
+
+	dailyQ := RebindQuery(g.db, spendSQL)
+	if err := g.db.QueryRow(dailyQ, teamID, dayStart).Scan(&spend.DailyUSD); err != nil {
+		return nil, fmt.Errorf("query team daily spend: %w", err)
+	}
+	weeklyQ := RebindQuery(g.db, spendSQL)
+	if err := g.db.QueryRow(weeklyQ, teamID, weekStart).Scan(&spend.WeeklyUSD); err != nil {
+		return nil, fmt.Errorf("query team weekly spend: %w", err)
+	}
+	monthlyQ := RebindQuery(g.db, spendSQL)
+	if err := g.db.QueryRow(monthlyQ, teamID, monthStart).Scan(&spend.MonthlyUSD); err != nil {
+		return nil, fmt.Errorf("query team monthly spend: %w", err)
 	}
 
 	return spend, nil

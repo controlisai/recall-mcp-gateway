@@ -40,7 +40,11 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/proxy"
 	"github.com/controlisai/recall-mcp-gateway/internal/recommend"
 	"github.com/controlisai/recall-mcp-gateway/internal/review"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/attributes"
+	opaGov "github.com/controlisai/recall-mcp-gateway/internal/governance/opa"
 	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/schedule"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance/velocity"
 	"github.com/controlisai/recall-mcp-gateway/internal/models"
 	modelanthropic "github.com/controlisai/recall-mcp-gateway/internal/models/anthropic"
 	modelollama "github.com/controlisai/recall-mcp-gateway/internal/models/ollama"
@@ -1070,6 +1074,22 @@ func main() {
 	providerCircuits := models.NewProviderCircuitManager()
 	credentialPool := models.NewCredentialPool()
 	var costCalc *models.CostCalculator
+	var budgetChecker *models.BudgetChecker
+	// Phase 2: teamBudgetStore is set after model handler block; closure captures the pointer
+	var teamBudgetStoreRef *proxyauth.TeamBudgetStore
+	teamBudgetLookup := func(teamID string) *models.TeamBudgetInfo {
+		if teamBudgetStoreRef == nil {
+			return nil
+		}
+		b, err := teamBudgetStoreRef.Get(teamID)
+		if err != nil || b == nil {
+			return nil
+		}
+		return &models.TeamBudgetInfo{
+			TeamID: b.TeamID, DailyUSD: b.DailyUSD, WeeklyUSD: b.WeeklyUSD,
+			MonthlyUSD: b.MonthlyUSD, Action: b.Action,
+		}
+	}
 	{
 		modelRegistry.RegisterFactory(models.ProviderOpenAI, func(cfg models.ProviderConfig, client *http.Client) models.Adapter {
 			return modelopenai.New(cfg, client)
@@ -1157,7 +1177,7 @@ func main() {
 
 		// Model rule evaluator — bridges rules.Engine to models.RuleEvaluator
 		modelRuleEval := modelRuleEvaluator{engine: ruleEngine}
-		budgetChecker := models.NewBudgetChecker(func(agentID string) (*models.BudgetSpend, error) {
+		budgetChecker = models.NewBudgetChecker(func(agentID string) (*models.BudgetSpend, error) {
 			return gwDB.AgentSpend(agentID)
 		})
 
@@ -1177,7 +1197,7 @@ func main() {
 			}
 			entry := audit.Entry{
 				Timestamp: event.Timestamp, RequestID: event.RequestID,
-				AgentID: event.AgentID, Tool: event.Model, Server: event.Provider,
+				AgentID: event.AgentID, OrgID: event.OrgID, Tool: event.Model, Server: event.Provider,
 				Decision: event.Decision, DecisionReason: event.DecisionReason,
 				LatencyMs: int64(event.LatencyMs), Arguments: args,
 				CostPerCall: event.CostUSD, IsError: event.IsError,
@@ -1241,11 +1261,12 @@ func main() {
 			CostCalculator: costCalc,
 			UsageStore:     gwDB,
 			Scanner:        promptScanner,
-			Rules:          &modelRuleEval,
-			CircuitManager: providerCircuits,
-			BudgetChecker:  budgetChecker,
-			CredentialPool: credentialPool,
-			AuthEnforced:   func() bool { return !auth.IsAnonymous() },
+			Rules:            &modelRuleEval,
+			CircuitManager:   providerCircuits,
+			BudgetChecker:    budgetChecker,
+			TeamBudgetLookup: teamBudgetLookup,
+			CredentialPool:   credentialPool,
+			AuthEnforced:     func() bool { return !auth.IsAnonymous() },
 			AgentResolver: func(r *http.Request) (string, string) {
 				res := auth.AuthenticateWithClaims(r)
 				if !res.OK {
@@ -1314,9 +1335,10 @@ func main() {
 				}
 				return nil
 			},
-			BudgetChecker:  budgetChecker,
-			CredentialPool: credentialPool,
-			CircuitManager: providerCircuits,
+			BudgetChecker:    budgetChecker,
+			TeamBudgetLookup: teamBudgetLookup,
+			CredentialPool:   credentialPool,
+			CircuitManager:   providerCircuits,
 			CostCalculator: costCalc,
 			UsageStore:     gwDB,
 			Scanner:     promptScanner,
@@ -1386,6 +1408,43 @@ func main() {
 	// Consolidation handler for unified audit feed across frameworks (Phase 1)
 	consolidationHandler := admin.NewConsolidationHandler(auditor, slog.Default())
 	mux.Handle("/admin/v1/audit/entries", consolidationHandler)
+
+	// Phase 2: Audit export endpoint
+	auditExportHandler := audit.NewExportHandler(auditor)
+	auditExportHandler.SetAuth(cfg.Proxy.Approval.AdminKey, nil) // session validator wired after dashboard
+	mux.Handle("/admin/v1/audit/export", auditExportHandler)
+
+	// Phase 2: Audit webhook subscribers (from config)
+	var webhookSubs []*audit.WebhookSubscriber
+	if cfg.Proxy.Audit.Webhooks != nil {
+		for _, whCfg := range cfg.Proxy.Audit.Webhooks {
+			flushInterval := 30 * time.Second
+			if whCfg.FlushIntervalS > 0 {
+				flushInterval = time.Duration(whCfg.FlushIntervalS) * time.Second
+			}
+			retryBackoff := time.Second
+			if whCfg.RetryBackoffMs > 0 {
+				retryBackoff = time.Duration(whCfg.RetryBackoffMs) * time.Millisecond
+			}
+			ws := audit.NewWebhookSubscriber(audit.WebhookConfig{
+				Name:          whCfg.Name,
+				URL:           whCfg.URL,
+				Format:        whCfg.Format,
+				Headers:       whCfg.Headers,
+				BatchSize:     whCfg.BatchSize,
+				FlushInterval: flushInterval,
+				RetryMax:      whCfg.RetryMax,
+				RetryBackoff:  retryBackoff,
+				Secret:        whCfg.Secret,
+			})
+			webhookSubs = append(webhookSubs, ws)
+			// Subscribe to audit events
+			auditor.Subscribe(func(e audit.Entry) {
+				ws.Receive(e)
+			})
+			slog.Info("audit webhook configured", "name", whCfg.Name, "url", whCfg.URL)
+		}
+	}
 
 	// Insights handler — after model proxy setup so modelRegistry and providerCircuits are available
 	mux.Handle("/admin/v1/insights", admin.InsightsHandler(admin.InsightsDeps{
@@ -1478,6 +1537,94 @@ func main() {
 	mux.Handle("/admin/v1/auth/me", proxyauth.AuthMeHandler(userStore, roleStore, sessionStore, cfg.Proxy.Approval.AdminKey))
 	mux.Handle("/admin/v1/license", proxyauth.LicenseStatusHandler(licenseManager))
 
+	// Phase 2: Team store + handlers
+	teamStore := proxyauth.NewTeamStore(gwDB.DB())
+	if err := teamStore.CreateSchema(); err != nil {
+		slog.Warn("failed to create teams schema", "error", err)
+	}
+	if err := teamStore.SeedDefaultTeam(); err != nil {
+		slog.Warn("failed to seed default team", "error", err)
+	}
+	teamBudgetStore := proxyauth.NewTeamBudgetStore(gwDB.DB())
+	if err := teamBudgetStore.CreateSchema(); err != nil {
+		slog.Warn("failed to create team_budgets schema", "error", err)
+	}
+	teamBudgetStoreRef = teamBudgetStore // populate closure reference for model handler
+	teamHandlers := admin.NewTeamHandlers(teamStore, userStore, agentHandlers)
+	teamHandlers.SetTeamBudgetStore(teamBudgetStore)
+	teamHandlers.SetAuth(cfg.Proxy.Approval.AdminKey, nil) // session validator wired after dashboard
+	teamHandlers.RegisterRoutes(mux)
+
+	// Phase 3: Governance profiles + policies + OPA evaluator
+	profileStore := opaGov.NewProfileStore(gwDB.DB())
+	if err := profileStore.CreateSchema(); err != nil {
+		slog.Warn("failed to create governance profiles schema", "error", err)
+	}
+	opaEvaluator := opaGov.NewOPAEvaluator(100 * time.Millisecond)
+	proxyServer.SetGovernanceEvaluator(opaEvaluator)
+
+	// Phase 3: Load active policy from DB on startup
+	if profiles, err := profileStore.ListProfiles(); err == nil {
+		for _, p := range profiles {
+			if p.Status == "active" && p.PolicyID != "" {
+				if pol, err := profileStore.GetPolicy(p.PolicyID); err == nil && pol != nil && pol.RegoSource != "" {
+					if err := opaEvaluator.CompilePolicy(pol.ID, pol.RegoSource); err != nil {
+						slog.Warn("failed to compile active policy on startup", "policy", pol.ID, "error", err)
+					} else {
+						slog.Info("OPA policy loaded on startup", "policy", pol.Name, "profile", p.Name)
+					}
+					break // load first active profile's policy
+				}
+			}
+		}
+	}
+
+	profileHandlers := admin.NewProfileHandlers(profileStore, opaEvaluator)
+	profileHandlers.SetAuth(cfg.Proxy.Approval.AdminKey, nil)
+	profileHandlers.RegisterRoutes(mux)
+
+	// Phase 3: Velocity, schedule, and attribute extractor
+	velocityMgr := velocity.NewManager(gwDB.DB())
+	if err := velocityMgr.CreateSchema(); err != nil {
+		slog.Warn("failed to create velocity schema", "error", err)
+	}
+	velocityMgr.LoadConfigs()
+
+	scheduleEval := schedule.NewEvaluator(gwDB.DB())
+	if err := scheduleEval.CreateSchema(); err != nil {
+		slog.Warn("failed to create schedule schema", "error", err)
+	}
+	scheduleEval.LoadConfigs()
+
+	attrExtractor := attributes.NewExtractor(gwDB.DB())
+	if err := attrExtractor.CreateSchema(); err != nil {
+		slog.Warn("failed to create attribute_mappings schema", "error", err)
+	}
+	attrExtractor.LoadMappings()
+
+	// Phase 3: Wire attribute providers into proxy server for OPA context building
+	proxyServer.SetAttributeProviders(
+		func(agentID string) map[string]*proxy.VelocityState {
+			state := velocityMgr.GetState(agentID)
+			result := make(map[string]*proxy.VelocityState, len(state))
+			for k, v := range state {
+				result[k] = &proxy.VelocityState{
+					Count:         v.Count,
+					WarnExceeded:  v.WarnExceeded,
+					LimitExceeded: v.LimitExceeded,
+				}
+			}
+			return result
+		},
+		scheduleEval,
+		attrExtractor,
+	)
+
+	// Phase 2: Wire team spend querier into budget checker for cascading enforcement
+	budgetChecker.SetTeamQuerier(func(teamID string) (*models.BudgetSpend, error) {
+		return gwDB.TeamSpend(teamID)
+	})
+
 	// Suppress unused variable warnings for Phase 1 infrastructure
 	_ = rbacEnforcer
 	_ = licenseManager
@@ -1522,6 +1669,9 @@ func main() {
 		approvalHandlers.SessionValidator = dash.IsValidSession
 		rulesHandlers.SetSessionValidator(dash.IsValidSession)
 		consolidationHandler.SetAuth(cfg.Proxy.Approval.AdminKey, dash.IsValidSession)
+		teamHandlers.SetAuth(cfg.Proxy.Approval.AdminKey, dash.IsValidSession)
+		auditExportHandler.SetAuth(cfg.Proxy.Approval.AdminKey, dash.IsValidSession)
+		profileHandlers.SetAuth(cfg.Proxy.Approval.AdminKey, dash.IsValidSession)
 	} else {
 		// No dashboard: consolidation handler uses adminKey only
 		consolidationHandler.SetAuth(cfg.Proxy.Approval.AdminKey, nil)
@@ -1593,6 +1743,10 @@ func main() {
 	}
 	// Drain pending webhook notifications before closing stores
 	proxyServer.DrainWebhooks(5 * time.Second)
+	// Phase 2: Stop audit webhook subscribers (flush remaining entries)
+	for _, ws := range webhookSubs {
+		ws.Stop()
+	}
 	pool.Close()
 	approvalStore.Close()
 	auditor.Close()

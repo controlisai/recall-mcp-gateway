@@ -23,8 +23,10 @@ Read these before modifying the relevant areas:
 cmd/gateway/main.go       Entry point — flags, config, HTTP server, wiring (all DI here)
 
 internal/
-  proxy/                     Agent-facing MCP server (streamable HTTP). Two-layer eval:
-                             local rules (fast) → engine /decide (connected mode, full policy)
+  proxy/                     Agent-facing MCP server (streamable HTTP). Three-layer eval:
+                             L0 safety rails → L1 local rules (fast) → L2 OPA (Phase 3, Enterprise)
+                             → engine /decide (connected mode, full policy).
+                             Phase 3: SetGovernanceEvaluator, SetAttributeProviders, buildToolAttributes.
   models/                    Model proxy — OpenAI-compatible /v1/chat/completions +
                              Anthropic-native /v1/messages passthrough for Claude Code.
                              Provider adapters (OpenAI, Anthropic, Ollama), registry, cost calc.
@@ -33,6 +35,8 @@ internal/
                              Phase 0: RetryConfig + BackoffConfig (5-class failure classification,
                              exponential backoff with jitter, per-request dead-key tracking).
                              AffinityStore (session-to-provider stickiness, TTL-based, chain reordering).
+                             Phase 2: BudgetChecker extended with GetTeamSpend for cascading
+                             team+agent budget enforcement. TeamBudgetLookup in HandlerDeps.
     openai/                  OpenAI adapter (passthrough + response parsing)
     anthropic/               Anthropic adapter (OpenAI→Messages API translation, SSE event mapping)
     ollama/                  Ollama adapter (OpenAI-compat passthrough)
@@ -44,14 +48,30 @@ internal/
                              ErrorCategories(server,from) for per-category error breakdown.
                              TopToolStat includes per-tool error counts.
                              TopSignalToolStat tracks signal hotspots by tool+category.
+                             Phase 2: ExportHandler (JSON/JSONL streaming with hash+prevHash).
+                             WebhookSubscriber (batched delivery, HMAC-SHA256 signed, retry).
     framework/               Leaf package for LLM request context extraction (zero internal deps).
                              ParseAnthropicContext, ParseOpenAIContext — avoids import cycle.
   detect/                    Zero-config auto-detection: tool risk profiling (5 governance dims +
                              authorityRequirement), content regex, workflow discovery, argument
                              diffing, PII tracking, safety rails. Profiler stores user overrides
                              and re-applies after each ProfileTools call (survives reconnects).
-  governance/                Governance domain — rule engine, attributes, policies
-    rules/                   First-match-wins rule engine + sliding-window rate limiter
+  governance/                Governance domain — rule engine, attributes, policies, trust
+                             trust.go: ComputeEffectiveTrust (admin floor + computed, auto-promote/demote)
+    rules/                   First-match-wins rule engine + sliding-window rate limiter (Layer 1)
+    opa/                     Phase 3: OPA evaluator (Layer 2). CompilePolicy, HotReload, Evaluate
+                             with 100ms timeout + fail-open. Rego codegen from condition model.
+                             ProfileStore (governance_profiles + policies tables). 8 pre-built
+                             situations (kill switch, destructive guard, PII oversight, trust ladder,
+                             compliance degradation, business hours, velocity guardrail, progressive autonomy).
+                             MergeDecisions (most-restrictive-wins across L1+L2).
+    velocity/                Phase 3: SlidingWindow counters, VelocityManager. COUNT/SUM aggregation
+                             with configurable windows and warn/limit thresholds.
+    schedule/                Phase 3: ScheduleEvaluator. Temporal governance windows (cron + timezone +
+                             INSIDE/OUTSIDE semantics). Feeds schedule:{name}:active into OPA.
+    attributes/              Attribute Registry (Source priority: platform > tool > agent > custom).
+                             Phase 3: Extractor — tool arg extraction with dot-notation JSONPath,
+                             type coercion (number/string/boolean), registered mappings per team.
   baseline/                  EWMA behavioral baselines + drift scoring (5 dimensions)
   alerts/                    6 anomaly types with cooldown + webhook delivery
   approval/                  Pending approvals with TTL + reviewer webhooks
@@ -65,8 +85,13 @@ internal/
   admin/                     Admin REST API handlers.
                              Phase 0: AdminMCPServer — 18 read-only tools at /admin/mcp
                              for Claude Code self-management via MCP protocol.
+                             Phase 2: TeamHandlers — teams CRUD, membership, team budgets.
+                             Phase 3: ProfileHandlers — governance profiles + policies CRUD,
+                             policy test sandbox, situation listing, Rego validation on save.
   auth/                      6 upstream auth providers: bearer, basic, headers, oauth_cc, mtls.
                              tlsTransportWrapper for skip-verify + custom CA on any auth type.
+                             Phase 2: TeamStore (teams + team_members), TeamBudgetStore (team_budgets),
+                             WithTeamScope middleware, TeamScopeFromContext for data scoping.
                              Phase 1: UserStore, SessionStore (DB-backed), RoleStore (3 built-in + custom),
                              OIDCProvider (auto-discovery, PKCE S256), OIDCHandlers (redirect/callback/logout),
                              ClaimMapper (first-match-wins with wildcards), LicenseManager (RSA JWT, grace period),
@@ -80,6 +105,13 @@ internal/
                              Tables include tool_overrides (attribute overrides),
                              tool_acknowledgments (ungoverned tool risk acceptance),
                              users, sessions, roles (Phase 1 identity tables).
+                             teams, team_members, team_budgets (Phase 2 org model).
+                             model_usage.team_id, compliance_scores.team_id (Phase 2 scoping).
+                             governance_profiles, policies (Phase 3 OPA governance).
+                             velocity_configs, velocity_state (Phase 3 behavioral tracking).
+                             schedule_configs (Phase 3 temporal governance).
+                             attribute_mappings (Phase 3 custom attr extraction).
+                             teams.profile_id, agents.trust_level_floor/effective (Phase 3).
 
 configs/                     Shipping configs (standalone, postgres, multinode) + dev configs
 test/integration/            Full lifecycle integration tests
@@ -136,6 +168,7 @@ go build ./...              # build check (no binary output)
 - Key dependency: `github.com/mark3labs/mcp-go v1.3.0` for MCP protocol handling
 - Storage: `modernc.org/sqlite` (pure Go, no CGO) for audit + compliance persistence
 - Observability: OpenTelemetry (OTLP trace export), Prometheus metrics at `/metrics`
+- Policy engine: `github.com/open-policy-agent/opa/v1` for embedded Rego evaluation (Phase 3)
 
 ## Open Source & Licensing
 
@@ -144,7 +177,7 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 | Mode | Config | Features |
 |------|--------|----------|
 | Standalone (OSS) | no `engine_url`, no license | Full dashboard, rules, baselines, detection, approval workflows, all auth providers, retry/fallback, session affinity, admin MCP tools |
-| Standalone (Enterprise) | no `engine_url`, valid license | + SSO/OIDC, users, RBAC (25 perms), teams, governance profiles, OPA policies, audit export, compliance reports |
+| Standalone (Enterprise) | no `engine_url`, valid license | + SSO/OIDC, users, RBAC (25 perms), teams, team budgets, data scoping, governance profiles, OPA policies (3-layer eval), velocity tracking, schedule governance, custom attributes, trust levels, audit export (JSON/JSONL + webhook), compliance reports |
 | Connected (Recall Platform) | `engine_url` configured | + engine /decide integration, platform policy sync, centralized compliance |
 
 ## Key Design Decisions
@@ -170,6 +203,17 @@ The gateway is open source under **AGPL-3.0**. All standalone features are uncon
 18. **Session affinity reorders, never overrides** — `AffinityStore` binds session+model to provider+credential. On lookup, bound provider moves to front of chain but circuit breaker still wins. Bindings written only on success (failed requests don't create bindings). Invalidated when bound provider leaves chain. In-memory with TTL (same design as safety rail state).
 19. **Admin MCP tools at /admin/mcp** — 18 read-only tools expose gateway admin API as MCP protocol, enabling Claude Code to manage the gateway via tool calls. Auth via X-Recall-Key. `AdminMCPDeps` interface decouples tools from HTTP handlers (Dependency Inversion). Write tools deferred until RBAC gates them.
 20. **Phase 1 identity — same binary, two tiers** — Users, sessions, roles tables created idempotently on startup (CREATE IF NOT EXISTS). OIDC provider auto-discovers endpoints from issuer URL. PKCE S256 with server-side verifier storage (10-min TTL). 25 permissions across 8 resource categories. RBACEnforcer middleware wraps admin endpoints. Admin key bypass via constant-time comparison for backward compat. License gate via RSA-signed JWT (no phone-home, 30-day grace). All identity features are Enterprise-gated; OSS mode runs with admin key only.
+21. **Phase 2 teams repurpose org_id** — `agents.org_id` column semantically becomes `team_id`. JSON API accepts both `orgId` and `teamId` (teamId takes precedence). Agent belongs to exactly one team (or none = global). On first startup, a "Default" team is created and all unassigned agents are assigned to it. `team_members` table is many-to-many (user ↔ team). Data scoping via `TeamIDs []string` on `SearchFilter`, `StatsFilter` — empty = admin sees all. `WithTeamScope` middleware resolves user → team membership for downstream filtering.
+22. **Phase 2 team budgets cascade** — `team_budgets` table (daily/weekly/monthly limits, rolling or calendar reset, block or defer action). `BudgetChecker` caches both agent and team spend with 60s TTL keyed as `"agent:{id}"` and `"team:{id}"`. Cascading enforcement: request blocked if EITHER agent OR team budget exceeded. `TeamSpend` query aggregates `model_usage` by `team_id` column.
+23. **Phase 2 audit export** — `GET /admin/v1/audit/export` streams JSON or JSONL with date range, team, and agent filters. `Content-Disposition: attachment` for download. Includes `hash` and `prevHash` fields for independent chain verification. Webhook delivery via `WebhookSubscriber`: batched, retry with exponential backoff, HMAC-SHA256 signed (`X-Recall-Signature`). Dead-letter logging for permanently failed deliveries. Config via `audit.webhooks[]` in YAML.
+24. **Phase 3 OPA embeds, not runs** — OPA evaluator is an in-process Go library (`github.com/open-policy-agent/opa/v1/rego`), not a sidecar. Compiled policies (`rego.PreparedEvalQuery`) evaluate in sub-millisecond. 100ms timeout with fail-open + `opa_timeout` audit flag. Hot reload via `CompilePolicy` atomic swap. Per-policy Rego namespace: `package recall.governance.{policyID}`.
+25. **Phase 3 three-layer evaluation** — L0 safety rails (hard-block, no override) → L1 rule engine (first-match-wins, fast) → L2 OPA (attribute-based admissibility, Enterprise). L1 `block`/`rate_limited` short-circuits (no L2). L1 `allow` → L2 evaluates. Most-restrictive-wins merge: `BLOCK(4) > PENDING_APPROVAL(3) > DEFER(2) > EXECUTE(1)`. No profile assigned → L2 skipped entirely (zero overhead for OSS).
+26. **Phase 3 governance profiles link config to policy** — `governance_profiles` table holds compliance posture, governance modes, agent defaults, safety toggles, trust progression config. Each profile links to one `policies` record (Rego source). Profile assigned to team via `teams.profile_id`. Resolution: agent → team → profile → policy → compiled OPA evaluator.
+27. **Phase 3 Rego codegen, no raw Rego for operators** — `GenerateRego()` converts condition model (`policies.Condition` — attribute, operator, value) to Rego source. Operators use visual conditions; backend generates + compiles + stores Rego. 8 pre-built situations cover safety/admissibility/control domains. `ValidateRego()` checks compilation before persist.
+28. **Phase 3 trust level = max(admin floor, computed)** — `ComputeEffectiveTrust()` merges admin-set floor (`agents.trust_level_floor`) with computed level based on compliance band, drift band, agent age, and success rate. Auto-promote (7 days HEALTHY → MEDIUM, 30 days + 95% → HIGH) and auto-demote (CRITICAL → LOW) configurable per profile.
+29. **Phase 3 velocity sliding windows** — `VelocityManager` tracks tool call rates per agent with configurable windows (COUNT or SUM aggregation). Match criteria filter by tool name, server, risk tier, or custom attributes. Warn/limit thresholds feed `velocity:{name}:warn_exceeded` and `velocity:{name}:limit_exceeded` into OPA input.
+30. **Phase 3 schedule temporal governance** — `ScheduleEvaluator` with simplified cron (`HH-HH DOW` format), timezone support, INSIDE/OUTSIDE semantics. Feeds `schedule:{name}:active` boolean into OPA. Business hours enforcement via pre-built situation.
+31. **Phase 3 custom attributes via tool arg extraction** — `AttributeExtractor` maps tool call arguments to governance attributes using dot-notation JSONPath (`payload.transaction.amount`). Type coercion (number/string/boolean) prevents policy bypass via type confusion. Registered per team in `attribute_mappings` table.
 
 ## Module Path
 

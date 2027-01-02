@@ -282,7 +282,7 @@ Real-time structural limits in `internal/detect/safety.go`. All observe-only by 
 | **Single-pod (PostgreSQL)** | `postgres.url` set, no `redis` | PostgreSQL | none |
 | **Multi-pod** | `postgres.url` + `redis.url` | PostgreSQL (shared) | rate limit + SSE only |
 
-### Database Tables (22 tables, identical schema on both backends)
+### Database Tables (31 tables, identical schema on both backends)
 
 `servers`, `agents`, `rules`, `audit`, `compliance_scores`, `approvals`, `revocations`, `jti_cache`, `reviews`, `baselines`, `server_health`, `oauth_tokens`, `schema_version`, `providers`, `model_pricing`, `model_usage`, `model_aliases`, `model_config`, `provider_credentials`, `agent_compliance_scores`, `tool_overrides`, `tool_acknowledgments`
 
@@ -438,3 +438,54 @@ Custom roles supported. Built-in roles cannot be deleted.
 - `registerTools()` uses batch `AddTools()` for single notification
 - `rebuildRegistry()` hash guard skips `onRegistryRebuilt` if tool names unchanged
 - Track `registeredTools` slice to delete ALL old names on refresh
+
+## Teams & Org Model (Phase 2 — internal/auth/)
+
+**Teams:** `teams` table (id, name, description, profile_id, timestamps). `TeamStore` provides CRUD + membership. Agent-to-team via `agents.org_id` column (repurposed, JSON alias `teamId`). Default team created on first startup with all unassigned agents.
+
+**Team Members:** `team_members` table (team_id, user_id, added_at). Many-to-many. User sees data from all their teams.
+
+**Data Scoping:** `TeamIDs []string` on `SearchFilter`, `StatsFilter`, `FrameworkFilter`. `nil` = admin (no filter), `[]string{}` = sees nothing. `WithTeamScope` middleware resolves user → team membership. Query builders add `AND org_id IN (?,?)`.
+
+**Team Budgets:** `team_budgets` table (team_id PK, daily/weekly/monthly limits, reset_mode, action). Cascading enforcement: request blocked if EITHER agent OR team budget exceeded. `BudgetChecker` caches team spend keyed as `"team:{id}"` with 60s TTL. `PeriodStart()` computes rolling or calendar-aligned windows.
+
+**Audit Export:** `ExportHandler` streams JSON or JSONL with date range and team filters. Entries include `hash` + `prevHash` for independent chain verification. Content-Disposition attachment header for download.
+
+**Webhook Delivery:** `WebhookSubscriber` subscribes to `AuditStore`, batches entries (configurable size + flush interval), POSTs to configured URL with retry (exponential backoff), dead-letter logging. HMAC-SHA256 signature via `X-Recall-Signature` header.
+
+## Governance Profiles & OPA (Phase 3 — internal/governance/opa/)
+
+**OPA Evaluator:** Embedded OPA via `github.com/open-policy-agent/opa/v1/rego`. `PreparedEvalQuery` for sub-ms evaluation. 100ms hard timeout with fail-open + `opa_timeout` audit flag. Atomic hot-reload via `CompilePolicy()`.
+
+**Three-Layer Evaluation:**
+1. **L0 Safety Rails** — structural hard-blocks (loops, depth, fan-out). No override.
+2. **L1 Rule Engine** — first-match-wins, glob patterns, rate limiting. Fast.
+3. **L2 OPA Governance** — attribute-based admissibility. Enterprise only.
+
+L1 `block`/`rate_limited` short-circuits (no L2). L1 `allow`/`require_approval` → L2 evaluates. `MergeDecisions` picks most-restrictive: `BLOCK(4) > PENDING_APPROVAL(3) > DEFER(2) > EXECUTE(1)`. No profile assigned → L2 skipped entirely (zero overhead for OSS).
+
+**Governance Profiles:** `governance_profiles` table. Links compliance posture + governance modes + agent defaults + trust progression config + one policy. Assigned to team via `teams.profile_id`. Resolution: agent → team → profile → policy → compiled evaluator.
+
+**Policies:** `policies` table. Versioned (append-only, highest = active). Rego source stored + compiled hash. Per-policy namespace: `package recall.governance.{policyID}`.
+
+**Rego Codegen:** `GenerateRego()` converts condition model (`policies.Condition` — attribute, operator, value) to Rego source. Operators use visual conditions; backend generates + compiles + stores. `escapeRego()` prevents injection (strips newlines, `#`). 256KB source limit. `ValidateRego()` checks compilation before persist.
+
+**8 Pre-Built Situations:** Kill Switch (safety), Destructive Tool Guard (safety), PII Tool Oversight (safety), Trust Ladder (admissibility), Compliance Degradation (admissibility), Business Hours Only (control), Velocity Guardrail (control), Progressive Autonomy (admissibility).
+
+## Velocity Tracking (Phase 3 — internal/governance/velocity/)
+
+**Sliding Window Counters:** In-memory `SlidingWindow` per (config, agent). COUNT or SUM aggregation. Match criteria filter by tool name, server, risk tier. Warn/limit thresholds feed `velocity:{name}:warn_exceeded` and `velocity:{name}:limit_exceeded` into OPA input.
+
+**Config:** `velocity_configs` table (team_id, name, aggregation, match_criteria JSON, window_seconds, warn_threshold, limit_threshold). Loaded at startup.
+
+## Schedule Governance (Phase 3 — internal/governance/schedule/)
+
+**Temporal Windows:** Simplified cron format (`HH-HH DOW`, e.g., "09-17 1-5" = Mon-Fri 9am-5pm). Timezone support. INSIDE/OUTSIDE semantics. Feeds `schedule:{name}:active` boolean into OPA input.
+
+## Custom Attribute Extraction (Phase 3 — internal/governance/attributes/)
+
+**Tool Arg Extraction:** `attribute_mappings` table maps tool call arguments to governance attributes. Dot-notation JSONPath (`payload.transaction.amount`). Type coercion (number/string/boolean) prevents policy bypass via type confusion. Feeds `custom:{name}` into OPA input.
+
+## Trust Level Computation (Phase 3 — internal/governance/)
+
+**Effective Trust:** `ComputeEffectiveTrust()` = max(admin floor, computed). Admin floor in `agents.trust_level_floor`. Computed from compliance band + drift band + agent age + success rate. Auto-promote (7 days HEALTHY → MEDIUM, 30 days + 95% success → HIGH). Auto-demote (CRITICAL compliance → LOW). Configurable per profile via `TrustProgressionConfig`.

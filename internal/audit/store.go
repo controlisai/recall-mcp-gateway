@@ -53,6 +53,7 @@ type SearchFilter struct {
 	To       time.Time // entries at or before this time
 	Limit    int       // max results (0 = default 200)
 	OrgID    string    // exact match, optional for multi-tenant scoping (empty = all orgs, admin-only view)
+	TeamIDs  []string  // Phase 2: filter by team membership (empty = admin sees all)
 }
 
 // FrameworkFilter defines criteria for searching entries across multiple frameworks.
@@ -66,6 +67,7 @@ type FrameworkFilter struct {
 	To         time.Time     // entries at or before this time
 	Cursor     *PaginationCursor // cursor position for pagination
 	Limit      int           // max results per page (0 = default 50)
+	TeamIDs    []string      // Phase 2: filter by team membership (empty = admin sees all)
 }
 
 // ConsolidatedResult holds paginated entries merged across sources.
@@ -79,9 +81,10 @@ type ConsolidatedResult struct {
 type StatsFilter struct {
 	From     time.Time
 	To       time.Time
-	AgentID  string // optional — scope stats to one agent
-	ServerID string // optional — scope stats to one server
-	ToolID   string // optional — scope stats to one tool
+	AgentID  string   // optional — scope stats to one agent
+	ServerID string   // optional — scope stats to one server
+	ToolID   string   // optional — scope stats to one tool
+	TeamIDs  []string // Phase 2: filter by team membership (empty = admin sees all)
 }
 
 // AuditStats holds aggregated audit statistics.

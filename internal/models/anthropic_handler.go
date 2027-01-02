@@ -55,9 +55,10 @@ type AnthropicPassthroughDeps struct {
 	Sessions       SessionStore
 	AgentResolver  AgentResolver
 	AgentLookup    AgentLookup
-	BudgetChecker  *BudgetChecker
-	CredentialPool *CredentialPool
-	CircuitManager *ProviderCircuitManager
+	BudgetChecker    *BudgetChecker
+	TeamBudgetLookup TeamBudgetLookupFunc // Phase 2: cascading team budget check
+	CredentialPool   *CredentialPool
+	CircuitManager   *ProviderCircuitManager
 	CostCalculator *CostCalculator
 	UsageStore     UsageRecorder
 	Scanner        ContentScanner
@@ -174,11 +175,13 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 		if !isPassthrough && deps.BudgetChecker != nil && deps.AgentLookup != nil {
 			if ac := deps.AgentLookup(agentID); ac != nil && ac.Budget != nil {
 				budget := ac.Budget
-				if budget.DailyUSD > 0 || budget.MonthlyUSD > 0 {
+				if budget.DailyUSD > 0 || budget.WeeklyUSD > 0 || budget.MonthlyUSD > 0 {
 					spend, err := deps.BudgetChecker.GetSpend(agentID)
 					if err == nil && spend != nil {
 						exceeded := false
 						if budget.DailyUSD > 0 && spend.DailyUSD >= budget.DailyUSD {
+							exceeded = true
+						} else if budget.WeeklyUSD > 0 && spend.WeeklyUSD >= budget.WeeklyUSD {
 							exceeded = true
 						} else if budget.MonthlyUSD > 0 && spend.MonthlyUSD >= budget.MonthlyUSD {
 							exceeded = true
@@ -192,6 +195,37 @@ func AnthropicPassthroughHandler(deps AnthropicPassthroughDeps) http.Handler {
 							recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, nil, "budget_exceeded")
 							anthropicError(w, code, "rate_limit_error", "agent budget exceeded")
 							return
+						}
+					}
+				}
+			}
+		}
+
+		// Phase 2: Per-team budget enforcement (cascading — after agent check)
+		if !isPassthrough && deps.TeamBudgetLookup != nil && deps.BudgetChecker != nil && deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil && ac.OrgID != "" {
+				if tb := deps.TeamBudgetLookup(ac.OrgID); tb != nil {
+					if tb.DailyUSD > 0 || tb.WeeklyUSD > 0 || tb.MonthlyUSD > 0 {
+						spend, err := deps.BudgetChecker.GetTeamSpend(ac.OrgID)
+						if err == nil && spend != nil {
+							exceeded := false
+							if tb.DailyUSD > 0 && spend.DailyUSD >= tb.DailyUSD {
+								exceeded = true
+							} else if tb.WeeklyUSD > 0 && spend.WeeklyUSD >= tb.WeeklyUSD {
+								exceeded = true
+							} else if tb.MonthlyUSD > 0 && spend.MonthlyUSD >= tb.MonthlyUSD {
+								exceeded = true
+							}
+							if exceeded {
+								code := http.StatusTooManyRequests
+								if tb.Action == "block" {
+									code = http.StatusForbidden
+								}
+								emitAnthropicEvent(deps, requestID, agentID, inspect.Model, "budget_exceeded", "", identitySource, start, nil)
+								recordAnthropicUsage(deps, requestID, agentID, inspect.Model, inspect.Stream, start, nil, "budget_exceeded")
+								anthropicError(w, code, "rate_limit_error", "team budget exceeded")
+								return
+							}
 						}
 					}
 				}

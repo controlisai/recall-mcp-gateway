@@ -3,6 +3,7 @@ package admin
 import (
 	"crypto/rand"
 	"database/sql"
+	"fmt"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
@@ -409,6 +410,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 			HiddenTools            []string `json:"hiddenTools"`
 			AcknowledgedTools      []string `json:"acknowledgedTools"`
 			OrgID                  string   `json:"orgId,omitempty"`
+			TeamID                 string   `json:"teamId,omitempty"` // Phase 2: alias for orgId
 			HasToken               bool     `json:"hasToken"`
 			Source                 string   `json:"source,omitempty"`
 			AuthRiskAccepted       bool     `json:"authRiskAccepted,omitempty"`
@@ -465,6 +467,7 @@ func (h *AgentHandlers) handleList(w http.ResponseWriter, r *http.Request) {
 				HiddenTools:            hidden,
 				AcknowledgedTools:      acked,
 				OrgID:                  a.OrgID,
+				TeamID:                 a.OrgID, // Phase 2: expose as teamId too
 				HasToken:               a.TokenHash != "",
 				Source:                 a.Source,
 				AuthRiskAccepted:       a.AuthRiskAccepted,
@@ -642,6 +645,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 					"hiddenTools":        hidden,
 					"acknowledgedTools":  acked,
 					"orgId":              a.OrgID,
+					"teamId":             a.OrgID,
 					"hasToken":           a.TokenHash != "",
 					"source":             a.Source,
 					"allowedModelAccess": a.AllowedModelAccess, // null=unrestricted, []=locked
@@ -686,6 +690,7 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 			HiddenTools          *[]string `json:"hiddenTools,omitempty"`
 			AcknowledgedTools    *[]string `json:"acknowledgedTools,omitempty"`
 			OrgID                *string   `json:"orgId,omitempty"`
+			TeamID               *string   `json:"teamId,omitempty"` // alias for orgId (Phase 2)
 			Product              *string   `json:"product,omitempty"`
 			Archetype            *string   `json:"archetype,omitempty"`
 			AuthRiskAccepted     *bool     `json:"authRiskAccepted,omitempty"`
@@ -743,7 +748,10 @@ func (h *AgentHandlers) handleUpdateAgent(w http.ResponseWriter, r *http.Request
 				if body.AcknowledgedTools != nil {
 					h.agents[i].AcknowledgedTools = *body.AcknowledgedTools
 				}
-				if body.OrgID != nil {
+				if body.TeamID != nil {
+					// Phase 2: teamId takes precedence
+					h.agents[i].OrgID = *body.TeamID
+				} else if body.OrgID != nil {
 					h.agents[i].OrgID = *body.OrgID
 				}
 				if body.Product != nil {
@@ -1018,4 +1026,37 @@ func (h *AgentHandlers) handleRevealToken(w http.ResponseWriter, r *http.Request
 	json.NewEncoder(w).Encode(map[string]string{
 		"error": "tokens are stored as hashes and cannot be revealed. Use rotate-token to generate a new one.",
 	})
+}
+
+// --- AgentTeamUpdater interface (Phase 2) ---
+
+// SetAgentTeam updates an agent's team assignment (writes to org_id column).
+func (h *AgentHandlers) SetAgentTeam(agentID, teamID string) error {
+	h.mu.Lock()
+	found := false
+	for i := range h.agents {
+		if h.agents[i].ID == agentID {
+			h.agents[i].OrgID = teamID
+			found = true
+			break
+		}
+	}
+	h.mu.Unlock()
+	if !found {
+		return fmt.Errorf("agent not found: %s", agentID)
+	}
+	h.persist()
+	return nil
+}
+
+// GetAgentTeamID returns the team ID for an agent.
+func (h *AgentHandlers) GetAgentTeamID(agentID string) (string, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, a := range h.agents {
+		if a.ID == agentID {
+			return a.OrgID, nil
+		}
+	}
+	return "", fmt.Errorf("agent not found: %s", agentID)
 }

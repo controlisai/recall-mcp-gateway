@@ -340,6 +340,63 @@ func (e *RBACEnforcer) resolveUser(r *http.Request) (*User, error) {
 	return nil, fmt.Errorf("no valid session or admin key")
 }
 
+// --- Team Scope Middleware (Phase 2) ---
+
+type teamScopeKeyType string
+
+const teamScopeCtxKey teamScopeKeyType = "team_scope"
+
+// TeamScopeFromContext retrieves the team IDs for data scoping from the request context.
+// Returns nil (admin: no filter) or a list of team IDs (scoped user).
+func TeamScopeFromContext(ctx context.Context) []string {
+	if ids, ok := ctx.Value(teamScopeCtxKey).([]string); ok {
+		return ids
+	}
+	return nil // admin — no team filter
+}
+
+// WithTeamScope returns middleware that resolves the user's team membership
+// and stores it in the request context for downstream data scoping.
+// Admin users (admin role or admin key) get empty teamIDs (see all data).
+// Other users get their team memberships.
+func (e *RBACEnforcer) WithTeamScope(teamStore *TeamStore, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, err := e.resolveUser(r)
+		if err != nil {
+			// Not authenticated — let downstream handle it
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		if user == nil {
+			// Admin key bypass or no auth configured — admin sees all
+			ctx := context.WithValue(r.Context(), teamScopeCtxKey, []string(nil))
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+
+		if user.RoleID == "admin" {
+			// Admin role — see all data
+			ctx := context.WithValue(r.Context(), teamScopeCtxKey, []string(nil))
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+
+		// Non-admin user — scope to their teams
+		teamIDs, err := teamStore.GetTeamIDsForUser(user.ID)
+		if err != nil {
+			slog.Warn("failed to get team IDs for user", "user", user.ID, "error", err)
+			teamIDs = []string{} // empty = sees nothing (safe default)
+		}
+		if len(teamIDs) == 0 {
+			teamIDs = []string{} // explicit empty slice, not nil (nil = admin)
+		}
+
+		ctx := context.WithValue(r.Context(), teamScopeCtxKey, teamIDs)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // AuthMeHandler returns the current user's identity and permissions.
 func AuthMeHandler(userStore *UserStore, roleStore *RoleStore, sessionStore *SessionStore, adminKey string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

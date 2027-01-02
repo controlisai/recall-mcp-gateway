@@ -34,7 +34,10 @@ func (c *HashChain) ComputeHash(entry *Entry) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Serialize entry without the hash field
+	// Record previous hash for chain verification in exports
+	entry.PrevHash = c.lastHash
+
+	// Serialize entry without the hash field (PrevHash is included in the serialization)
 	savedHash := entry.Hash
 	entry.Hash = ""
 	entryJSON, _ := json.Marshal(entry)

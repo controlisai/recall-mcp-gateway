@@ -39,6 +39,7 @@ type ModelCallEvent struct {
 	PromptPreview  string // first 200 chars of last user message
 	ResponsePreview string // first 200 chars of response text
 	Signals        []SignalEntry
+	OrgID          string // Phase 2: agent's team_id for audit scoping
 	OutcomeStatus  string
 	BillingMode    string // "subscription-passthrough" or "api-key"
 	// Phase 1: Framework metadata — agent client identity (not provider)
@@ -81,6 +82,18 @@ type RuleEvaluator interface {
 
 // AgentLookup returns the agent config for a given agent ID, or nil if not found.
 type AgentLookup func(agentID string) *config.AgentConfig
+
+// TeamBudgetInfo holds team budget limits for cascading enforcement.
+type TeamBudgetInfo struct {
+	TeamID     string
+	DailyUSD   float64
+	WeeklyUSD  float64
+	MonthlyUSD float64
+	Action     string // "block" or "defer"
+}
+
+// TeamBudgetLookupFunc returns the team budget for a given team ID, or nil if none.
+type TeamBudgetLookupFunc func(teamID string) *TeamBudgetInfo
 
 // buildModelBlockMessage constructs an enriched 403 message listing allowed models.
 func buildModelBlockMessage(ac *config.AgentConfig, requested string) string {
@@ -128,6 +141,7 @@ type HandlerDeps struct {
 	DefaultModelLookup  DefaultModelResolver       // optional: global default model
 	CircuitManager      *ProviderCircuitManager    // optional: provider circuit breakers
 	BudgetChecker       *BudgetChecker             // optional: per-agent spend caps
+	TeamBudgetLookup    TeamBudgetLookupFunc       // optional: Phase 2 team budget lookup (nil = no team budgets)
 	CredentialPool      *CredentialPool            // optional: multi-key rotation
 	OnModelCall         EventCallback              // optional: audit + SSE
 	Scanner             ContentScanner             // optional: PII detection on prompts
@@ -259,12 +273,52 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			}
 		}
 
+		// Phase 2: Per-team budget enforcement (cascading — after agent check)
+		if deps.TeamBudgetLookup != nil && deps.BudgetChecker != nil && deps.AgentLookup != nil {
+			if ac := deps.AgentLookup(agentID); ac != nil && ac.OrgID != "" {
+				if tb := deps.TeamBudgetLookup(ac.OrgID); tb != nil {
+					if tb.DailyUSD > 0 || tb.WeeklyUSD > 0 || tb.MonthlyUSD > 0 {
+						spend, err := deps.BudgetChecker.GetTeamSpend(ac.OrgID)
+						if err == nil && spend != nil {
+							exceeded := false
+							reason := ""
+							if tb.DailyUSD > 0 && spend.DailyUSD >= tb.DailyUSD {
+								exceeded = true
+								reason = fmt.Sprintf("team daily budget exceeded ($%.2f/$%.2f)", spend.DailyUSD, tb.DailyUSD)
+							} else if tb.WeeklyUSD > 0 && spend.WeeklyUSD >= tb.WeeklyUSD {
+								exceeded = true
+								reason = fmt.Sprintf("team weekly budget exceeded ($%.2f/$%.2f)", spend.WeeklyUSD, tb.WeeklyUSD)
+							} else if tb.MonthlyUSD > 0 && spend.MonthlyUSD >= tb.MonthlyUSD {
+								exceeded = true
+								reason = fmt.Sprintf("team monthly budget exceeded ($%.2f/$%.2f)", spend.MonthlyUSD, tb.MonthlyUSD)
+							}
+							if exceeded {
+								action := tb.Action
+								if action == "" {
+									action = "defer"
+								}
+								httpStatus := http.StatusTooManyRequests
+								if action == "block" {
+									httpStatus = http.StatusForbidden
+								}
+								recordFailedModelCall(deps, requestID, agentID, req.Model, "", "", start, "budget_exceeded", reason, identitySource)
+								writeError(w, httpStatus, "team budget exceeded")
+								return
+							}
+						}
+					}
+				}
+			}
+		}
+
 		// Build agent access filter for resolution — filters (provider, model) pairs
 		var agentFilter AgentAccessFilter
 		var agentCfg *config.AgentConfig
+		var agentTeamID string // Phase 2: for model_usage.team_id
 		if deps.AgentLookup != nil {
 			agentCfg = deps.AgentLookup(agentID)
 			if agentCfg != nil {
+				agentTeamID = agentCfg.OrgID
 				agentFilter = func(providerName, model string) bool {
 					return agentCfg.HasModelAccess(providerName, model)
 				}
@@ -537,6 +591,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 			Timestamp:        start,
 			RequestID:        requestID,
 			AgentID:          agentID,
+			TeamID:           agentTeamID,
 			Provider:         resolved.Provider.Name,
 			Model:            resolved.Model,
 			RequestedModel:   resolved.RequestedModel,
@@ -566,6 +621,7 @@ func ChatCompletionsHandler(deps HandlerDeps) http.Handler {
 				Timestamp:      start.UTC(),
 				RequestID:      requestID,
 				AgentID:        agentID,
+				OrgID:          agentTeamID,
 				Model:          resolved.Model,
 				OutboundModel:  outboundForAudit,
 				Provider:       resolved.Provider.Name,
@@ -678,10 +734,18 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 	// Calculate cost from accumulated usage
 	var costUSD float64
 	outboundForAudit := streamOutbound
+	// Resolve agent's team_id for model_usage record
+	var streamTeamID string
+	if deps.AgentLookup != nil {
+		if ac := deps.AgentLookup(agentID); ac != nil {
+			streamTeamID = ac.OrgID
+		}
+	}
 	usageRecord := &ModelUsageRecord{
 		Timestamp:      start,
 		RequestID:      requestID,
 		AgentID:        agentID,
+		TeamID:         streamTeamID,
 		Provider:       resolved.Provider.Name,
 		Model:          resolved.Model,
 		RequestedModel: resolved.RequestedModel,
@@ -719,6 +783,7 @@ func handleStream(w http.ResponseWriter, r *http.Request, deps HandlerDeps, reso
 			Timestamp:      start.UTC(),
 			RequestID:      requestID,
 			AgentID:        agentID,
+			OrgID:          streamTeamID,
 			Model:          resolved.Model,
 			OutboundModel:  outboundForAudit,
 			Provider:       resolved.Provider.Name,
@@ -760,10 +825,18 @@ func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requeste
 		requestedModel = model
 	}
 
+	// Resolve agent's team_id for model_usage record
+	var teamID string
+	if deps.AgentLookup != nil {
+		if ac := deps.AgentLookup(agentID); ac != nil {
+			teamID = ac.OrgID
+		}
+	}
 	usageRecord := &ModelUsageRecord{
 		Timestamp:      start,
 		RequestID:      requestID,
 		AgentID:        agentID,
+		TeamID:         teamID,
 		Provider:       provider,
 		Model:          model,
 		RequestedModel: requestedModel,
@@ -792,6 +865,7 @@ func recordFailedModelCall(deps HandlerDeps, requestID, agentID, model, requeste
 			Timestamp:      start.UTC(),
 			RequestID:      requestID,
 			AgentID:        agentID,
+			OrgID:          teamID, // resolved earlier in recordFailedModelCall
 			Model:          model,
 			Provider:       provider,
 			Decision:       "error",

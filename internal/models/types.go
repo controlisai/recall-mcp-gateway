@@ -196,6 +196,7 @@ type ModelUsageRecord struct {
 	Status           string    `json:"status"` // success, error, blocked, rate_limited
 	ErrorMessage     string    `json:"error_message,omitempty"`
 	BillingMode      string    `json:"billing_mode,omitempty"` // "api-key" or "subscription-passthrough"
+	TeamID           string    `json:"team_id,omitempty"`      // Phase 2: agent's team assignment
 }
 
 // ModelPricing holds per-model pricing information.

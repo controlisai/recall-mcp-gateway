@@ -162,6 +162,22 @@ type AuditConfig struct {
 	Path       string `yaml:"path,omitempty"`        // file path (env: RECALL_AUDIT_PATH)
 	Retention  string `yaml:"retention,omitempty"`   // auto-purge duration, e.g. "30d" (default)
 	MaxEntries int    `yaml:"max_entries,omitempty"` // hard cap, 0 = unlimited
+
+	// Phase 2: Webhook delivery
+	Webhooks []AuditWebhookConfig `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
+}
+
+// AuditWebhookConfig defines a webhook delivery target for audit events.
+type AuditWebhookConfig struct {
+	Name           string            `yaml:"name" json:"name"`
+	URL            string            `yaml:"url" json:"url"`
+	Format         string            `yaml:"format,omitempty" json:"format,omitempty"` // "json" or "jsonl" (default)
+	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	BatchSize      int               `yaml:"batch_size,omitempty" json:"batch_size,omitempty"`
+	FlushIntervalS int               `yaml:"flush_interval_s,omitempty" json:"flush_interval_s,omitempty"` // seconds
+	RetryMax       int               `yaml:"retry_max,omitempty" json:"retry_max,omitempty"`
+	RetryBackoffMs int               `yaml:"retry_backoff_ms,omitempty" json:"retry_backoff_ms,omitempty"`
+	Secret         string            `yaml:"secret,omitempty" json:"-"` // HMAC signing secret (never in API response)
 }
 
 // ServerConfig defines an upstream MCP server.
@@ -228,9 +244,11 @@ type AgentConfig struct {
 	BlockedTools      []string `yaml:"blocked_tools,omitempty" json:"blockedTools,omitempty"`           // tools this agent cannot call or see
 	HiddenTools       []string `yaml:"hidden_tools,omitempty" json:"hiddenTools,omitempty"`             // tools hidden from listing but still callable
 	AcknowledgedTools []string `yaml:"acknowledged_tools,omitempty" json:"acknowledgedTools,omitempty"` // tools where risk is explicitly accepted
-	OrgID          string   `yaml:"org_id,omitempty" json:"orgId,omitempty"`
+	OrgID          string   `yaml:"org_id,omitempty" json:"orgId,omitempty"` // Phase 2: semantically "team_id", backward compat alias
 	ExpiresAt      string   `yaml:"expires_at,omitempty" json:"expiresAt,omitempty"` // ISO 8601 token expiry (empty = never expires)
 	Archetype        string   `yaml:"archetype,omitempty" json:"archetype,omitempty"` // autonomous (default), user_embedded, delegated
+	TrustLevelFloor     string `yaml:"-" json:"trustLevelFloor,omitempty"`     // Phase 3: admin-set minimum (LOW, MEDIUM, HIGH)
+	TrustLevelEffective string `yaml:"-" json:"trustLevelEffective,omitempty"` // Phase 3: computed effective trust
 	Source           string   `yaml:"-" json:"source,omitempty"` // "config", "dashboard", "auto-discovered"
 	AuthRiskAccepted bool     `yaml:"-" json:"authRiskAccepted,omitempty"` // user acknowledged no-auth risk
 	AuthMethod       string   `yaml:"auth_method,omitempty" json:"authMethod,omitempty"` // "token", "jwt", "" (unset = token if has hash, otherwise none)

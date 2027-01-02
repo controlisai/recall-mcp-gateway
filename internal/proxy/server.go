@@ -25,6 +25,7 @@ import (
 	"github.com/controlisai/recall-mcp-gateway/internal/detect"
 	"github.com/controlisai/recall-mcp-gateway/internal/engine"
 	"github.com/controlisai/recall-mcp-gateway/internal/metrics"
+	"github.com/controlisai/recall-mcp-gateway/internal/governance"
 	"github.com/controlisai/recall-mcp-gateway/internal/governance/rules"
 	"github.com/controlisai/recall-mcp-gateway/internal/tracing"
 	"github.com/controlisai/recall-mcp-gateway/internal/upstream"
@@ -75,6 +76,11 @@ type Server struct {
 	sessionStore  SessionMapper // maps X-Claude-Code-Session-Id → agentID for Anthropic passthrough
 	skipLocalRules bool   // skip proxy rules when engine bridge is connected
 	clientTTLMs    int64  // TTL in ms for ListTools response to clients
+	govEvaluator   governance.Evaluator // Phase 3: OPA evaluator for Layer 2 (nil = no L2)
+	// Phase 3: Attribute providers for OPA evaluation context
+	velocityProvider  VelocityProvider
+	scheduleProvider  ScheduleProvider
+	attrExtractor     AttrExtractorProvider
 	sessionClients    sync.Map // sessionID -> client name (from MCP initialize)
 	sessionUsers      sync.Map // sessionID -> JWT sub (user identity for legacy clients)
 	clientInfoToAgent sync.Map // clientInfo.name -> token agent (prevents duplicate auto-registration)
@@ -109,6 +115,8 @@ type ServerConfig struct {
 	SessionStore       SessionMapper // maps session→agent for Anthropic passthrough
 	SkipLocalRules     bool   // skip proxy rules when engine connected (default true)
 	ClientTTLMs    int64  // TTL in ms for ListTools response to clients (default 30000)
+	// Phase 3: OPA evaluator for Layer 2 governance (nil = no OPA evaluation)
+	GovernanceEvaluator governance.Evaluator
 }
 
 // NewServer creates the MCP proxy server.
@@ -152,6 +160,7 @@ func NewServer(cfg ServerConfig) *Server {
 		sessionStore:  cfg.SessionStore,
 		skipLocalRules: cfg.SkipLocalRules,
 		clientTTLMs:    cfg.ClientTTLMs,
+		govEvaluator:   cfg.GovernanceEvaluator,
 	}
 	if s.clientTTLMs == 0 {
 		s.clientTTLMs = 30000 // default 30s
@@ -391,6 +400,41 @@ func (s *Server) UpdateToolFilter(agents []config.AgentConfig) {
 func (s *Server) SetEngineBridge(bridge *engine.Bridge) {
 	s.bridge = bridge
 	slog.Info("engine bridge enabled — two-layer evaluation active", "component", "proxy")
+}
+
+// VelocityState holds velocity counter state for OPA evaluation.
+type VelocityState struct {
+	Count         float64
+	WarnExceeded  bool
+	LimitExceeded bool
+}
+
+// VelocityProvider returns velocity state for an agent.
+// The map key is the velocity config name. Values include count and threshold flags.
+type VelocityProvider func(agentID string) map[string]*VelocityState
+
+// ScheduleProvider returns schedule active states.
+type ScheduleProvider interface {
+	GetState() map[string]bool
+}
+
+// AttrExtractorProvider extracts custom attributes from tool arguments.
+type AttrExtractorProvider interface {
+	Extract(toolName, serverName string, args map[string]any) map[string]any
+}
+
+// SetAttributeProviders sets Phase 3 attribute providers for OPA context building.
+func (s *Server) SetAttributeProviders(vel VelocityProvider, sched ScheduleProvider, attrs AttrExtractorProvider) {
+	s.velocityProvider = vel
+	s.scheduleProvider = sched
+	s.attrExtractor = attrs
+	slog.Info("Phase 3 attribute providers enabled", "component", "proxy")
+}
+
+// SetGovernanceEvaluator sets the OPA evaluator for Layer 2 governance (Phase 3).
+func (s *Server) SetGovernanceEvaluator(eval governance.Evaluator) {
+	s.govEvaluator = eval
+	slog.Info("OPA governance evaluator enabled — two-layer evaluation active", "component", "proxy")
 }
 
 func (s *Server) registerTools() {
@@ -1075,7 +1119,40 @@ func (s *Server) makeToolHandler(exposedName string) server.ToolHandlerFunc {
 		}
 		consentDone:
 
-		// Layer 2: Engine evaluation
+		// Layer 2a: OPA governance evaluation (Phase 3)
+		if s.govEvaluator != nil && decision.Action != "block" && decision.Action != "rate_limited" {
+			govReq := governance.EvaluationRequest{
+				AgentID:    agentID,
+				ToolName:   exposedName,
+				ServerName: route.ServerName,
+				CallType:   "tool",
+				Archetype:  archetype,
+				Attributes: s.buildToolAttributes(agentID, exposedName, route.ServerName, args),
+			}
+			govDecision := s.govEvaluator.Evaluate(govReq)
+
+			if govDecision.Outcome == governance.Block {
+				entry.LatencyMs = time.Since(start).Milliseconds()
+				entry.Decision = "block"
+				entry.DecisionReason = govDecision.Reason
+				entry.Mode = "opa"
+				entry.Signals = toSignalEntries(signals)
+				s.auditor.Log(entry)
+				return governanceError(ErrCodeBlocked, requestID, "opa: %s", govDecision.Reason), nil
+			}
+			if govDecision.Outcome == governance.PendingApproval {
+				entry.LatencyMs = time.Since(start).Milliseconds()
+				entry.Decision = "require_approval"
+				entry.DecisionReason = govDecision.Reason
+				entry.Mode = "opa"
+				entry.Signals = toSignalEntries(signals)
+				s.auditor.Log(entry)
+				return governanceError(ErrCodeBlocked, requestID, "opa: approval required: %s", govDecision.Reason), nil
+			}
+			// OPA timeout (reason="opa_timeout") falls through to EXECUTE — fail-open
+		}
+
+		// Layer 2b: Engine evaluation
 		if s.bridge != nil && s.bridge.IsConfigured() {
 			apiKey := s.resolveAPIKey(agentID)
 			engOrgID := s.resolveOrgID(ctx, agentID)
@@ -1379,6 +1456,66 @@ func (s *Server) agentAuthMethod(agentID string) string {
 
 func (s *Server) resolveOrgID(ctx context.Context, agentID string) string {
 	return s.orgResolver.ResolveFromContext(ctx, agentID)
+}
+
+// buildToolAttributes constructs the attribute map for OPA evaluation from tool profile, agent config,
+// velocity state, schedule state, and extracted custom attributes.
+func (s *Server) buildToolAttributes(agentID, toolName, serverName string, args map[string]any) map[string]any {
+	attrs := map[string]any{}
+
+	// Tool attributes from profiler
+	if profile := s.profiler.GetProfile(toolName); profile != nil {
+		attrs["tool:riskTier"] = profile.RiskTier
+		attrs["tool:blastRadius"] = profile.BlastRadius
+		attrs["tool:reversible"] = profile.Reversible
+		attrs["tool:dataSensitivity"] = profile.DataSensitivity
+		attrs["tool:authorityRequirement"] = profile.AuthorityRequirement
+		attrs["tool:category"] = profile.Category
+	}
+
+	// Agent attributes (from config + DB-stored trust level)
+	s.agentMu.RLock()
+	for _, ac := range s.agentConfigs {
+		if ac.ID == agentID {
+			attrs["agent:archetype"] = ac.Archetype
+			attrs["agent:product"] = ac.Product
+			// Phase 3: Trust level from DB columns (set by trust computation job)
+			if ac.TrustLevelEffective != "" {
+				attrs["agent:trustLevel"] = ac.TrustLevelEffective
+			} else if ac.TrustLevelFloor != "" {
+				attrs["agent:trustLevel"] = ac.TrustLevelFloor
+			} else {
+				attrs["agent:trustLevel"] = "LOW"
+			}
+			break
+		}
+	}
+	s.agentMu.RUnlock()
+
+	// Velocity state
+	if s.velocityProvider != nil {
+		for name, state := range s.velocityProvider(agentID) {
+			attrs["velocity:"+name+":count"] = state.Count
+			attrs["velocity:"+name+":warn_exceeded"] = state.WarnExceeded
+			attrs["velocity:"+name+":limit_exceeded"] = state.LimitExceeded
+		}
+	}
+
+	// Schedule state
+	if s.scheduleProvider != nil {
+		for name, active := range s.scheduleProvider.GetState() {
+			attrs["schedule:"+name+":active"] = active
+		}
+	}
+
+	// Custom attributes from tool arg extraction
+	if s.attrExtractor != nil {
+		for k, v := range s.attrExtractor.Extract(toolName, serverName, args) {
+			attrs["custom:"+k] = v
+		}
+	}
+
+	return attrs
 }
 
 func toSignalEntries(signals []detect.Signal) []audit.SignalEntry {

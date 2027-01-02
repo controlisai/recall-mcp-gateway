@@ -250,6 +250,8 @@ func migrateSchema(db *sql.DB) {
 		{31, "UPDATE audit SET framework_type = 'unknown' WHERE framework_type IN ('openai', 'anthropic', 'ollama')"},
 		// Migration 32: Layered session identity for cross-call grouping in the feed.
 		{32, "ALTER TABLE audit ADD COLUMN session_id TEXT DEFAULT ''"},
+		// Phase 2: prev_hash for independent chain verification in exports
+		{33, "ALTER TABLE audit ADD COLUMN prev_hash TEXT DEFAULT ''"},
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -310,25 +312,25 @@ func (s *SQLiteStore) Log(entry Entry) {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
+		identity_source, protocol_era, trace_id, hash, prev_hash, call_type, outcome_status,
 		framework_type, session_id, context_id, grouping_type, is_system_call, retry_sequence,
 		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		`INSERT INTO audit (
 		timestamp, request_id, agent_id, user_id, acting_for, delegation_depth, org_id, tool, server,
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, call_type, outcome_status,
+		identity_source, protocol_era, trace_id, hash, prev_hash, call_type, outcome_status,
 		framework_type, session_id, context_id, grouping_type, is_system_call, retry_sequence,
 		model, outbound_model, provider, input_tokens, output_tokens, cached_tokens, cost, prompt_preview, response_preview, billing_mode
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46)`,
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47)`,
 		entry.Timestamp.Format(time.RFC3339Nano),
 		entry.RequestID, entry.AgentID, entry.UserID, entry.ActingFor, entry.DelegationDepth, entry.OrgID, entry.Tool, entry.Server,
 		entry.Decision, entry.DecisionReason, entry.MatchedRule, entry.MatchedRuleIndex, entry.MatchedRuleAction,
 		entry.Mode, entry.LatencyMs, argsJSON, entry.ResultPreview,
 		isErr, entry.ErrorMessage, entry.ErrorCategory, entry.CostPerCall, entry.EngineDecisionID, signalsJSON,
-		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.CallType, entry.OutcomeStatus,
+		entry.IdentitySource, entry.ProtocolEra, entry.TraceID, entry.Hash, entry.PrevHash, entry.CallType, entry.OutcomeStatus,
 		entry.FrameworkType, entry.SessionID, entry.ContextID, entry.GroupingType, isSystemCall, entry.RetrySequence,
 		entry.Model, entry.OutboundModel, entry.Provider, entry.InputTokens, entry.OutputTokens, cachedTokens, entry.Cost, entry.PromptPreview, entry.ResponsePreview, entry.BillingMode,
 	)
@@ -372,7 +374,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
+		identity_source, protocol_era, trace_id, hash, COALESCE(prev_hash, ''), COALESCE(call_type, 'tool'),
 		COALESCE(outcome_status, ''),
 		COALESCE(framework_type, ''), COALESCE(session_id, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
 		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
@@ -403,7 +405,7 @@ func (s *SQLiteStore) recentN(limit int) []Entry {
 			&e.Decision, &e.DecisionReason, &e.MatchedRule, &e.MatchedRuleIndex, &e.MatchedRuleAction,
 			&e.Mode, &e.LatencyMs, &argsJSON, &e.ResultPreview,
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
-			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
+			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.PrevHash, &e.CallType,
 			&e.OutcomeStatus,
 			&e.FrameworkType, &e.SessionID, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
 			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
@@ -445,7 +447,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 		decision, decision_reason, matched_rule, matched_rule_index, matched_rule_action,
 		mode, latency_ms, arguments, result_preview,
 		is_error, error_message, error_category, cost_per_call, engine_decision_id, signals,
-		identity_source, protocol_era, trace_id, hash, COALESCE(call_type, 'tool'),
+		identity_source, protocol_era, trace_id, hash, COALESCE(prev_hash, ''), COALESCE(call_type, 'tool'),
 		COALESCE(outcome_status, ''),
 		COALESCE(framework_type, ''), COALESCE(session_id, ''), COALESCE(context_id, ''), COALESCE(grouping_type, ''),
 		COALESCE(is_system_call, 0), COALESCE(retry_sequence, 0),
@@ -480,6 +482,12 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 	if filter.Outcome != "" {
 		query += " AND outcome_status = ?"
 		args = append(args, filter.Outcome)
+	}
+	if len(filter.TeamIDs) > 0 {
+		query += " AND org_id IN (" + placeholders(len(filter.TeamIDs)) + ")"
+		for _, tid := range filter.TeamIDs {
+			args = append(args, tid)
+		}
 	}
 	if !filter.From.IsZero() {
 		query += " AND timestamp >= ?"
@@ -519,7 +527,7 @@ func (s *SQLiteStore) Search(filter SearchFilter) []Entry {
 			&e.Decision, &e.DecisionReason, &e.MatchedRule, &e.MatchedRuleIndex, &e.MatchedRuleAction,
 			&e.Mode, &e.LatencyMs, &argsJSON, &e.ResultPreview,
 			&isErr, &e.ErrorMessage, &e.ErrorCategory, &e.CostPerCall, &e.EngineDecisionID, &signalsJSON,
-			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.CallType,
+			&e.IdentitySource, &e.ProtocolEra, &e.TraceID, &e.Hash, &e.PrevHash, &e.CallType,
 			&e.OutcomeStatus,
 			&e.FrameworkType, &e.SessionID, &e.ContextID, &e.GroupingType, &isSystemCall, &e.RetrySequence,
 			&e.Model, &e.OutboundModel, &e.Provider, &e.InputTokens, &e.OutputTokens, &cachedTokens,
@@ -631,6 +639,12 @@ func buildDashboardWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 	if filter.ToolID != "" {
 		clause += " AND tool = ?"
 		args = append(args, filter.ToolID)
+	}
+	if len(filter.TeamIDs) > 0 {
+		clause += " AND org_id IN (" + placeholders(len(filter.TeamIDs)) + ")"
+		for _, tid := range filter.TeamIDs {
+			args = append(args, tid)
+		}
 	}
 	if !filter.From.IsZero() {
 		clause += " AND timestamp >= ?"
@@ -827,6 +841,12 @@ func buildTimeWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 		clause += " AND tool = ?"
 		args = append(args, filter.ToolID)
 	}
+	if len(filter.TeamIDs) > 0 {
+		clause += " AND org_id IN (" + placeholders(len(filter.TeamIDs)) + ")"
+		for _, tid := range filter.TeamIDs {
+			args = append(args, tid)
+		}
+	}
 	if !filter.From.IsZero() {
 		clause += " AND timestamp >= ?"
 		args = append(args, filter.From.Format(time.RFC3339Nano))
@@ -836,6 +856,15 @@ func buildTimeWhere(db *sql.DB, filter StatsFilter) (string, []any) {
 		args = append(args, filter.To.Format(time.RFC3339Nano))
 	}
 	return store.RebindQuery(db, clause), args
+}
+
+// placeholders returns a comma-separated "?,?,?" string for SQL IN clauses.
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	s := strings.Repeat("?,", n)
+	return s[:len(s)-1] // trim trailing comma
 }
 
 // Subscribe registers a live listener. Returns an unsubscribe function.

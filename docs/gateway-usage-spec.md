@@ -390,3 +390,88 @@ auth:
     default_role: "viewer"
 license_file: "/path/to/license.key"
 ```
+
+## Teams & Org Model (Phase 2)
+
+### Endpoints
+
+- `GET /admin/v1/teams` — list all teams (enriched with member_count, agent_count)
+- `POST /admin/v1/teams` — create team (`{name, description}`)
+- `GET /admin/v1/teams/{id}` — team detail
+- `PUT /admin/v1/teams/{id}` — update team name/description
+- `DELETE /admin/v1/teams/{id}` — delete team (fails if agents assigned or last team)
+- `GET /admin/v1/teams/{id}/members` — list team members
+- `POST /admin/v1/teams/{id}/members` — add member (`{user_id}`)
+- `DELETE /admin/v1/teams/{id}/members/{userId}` — remove member
+- `GET /admin/v1/teams/{id}/budget` — get team budget
+- `PUT /admin/v1/teams/{id}/budget` — set budget (`{daily_usd, weekly_usd, monthly_usd, reset_mode, action}`)
+- `DELETE /admin/v1/teams/{id}/budget` — remove team budget
+- `PUT /admin/v1/agents/{id}` — now accepts `teamId` (alias for `orgId`, takes precedence)
+
+### Audit Export
+
+- `GET /admin/v1/audit/export?format=jsonl&from=2027-01-01&to=2027-01-31` — stream audit entries
+  - Parameters: `format` (json|jsonl), `from`, `to` (required, ISO8601), `agent_id`, `decision`, `tool`, `team_id`, `limit` (max 100000)
+  - Response: Content-Disposition attachment, Content-Type application/x-ndjson or application/json
+  - Each entry includes `hash` and `prevHash` for independent chain verification
+
+### Webhook Configuration
+
+```yaml
+audit:
+  webhooks:
+    - name: "splunk-siem"
+      url: "https://splunk.example.com/services/collector/event"
+      format: "jsonl"
+      headers:
+        Authorization: "Splunk ${SPLUNK_HEC_TOKEN}"
+      batch_size: 100
+      flush_interval_s: 30
+      retry_max: 3
+      retry_backoff_ms: 1000
+      secret: "${WEBHOOK_HMAC_SECRET}"
+```
+
+Deliveries include `X-Recall-Signature: sha256=<hmac>` header when secret configured.
+
+## Governance Profiles & OPA Policies (Phase 3)
+
+### Profile Endpoints
+
+- `GET /admin/v1/profiles` — list governance profiles
+- `POST /admin/v1/profiles` — create profile (`{name, description, policy_id, config, status}`)
+- `GET /admin/v1/profiles/{id}` — profile detail
+- `PUT /admin/v1/profiles/{id}` — update profile (increments version)
+- `DELETE /admin/v1/profiles/{id}` — delete (fails if assigned to teams)
+
+### Policy Endpoints
+
+- `GET /admin/v1/policies` — list OPA policies
+- `POST /admin/v1/policies` — create policy (validates Rego compilation, 256KB limit)
+- `GET /admin/v1/policies/{id}` — policy detail
+- `PUT /admin/v1/policies/{id}` — update policy (recompiles, hot-reloads evaluator)
+- `POST /admin/v1/policies/{id}/test` — test policy with simulated input
+  - Request: `{agent_id, tool_name, server_name, attributes: {...}}`
+  - Response: `{decision, reason, matched_rule, pillar, policy_id, policy_version}`
+
+### Pre-Built Situations
+
+- `GET /admin/v1/governance/situations` — list 8 pre-built governance situations
+  - Kill Switch, Destructive Tool Guard, PII Tool Oversight, Trust Ladder,
+    Compliance Degradation, Business Hours Only, Velocity Guardrail, Progressive Autonomy
+
+### Profile Config JSON Structure
+
+```json
+{
+  "compliance": {"vaultMode": "required", "promptLoggingAllowed": true, "redactionMode": "observe"},
+  "governance_modes": {"admissibilityMode": "on", "authorityMode": "on"},
+  "agent_defaults": {"defaultTrustLevel": "LOW", "autoRegisterAgents": true},
+  "safety": {"killSwitchEnabled": false},
+  "trust_progression": {
+    "promote_to_medium": {"min_age_days": 7, "compliance_band": "HEALTHY"},
+    "promote_to_high": {"min_age_days": 30, "compliance_band": "HEALTHY", "min_success_rate": 0.95},
+    "demote_to_low": {"compliance_bands": ["CRITICAL"]}
+  }
+}
+```

@@ -392,5 +392,30 @@ func (g *GatewayDB) createSchema() error {
 		PRIMARY KEY (date, agent_id)
 	)`)
 
+	// Phase 2: Add org_id index on audit table (column exists, index missing).
+	g.db.Exec("CREATE INDEX IF NOT EXISTS idx_audit_org_id ON audit(org_id)")
+
+	// Phase 2: Add team_id column to model_usage table.
+	g.addColumnIfMissing("model_usage", "team_id", "TEXT DEFAULT ''")
+	g.db.Exec("CREATE INDEX IF NOT EXISTS idx_model_usage_team ON model_usage(team_id)")
+
+	// Phase 2: Add team_id column to compliance_scores table.
+	g.addColumnIfMissing("compliance_scores", "team_id", "TEXT DEFAULT ''")
+	g.db.Exec("CREATE INDEX IF NOT EXISTS idx_compliance_team ON compliance_scores(team_id)")
+
+	// Phase 2: Add team_id column to agent_compliance_scores table.
+	g.addColumnIfMissing("agent_compliance_scores", "team_id", "TEXT DEFAULT ''")
+	g.db.Exec("CREATE INDEX IF NOT EXISTS idx_agent_compliance_team ON agent_compliance_scores(team_id)")
+
+	// Phase 2: Add prev_hash column to audit table for export chain verification.
+	g.addColumnIfMissing("audit", "prev_hash", "TEXT DEFAULT ''")
+
+	// Phase 3: Add profile_id column to teams table.
+	g.addColumnIfMissing("teams", "profile_id", "TEXT DEFAULT ''")
+
+	// Phase 3: Add trust level columns to agents table.
+	g.addColumnIfMissing("agents", "trust_level_floor", "TEXT DEFAULT 'LOW'")
+	g.addColumnIfMissing("agents", "trust_level_effective", "TEXT DEFAULT 'LOW'")
+
 	return nil
 }
